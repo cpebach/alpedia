@@ -73,7 +73,17 @@ def apply(pl, mplan, seed):
         nat.set_pave_grid(f"mega:site:{s['id']}", [float(v) for v in s["d"]], [float(v) for v in F[0]], [float(v) for v in F[2]],
                           float(x0), float(z0), CELL, int(codes.shape[0]), int(codes.shape[1]), codes.tobytes(), PAL)
     for ln in mplan["lines"]:
-        Pr = plan.offset_track(ln["P"], ln["U"], ROAD_SIDE)
-        nat.set_pave_strip(f"mega:road:{ln['id']}", plan.unit(Pr), ROAD_HALF, ROAD_EDGE, ASPHALT[0])
+        Pr = plan.unit(plan.offset_track(ln["P"], ln["U"], ROAD_SIDE))
+        ks = ln.get("kinds") or ["ground"] * (len(Pr) - 1)
+        # 地上の所ごとに分けて塗る（トンネル・橋の所は山の上・水の上になるので塗らない。A-24）
+        run, part = [], 0
+        for i, k in enumerate(ks + ["end"]):
+            if k in ("tunnel", "bridge", "end"):
+                if len(run) >= 2:
+                    nat.set_pave_strip(f"mega:road:{ln['id']}:{part}", Pr[run[0]:run[-1] + 2], ROAD_HALF, ROAD_EDGE, ASPHALT[0])
+                    part += 1
+                run = []
+            else:
+                run.append(i)
     pl.version += 1                                    # 草木・地表を描き直させる
     return True

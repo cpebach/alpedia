@@ -706,6 +706,24 @@ impl PlanetShape {
             PyArray1::from_vec_bound(py, nrm).reshape([m, 3])?))
     }
 
+    /// くり抜き（線路のトンネルなど）を差し替える：両端 a・b (N,3)・半径 r (N,)（惑星ローカル。A-24）
+    fn set_bores(&self, a: RoF<'_>, b: RoF<'_>, r: RoF<'_>) -> PyResult<()> {
+        let (a, b, r) = (ro(&a, "a")?, ro(&b, "b")?, ro(&r, "r")?);
+        if a.len() != b.len() || a.len() != 3 * r.len() {
+            return Err(PyValueError::new_err("set_bores: 配列の大きさが合いません"));
+        }
+        let caps = (0..r.len()).map(|k| ([a[3 * k], a[3 * k + 1], a[3 * k + 2]], [b[3 * k], b[3 * k + 1], b[3 * k + 2]], r[k])).collect();
+        self.shape.set_bores(caps);
+        Ok(())
+    }
+    fn has_bores(&self) -> bool {
+        self.shape.has_bores()
+    }
+    /// 惑星ローカルの点 c から radius 以内のくり抜きの箱 [(lo, hi)]
+    fn bore_boxes(&self, c: [f64; 3], radius: f64) -> Vec<([f64; 3], [f64; 3])> {
+        self.shape.bore_boxes(c, radius)
+    }
+
     /// 惑星ローカル座標 (N,3) → (洞窟までの距離 (N,), 向き (N,3))
     fn cave_dist<'py>(&self, py: Python<'py>, q: RoF<'py>) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray2<f64>>)> {
         let qq = ro(&q, "q")?;

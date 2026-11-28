@@ -369,8 +369,8 @@ impl Planet {
         false
     }
     #[getter]
-    fn has_caves(&self) -> bool {
-        false
+    fn has_caves(slf: &Bound<'_, Self>) -> R<bool> {
+        Self::_nat(slf)?.call_method0("has_bores")?.extract()
     }
 
     /// Rust 側に渡す地形の値：(radius, amp, freq, seed, earth の dict か None)
@@ -568,8 +568,19 @@ impl Planet {
     /// 洞窟（くり抜き）までの距離（惑星ローカル座標）。洞窟の無い惑星は None
     #[pyo3(signature = (q, grad=false))]
     fn cave_dist<'py>(slf: &Bound<'py, Self>, q: &Bound<'py, PyAny>, grad: bool) -> R<Bound<'py, PyAny>> {
-        let _ = (q, grad);
-        Ok(slf.py().None().into_bound(slf.py()))
+        let r = Self::_nat(slf)?.call_method1("cave_dist", (rows3(slf.py(), &v3s(q)?)?,))?;
+        if grad { Ok(r) } else { r.get_item(0) }
+    }
+    /// くり抜き（線路のトンネルなど）を差し替える（惑星ローカル：a・b (N,3)、半径 r (N,)。A-24）
+    fn set_bores(slf: &Bound<'_, Self>, a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>, r: &Bound<'_, PyAny>) -> R<()> {
+        let py = slf.py();
+        let n = fv(r)?.len();
+        Self::_nat(slf)?.call_method1("set_bores", (arr(py, fv(a)?, &[n, 3])?, arr(py, fv(b)?, &[n, 3])?, arr(py, fv(r)?, &[n])?))?;
+        Ok(())
+    }
+    /// 惑星ローカルの点から radius 以内のくり抜きの箱 [(lo, hi)]（描画用）
+    fn bore_boxes<'py>(slf: &Bound<'py, Self>, center_local: &Bound<'py, PyAny>, radius: f64) -> R<Bound<'py, PyAny>> {
+        Self::_nat(slf)?.call_method1("bore_boxes", (v3(center_local)?.to_vec(), radius))
     }
     /// 世界座標 (N,3) の点の水深（水面からの深さ。水の外は負）
     pub(crate) fn water_depth<'py>(slf: &Bound<'py, Self>, p: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {

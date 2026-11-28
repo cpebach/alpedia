@@ -38,6 +38,8 @@ pub struct Strip {
     pub rgb: [f64; 3],
     /// 区切り（i0, i1, 中心の向き, 中心から点までの角度の最大）：折れ線を 16 点ずつに分けた囲み
     chunks: Vec<(usize, usize, [f64; 3], f64)>,
+    /// 帯全体の囲み（中心の向き, 角度の最大）。道路が多くても、遠い帯は一度で飛ばす（A-24）
+    all: ([f64; 3], f64),
 }
 
 pub enum Pave {
@@ -110,7 +112,16 @@ impl Strip {
             chunks.push((i0, i1, c, ang));
             i0 = i1;
         }
-        Strip { pts, half, edge, rgb, chunks }
+        let mut c = [0.0; 3];
+        for p in &pts {
+            for j in 0..3 {
+                c[j] += p[j];
+            }
+        }
+        let l = dot(c, c).sqrt().max(1e-12);
+        let c = [c[0] / l, c[1] / l, c[2] / l];
+        let ang = pts.iter().map(|p| dot(*p, c).clamp(-1.0, 1.0).acos()).fold(0.0, f64::max);
+        Strip { pts, half, edge, rgb, chunks, all: (c, ang) }
     }
 
     /// blur：見る点の間隔（m。遠景の粗いメッシュ）。帯が間隔より細いときは薄く広げる（ぎざぎざにしない）
@@ -121,6 +132,9 @@ impl Strip {
         let reach = self.half + self.edge / 2.0 + e / 2.0;
         let mut best = f64::INFINITY;
         let pad = (reach + 1.0) / radius;
+        if dot(q, self.all.0) < (self.all.1 + pad).min(3.0).cos() {
+            return None;
+        }
         for (i0, i1, c, ang) in &self.chunks {
             if dot(q, *c) < (ang + pad).min(3.0).cos() {
                 continue;

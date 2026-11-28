@@ -287,7 +287,10 @@ class NpcView:
                 self.mesh.np.hide()
                 self.visible = False
             return
-        live = [n for n in c.npcs if citylife.npc_alive(c, n)]
+        # カメラから近い住民だけ（街が広くて人が多くても重くならないように。A-24）
+        lo = (np.asarray(origin, float) - c.x) @ c.R
+        live = [n for n in c.npcs if citylife.npc_alive(c, n)
+                and float(np.sum((n["pos"] - lo) ** 2)) < (max_dist + n["wander"]) ** 2]
         boxes_c, boxes_a, boxes_e, cols = [], [], [], []
         for n in live:
             p, f, up = citylife.npc_pose(c, n, t)

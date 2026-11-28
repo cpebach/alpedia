@@ -24,6 +24,7 @@ TRACK_GAP = 2.25        # 複線：真ん中から左右の線路まで（m）
 CLEAR = 22.0            # 線路のまわりの建物を建てない幅（m。建物の半分の大きさに足す）
 GRADE = 0.035           # 線路の坂の上限
 STATION_OFF = 45.0      # 駅：場所の中心から線路の始まりまで
+# 線路の道筋は transit.py（地形に合わせた曲線・高架・橋・切り通し・トンネル。A-24）
 
 
 def rng(*keys):
@@ -102,15 +103,14 @@ def choose_sites(pl, seed, avoid=()):
     for kind in ORDER:
         Rk = KINDS[kind]["R"]
         best = None
-        for i in range(n):
-            if wet[i] > 0.12 or h[i] < 3.0 or h[i] > 380.0 or rel[i] > 90.0:
-                continue
-            if angdist(cand[i], spawn, R) < Rk + NEAR_SPAWN:
-                continue
-            if any(angdist(cand[i], s["d"], R) < Rk + s["R"] + SEP for s in out):
-                continue
-            if any(angdist(cand[i], ad, R) < Rk + ar + 300.0 for ad, ar in avoid):
-                continue
+        # 置けない候補をまとめて外す（A-24：1 つずつ距離を測っていて遅かった）
+        ok = (wet <= 0.12) & (h >= 3.0) & (h <= 380.0) & (rel <= 90.0)
+        ok &= np.arccos(np.clip(cand @ spawn, -1, 1)) * R >= Rk + NEAR_SPAWN
+        for s in out:
+            ok &= np.arccos(np.clip(cand @ s["d"], -1, 1)) * R >= Rk + s["R"] + SEP
+        for ad, ar in avoid:
+            ok &= np.arccos(np.clip(cand @ np.asarray(ad, float), -1, 1)) * R >= Rk + ar + 300.0
+        for i in np.nonzero(ok)[0]:
             score = rel[i] + 300.0 * wet[i] + 0.004 * dist[i]
             if best is None or score < best[0]:
                 best = (score, i)
@@ -245,60 +245,6 @@ LAYOUT = {"tokyo": _tokyo, "newyork": _newyork, "industrial": _industrial}
 # ---------------------------------------------------------------------------
 # 線路
 # ---------------------------------------------------------------------------
-def _edges(sites, R):
-    """最小全域木 ＋ 大きな街どうし"""
-    n = len(sites)
-    if n < 2:
-        return []
-    D = np.array([[angdist(a["d"], b["d"], R) for b in sites] for a in sites])
-    inside, edges = {0}, []
-    while len(inside) < n:
-        best = min((D[i, j], i, j) for i in inside for j in range(n) if j not in inside)
-        edges.append((best[1], best[2]))
-        inside.add(best[2])
-    big = [i for i, s in enumerate(sites) if s["kind"] in ("tokyo", "newyork")]
-    for a in big:
-        for b in big:
-            if a < b and (a, b) not in edges and (b, a) not in edges:
-                edges.append((a, b))
-    return edges
-
-
-def _endpoint(site, other_d, R):
-    """駅：場所の中心から相手の方へ STATION_OFF m の所の向き"""
-    d = site["d"]
-    t = unit(other_d - d * (other_d @ d))
-    return unit(d * R + t * STATION_OFF)
-
-
-def _line(pl, a, b, lid):
-    """場所 a → b の線路の真ん中の点（惑星ローカル、レールの上面）と上向き。山が多すぎれば None"""
-    R = pl.radius
-    p0, p1 = _endpoint(a, b["d"], R), _endpoint(b, a["d"], R)
-    ang = float(np.arccos(np.clip(p0 @ p1, -1, 1)))
-    n = max(int(ang * R / STEP), 2)
-    t = np.linspace(0, 1, n + 1)
-    so = np.sin(ang)
-    D = unit((np.sin((1 - t) * ang)[:, None] * p0 + np.sin(t * ang)[:, None] * p1) / so)
-    g, w = ground(pl, D)
-    h = g - R
-    wl = w - R
-    tgt = np.where(wl > h + 0.2, wl + 6.0, h + 0.6)
-    k = 7
-    pad = np.concatenate([np.full(k, tgt[0]), tgt, np.full(k, tgt[-1])])
-    sm = np.convolve(pad, np.ones(2 * k + 1) / (2 * k + 1), mode="valid")
-    sm = np.maximum(sm, np.where(wl > h + 0.2, wl + 6.0, -1e9))
-    ds = ang * R / n
-    for _ in range(2):
-        for i in range(1, len(sm)):
-            sm[i] = np.clip(sm[i], sm[i - 1] - GRADE * ds, sm[i - 1] + GRADE * ds)
-        for i in range(len(sm) - 2, -1, -1):
-            sm[i] = np.clip(sm[i], sm[i + 1] - GRADE * ds, sm[i + 1] + GRADE * ds)
-    if float(np.max(h - sm)) > 60.0:
-        return None                                     # 深すぎる切り通し（山）
-    return D * (R + sm)[:, None], D, g
-
-
 def offset_track(P, U, side):
     """真ん中の点 P の左右 side m の線路（P・U は (n,3)）"""
     T = np.gradient(P, axis=0)
@@ -307,8 +253,9 @@ def offset_track(P, U, side):
     return P + right * side
 
 
-def generate(pl, seed, avoid=()):
-    """{"sites", "buildings", "lines"}"""
+def generate(pl, seed, avoid=(), towns=()):
+    """{"sites", "buildings", "lines", "ports", "ferries"}。towns：街 MOD の街（線路と道路で結ぶ。A-24）"""
+    from . import transit
     R = pl.radius
     sites = choose_sites(pl, seed, avoid)
     buildings = []
@@ -320,19 +267,13 @@ def generate(pl, seed, avoid=()):
             b["site"] = s["id"]
             b["seed"] = int(r.integers(1 << 30))
             buildings.append(b)
-    lines = []
     by = {s["id"]: s for s in sites}
-    for ia, ib in _edges(sites, R):
-        a, b = sites[ia], sites[ib]
-        res = _line(pl, a, b, len(lines))
-        if res is None:
-            continue
-        P, D, g = res
-        lid = f"L{len(lines)}"
-        U = D
-        lines.append({"id": lid, "a": a["id"], "b": b["id"], "name": f"{a['name']}・{b['name']}線",
-                      "P": P, "U": U, "ground": g,
-                      "tracks": [offset_track(P, U, TRACK_GAP), offset_track(P, U, -TRACK_GAP)]})
+    # 交通網：線路（地形に合わせた曲線・高架・橋・切り通し・トンネル）・港・フェリー（A-24）
+    grid = transit.Grid(pl)
+    nodes = transit.nodes_of(pl, sites, towns)
+    lines = transit.network(pl, grid, nodes, seed)
+    port_list = transit.ports(pl, grid, nodes, towns) if getattr(pl, "has_water", True) else []
+    ferry_list = transit.ferries(pl, grid, port_list)
     # 建物の向き・地面
     if buildings:
         bd = np.array([along(by[b["site"]]["d"], by[b["site"]]["F"], b["x"], b["z"], R) for b in buildings])
@@ -354,4 +295,4 @@ def generate(pl, seed, avoid=()):
                 b["g"] = float(gg)
                 out.append(b)
         buildings = out
-    return {"sites": sites, "buildings": buildings, "lines": lines}
+    return {"sites": sites, "buildings": buildings, "lines": lines, "ports": port_list, "ferries": ferry_list}

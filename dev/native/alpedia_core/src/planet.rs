@@ -172,6 +172,69 @@ pub struct Shape {
     pub volcanoes: std::sync::OnceLock<Vec<Volcano>>,
     /// 形ごとの番号（スレッドごとのタイルの覚えの鍵。A-23）
     uid: u64,
+    /// くり抜き（線路のトンネル・切り通しなど。どの惑星でも。A-24）。差し替えるたびに版を上げる
+    bores: RwLock<Arc<Bores>>,
+    bores_n: std::sync::atomic::AtomicUsize,
+    bores_ver: std::sync::atomic::AtomicU64,
+}
+
+/// くり抜きのカプセル（両端 a・b、半径 r）と、空間の格子（BORE_CELL m の升目 → カプセルの番号）
+#[derive(Default)]
+pub struct Bores {
+    pub a: Vec<[f64; 3]>,
+    pub b: Vec<[f64; 3]>,
+    pub r: Vec<f64>,
+    index: HashMap<(i64, i64, i64), Vec<u32>>,
+}
+const BORE_CELL: f64 = 24.0;
+
+impl Bores {
+    fn new(caps: Vec<([f64; 3], [f64; 3], f64)>) -> Self {
+        let mut s = Bores::default();
+        for (k, (a, b, r)) in caps.into_iter().enumerate() {
+            let lo = [a[0].min(b[0]) - r, a[1].min(b[1]) - r, a[2].min(b[2]) - r];
+            let hi = [a[0].max(b[0]) + r, a[1].max(b[1]) + r, a[2].max(b[2]) + r];
+            let c = |x: f64| (x / BORE_CELL).floor() as i64;
+            for x in c(lo[0])..=c(hi[0]) {
+                for y in c(lo[1])..=c(hi[1]) {
+                    for z in c(lo[2])..=c(hi[2]) {
+                        s.index.entry((x, y, z)).or_default().push(k as u32);
+                    }
+                }
+            }
+            s.a.push(a);
+            s.b.push(b);
+            s.r.push(r);
+        }
+        s
+    }
+    /// 点から一番近いくり抜きの面までの距離（中が負）と、外向き
+    fn dist(&self, q: [f64; 3]) -> (f64, [f64; 3]) {
+        let mut best = (1e9, [0.0; 3]);
+        let key = ((q[0] / BORE_CELL).floor() as i64, (q[1] / BORE_CELL).floor() as i64, (q[2] / BORE_CELL).floor() as i64);
+        if let Some(ks) = self.index.get(&key) {
+            for &k in ks {
+                let k = k as usize;
+                let (a, b) = (self.a[k], self.b[k]);
+                let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let t = (dot([q[0] - a[0], q[1] - a[1], q[2] - a[2]], ab) / dot(ab, ab).max(1e-12)).clamp(0.0, 1.0);
+                let c = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+                let v = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
+                let l = dot(v, v).sqrt();
+                let d = l - self.r[k];
+                if d < best.0 {
+                    let li = l.max(1e-9);
+                    best = (d, [v[0] / li, v[1] / li, v[2] / li]);
+                }
+            }
+        }
+        best
+    }
+}
+
+thread_local! {
+    /// スレッドごとの、くり抜きの覚え（形の番号, 版, 中身）。共有の鍵を毎回取らない（A-23 と同じ考え）
+    static BORES_TL: std::cell::RefCell<Vec<(u64, u64, Arc<Bores>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 static SHAPE_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -195,7 +258,9 @@ impl Shape {
         let n = ((std::f64::consts::PI / 2.0 * radius / RES / TILE as f64).ceil() as usize) * TILE;
         Shape { radius, amp, freq, seed, earth, n, falls: std::sync::OnceLock::new(), tiles: RwLock::new((HashMap::new(), VecDeque::new())),
                 paving: RwLock::new(Vec::new()), volcanoes: std::sync::OnceLock::new(),
-                uid: SHAPE_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+                uid: SHAPE_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                bores: RwLock::new(Arc::new(Bores::default())), bores_n: std::sync::atomic::AtomicUsize::new(0),
+                bores_ver: std::sync::atomic::AtomicU64::new(0) }
     }
 
     fn ang(&self, d: [f64; 3], r: [f64; 3]) -> f64 {
@@ -741,8 +806,73 @@ impl Shape {
         v
     }
 
-    /// 洞窟（くり抜き）までの距離と、その向き（惑星ローカル座標）。洞窟が無ければ (1e9, 0)。
+    /// くり抜き（線路のトンネルなど）を差し替える（惑星ローカルのカプセル (a, b, 半径)。A-24）
+    pub fn set_bores(&self, caps: Vec<([f64; 3], [f64; 3], f64)>) {
+        let n = caps.len();
+        let b = Arc::new(Bores::new(caps));
+        *self.bores.write().unwrap() = b;
+        self.bores_n.store(n, std::sync::atomic::Ordering::Release);
+        self.bores_ver.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+    pub fn has_bores(&self) -> bool {
+        self.bores_n.load(std::sync::atomic::Ordering::Acquire) > 0
+    }
+    fn bores_now(&self) -> Arc<Bores> {
+        let ver = self.bores_ver.load(std::sync::atomic::Ordering::Acquire);
+        let hit = BORES_TL.with(|m| m.borrow().iter().find(|x| x.0 == self.uid && x.1 == ver).map(|x| x.2.clone()));
+        if let Some(b) = hit {
+            return b;
+        }
+        let b = self.bores.read().unwrap().clone();
+        BORES_TL.with(|m| {
+            let mut m = m.borrow_mut();
+            m.retain(|x| x.0 != self.uid);
+            if m.len() >= 8 {
+                m.remove(0);
+            }
+            m.push((self.uid, ver, b.clone()));
+        });
+        b
+    }
+    /// 点から radius 以内のくり抜きの箱（描画で、細かく作る所を決める）
+    pub fn bore_boxes(&self, c: [f64; 3], radius: f64) -> Vec<([f64; 3], [f64; 3])> {
+        if !self.has_bores() {
+            return vec![];
+        }
+        let b = self.bores_now();
+        let cl = |x: f64| (x / BORE_CELL).floor() as i64;
+        let mut ks: Vec<u32> = vec![];
+        for x in cl(c[0] - radius)..=cl(c[0] + radius) {
+            for y in cl(c[1] - radius)..=cl(c[1] + radius) {
+                for z in cl(c[2] - radius)..=cl(c[2] + radius) {
+                    if let Some(v) = b.index.get(&(x, y, z)) {
+                        ks.extend(v.iter().copied());
+                    }
+                }
+            }
+        }
+        ks.sort_unstable();
+        ks.dedup();
+        ks.into_iter().map(|k| {
+            let k = k as usize;
+            let (a, e, r) = (b.a[k], b.b[k], b.r[k] + 1.0);
+            ([a[0].min(e[0]) - r, a[1].min(e[1]) - r, a[2].min(e[2]) - r], [a[0].max(e[0]) + r, a[1].max(e[1]) + r, a[2].max(e[2]) + r])
+        }).collect()
+    }
+
+    /// 洞窟・くり抜きまでの距離と、その向き（惑星ローカル座標）。無ければ (1e9, 0)。
     pub fn cave_dist(&self, q: [f64; 3]) -> (f64, [f64; 3]) {
+        let mut best = self.earth_cave_dist(q);
+        if self.has_bores() {
+            let b = self.bores_now().dist(q);
+            if b.0 < best.0 {
+                best = b;
+            }
+        }
+        best
+    }
+
+    fn earth_cave_dist(&self, q: [f64; 3]) -> (f64, [f64; 3]) {
         let mut best = (1e9, [0.0; 3]);
         let e = match &self.earth {
             Some(e) => e,
@@ -788,7 +918,7 @@ impl Shape {
             }
             d = d.max(-m);
         }
-        if self.earth.is_some() {
+        if self.earth.is_some() || self.has_bores() {
             d = d.max(-self.cave_dist(q).0);
         }
         d
@@ -840,7 +970,7 @@ impl Shape {
                 g = [-v[0] / vl, -v[1] / vl, -v[2] / vl];
             }
         }
-        if self.earth.is_some() {
+        if self.earth.is_some() || self.has_bores() {
             let (c, cg) = self.cave_dist(q);
             if -c > d {
                 d = -c;

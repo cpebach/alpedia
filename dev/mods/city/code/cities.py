@@ -470,6 +470,15 @@ def build_surface_city(city, planet, center_dir, rng, radius, scale=1.0):
         _tower(city, rng, base, ce["fr"], w_, d_, h, b)
         tops.append((b, base, ce["fr"], h, min(w_, d_)))
         b += 1
+        # 区画の縁（歩道）を歩く住民：街のどこにでもいるように（A-24）
+        if rng.random() < 0.4:
+            fr = ce["fr"]
+            side = fr[[0, 2][int(rng.integers(2))]] * (1 if rng.random() < 0.5 else -1)
+            along = fr[2] if side @ fr[0] != 0 and abs(side @ fr[0]) > 0.5 else fr[0]
+            wp = ce["c"] + side * (half - STRIP * 0.5) + along * rng.uniform(-half + 2, half - 2)
+            wd = (wp - pc) / np.linalg.norm(wp - pc)
+            citylife.add_npc(city, rng, "citizen", pc + wd * ce["top"] - city.x, along, fr[1], -1,
+                             wander=float(rng.uniform(1.0, 2.0)))
     # 高いビルどうしを結ぶ連絡通路
     for k in range(len(tops)):
         for m in range(k + 1, len(tops)):

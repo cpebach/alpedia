@@ -103,6 +103,10 @@ def _mods(ca):
     return tuple(importlib.import_module(pkg + "." + m) for m in ("cities", "citylife", "metro", "blockify"))
 
 
+STREET_NPCS = 40          # 地区ごとの、道を歩く住民の数（A-24）
+STREET_NPC_SEP = 22.0     # 住民どうしの間（m）
+
+
 def build(ca, pl, pi, site, mplan, seed):
     """場所 site の街（City）を作る。建てられる建物が無ければ None"""
     cities, citylife, metro, blockify = _mods(ca)
@@ -260,6 +264,21 @@ def build(ca, pl, pi, site, mplan, seed):
                 ch = choose(bs, key, sep=60.0)
                 if ch is not None:
                     rooms(ch[1], grade, label)
+    # 道に面した建物の前を歩く住民（お店の前だけでなく地区全体に。間を空けて。A-24）
+    street = [b for b in mine if faces_street(b)]
+    order = rng.permutation(len(street))
+    walk = []
+    for k in order:
+        if len(walk) >= STREET_NPCS:
+            break
+        b = street[int(k)]
+        if any(np.hypot(b["x"] - x, b["z"] - z) < STREET_NPC_SEP for x, z in walk):
+            continue
+        h = host(b)
+        if not h.ok:
+            continue
+        walk.append((b["x"], b["z"]))
+        citizen(h, len(walk), "worker" if works else "metro")
     if not c.parts:
         return None
     blockify.extract(c)

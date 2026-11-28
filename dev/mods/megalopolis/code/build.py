@@ -168,8 +168,17 @@ RAIL_X = (3, 7, 10, 14)    # レールのセル（真ん中から ±2.25 m の�
 RAIL_TOP = 1.5             # 区間の原点からレールの上面まで（m）
 
 
-def segment(n_len, pier_depth=0.0, ballast="rock"):
-    """長さ n_len セルの区間。pier_depth > 0 なら始まりに橋脚（m）"""
+# トンネル（A-24）：くり抜きの中心はレールの上面から BORE_UP 上・半径 BORE_R（transit.py と同じ）。
+# 内張りはその内側の環、出入口は環の外側の壁
+TUN_IN, TUN_OUT = 4.55, 5.05          # 内張りの環の内側・外側の半径（m）
+PORTAL_R = 8.5                        # 出入口の壁の大きさ（m）
+
+
+def segment(n_len, pier_depth=0.0, ballast="rock", kind="ground", portal=(False, False)):
+    """長さ n_len セルの区間。pier_depth > 0 なら始まりに橋脚（m）。
+    kind：ground（地面）・viaduct（高架：欄干）・bridge（橋：鉄の欄干と桁・太い橋脚）・cut（切り通し）・tunnel（内張り）。
+    portal：(始まり, 終わり) にトンネルの出入口の壁を付けるか（A-24）"""
+    from .transit import BORE_UP
     V = {}
     for i in range(n_len):
         for x in range(SEG_W):
@@ -179,10 +188,38 @@ def segment(n_len, pier_depth=0.0, ballast="rock"):
                 V[(x, 1, i)] = "wood"
         for x in RAIL_X:
             V[(x, 2, i)] = "steel"
+    if kind in ("viaduct", "bridge"):
+        rail = "steel" if kind == "bridge" else "concrete"
+        for i in range(n_len):
+            for x in (0, SEG_W - 1):
+                for y in (1, 2, 3) if kind == "bridge" else (1, 2):
+                    V[(x, y, i)] = rail
+            if kind == "bridge":
+                for x in (0, 1, SEG_W - 2, SEG_W - 1):
+                    V[(x, -1, i)] = "steel"            # 箱桁の縁
+    if kind == "tunnel":
+        yc = RAIL_TOP + BORE_UP
+        for i in range(n_len):
+            for x in range(-4, SEG_W + 4):
+                for y in range(1, int((yc + TUN_OUT) / SEG_S) + 1):
+                    xm = (x + 0.5) * SEG_S - SEG_W * SEG_S / 2
+                    ym = (y + 0.5) * SEG_S
+                    if TUN_IN <= np.hypot(xm, ym - yc) < TUN_OUT:
+                        V[(x, y, i)] = "concrete"
+        for end, on in zip((0, n_len - 1), portal):
+            if not on:
+                continue
+            for x in range(-int(PORTAL_R / SEG_S) + SEG_W // 2, int(PORTAL_R / SEG_S) + SEG_W // 2):
+                for y in range(0, int((yc + PORTAL_R) / SEG_S)):
+                    xm = (x + 0.5) * SEG_S - SEG_W * SEG_S / 2
+                    ym = (y + 0.5) * SEG_S
+                    if np.hypot(xm, ym - yc) >= TUN_IN and (ym >= 0.5 or abs(xm) > SEG_W * SEG_S / 2):
+                        V[(x, y, end)] = "concrete"
     if pier_depth > 0.5:
         n = int(np.ceil(pier_depth / SEG_S))
+        xs = range(5, 13) if kind == "bridge" else range(6, 12)
         for j in range(1, n + 1):
-            for x in range(6, 12):
+            for x in xs:
                 for i in range(0, 3):
                     V[(x, -j, i)] = "concrete"
     return [(c, m, None) for c, m in V.items()]
@@ -319,3 +356,104 @@ def car_origin_local():
     """車両の原点（セル (0,0,0) の角）の、車両の真ん中・レールの上面からのずれ（右・上・前）"""
     nx, _, nz = CAR_N
     return np.array([-nx * CAR_S / 2, 0.0, -nz * CAR_S / 2])
+
+
+# ---------------------------------------------------------------------------
+# 港の桟橋とフェリー（A-24。セル 1 m）
+# ---------------------------------------------------------------------------
+PORT_S = 1.0
+PIER_W = 6
+PIER_TOP = 1.6              # 桟橋の床の上面：海面から（m）
+
+
+def pier(n_len, depths):
+    """桟橋：幅 PIER_W・長さ n_len セル。原点（セル (0,0,0) の角）は岸の真ん中の左、床の上面が y=1。
+    depths：杭の所（6 m ごと）の、床から海底までの深さ（m）。先に待合所の屋根、先端に係船柱"""
+    V = {}
+    for z in range(n_len):
+        for x in range(PIER_W):
+            V[(x, 0, z)] = "wood"
+        if z % 2 == 0:
+            for x in (0, PIER_W - 1):
+                V[(x, 1, z)] = "steel"                  # 手すり
+    for k, d in enumerate(depths):
+        z = min(k * 6, n_len - 1)
+        for x in (0, PIER_W - 1):
+            for y in range(1, int(np.ceil(d)) + 1):
+                V[(x, -y, z)] = "concrete"              # 杭
+    # 待合所（岸の近く）：柱と屋根
+    for z in range(2, 10):
+        for x in range(PIER_W):
+            V[(x, 4, z)] = "hull_white"
+    for z in (2, 9):
+        for x in (0, PIER_W - 1):
+            for y in (1, 2, 3):
+                V[(x, y, z)] = "steel"
+    # 先端の係船柱
+    for x in (1, PIER_W - 2):
+        V[(x, 1, n_len - 1)] = "hull_black"
+    out = [(c, m, None) for c, m in V.items()]
+    for z in (4, 7):
+        out = [v for v in out if v[0] != (1, 1, z)]
+        out.append(((1, 1, z), "wood", {"def": "seat", "dir": 0}))
+    return out
+
+
+def pier_place(P_land, U, out_dir):
+    """桟橋の (原点, 回転)：P_land は岸の海面の点（世界）、out_dir は沖の向き"""
+    from .plan import unit
+    up = unit(U)
+    fwd = unit(out_dir - up * (out_dir @ up))
+    right = np.cross(up, fwd)
+    org = P_land + up * (PIER_TOP - PORT_S) - right * (PIER_W * PORT_S / 2)
+    return org, np.stack([right, up, fwd], axis=1)
+
+
+FERRY_N = (10, 7, 32)       # 幅・高さ・長さのセル数
+FERRY_LEN = FERRY_N[2] * PORT_S
+
+
+def ferry():
+    """フェリー（船体・甲板・客室）。甲板の上面が y=3（海面から PIER_TOP）"""
+    nx, ny, nz = FERRY_N
+    V = {}
+    for z in range(nz):
+        bow = max(0, z - (nz - 6))                     # 舳先は細く
+        x0, x1 = bow // 2, nx - 1 - bow // 2
+        for x in range(x0 + 1, x1):
+            V[(x, 0, z)] = "hull_black"                # 船底
+        for y in (0, 1):
+            V[(x0, y, z)] = "hull_red" if y == 1 else "hull_black"
+            V[(x1, y, z)] = "hull_red" if y == 1 else "hull_black"
+        for x in range(x0, x1 + 1):
+            V[(x, 2, z)] = "wood"                      # 甲板
+        if z % 2 == 0 and z > 1:
+            V[(x0, 3, z)] = "steel"
+            V[(x1, 3, z)] = "steel"                    # 手すり（船尾はあけて乗り降りする）
+    for z in range(0, 2):
+        V[(0, 1, z)] = "hull_red"
+        V[(nx - 1, 1, z)] = "hull_red"
+    # 客室（真ん中）：ガラスの窓・白い屋根・両側に入口
+    for z in range(10, 20):
+        for x in range(2, nx - 2):
+            V[(x, 6, z)] = "hull_white"
+        for y in (3, 4, 5):
+            for x in (2, nx - 3):
+                if z in (14, 15) and y < 5:
+                    continue
+                V[(x, y, z)] = "glass" if y == 4 else "hull_white"
+        if z in (10, 19):
+            for x in range(3, nx - 3):
+                for y in (3, 4, 5):
+                    V[(x, y, z)] = "glass" if y == 4 else "hull_white"
+    out = [(c, m, None) for c, m in V.items()]
+    for z in (12, 17):
+        for x in (3, nx - 4):
+            out.append(((x, 3, z), "steel", {"def": "seat", "dir": 4}))
+    return out
+
+
+def ferry_origin_local():
+    """フェリーの原点（セル (0,0,0) の角）の、船の真ん中・海面からのずれ（右・上・前）"""
+    nx, _, nz = FERRY_N
+    return np.array([-nx * PORT_S / 2, PIER_TOP - 3 * PORT_S, -nz * PORT_S / 2])

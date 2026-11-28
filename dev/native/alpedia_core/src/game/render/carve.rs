@@ -115,7 +115,12 @@ impl CarveView {
         let rng = f64of(&Self::ga_range(slf)?)?;
         let ch = f64of(&s.getattr("CH")?)?;
         let mut boxes: Vec<([f64; 3], [f64; 3])> = vec![];
-        if pl.getattr("has_caves")?.is_truthy()? {
+        // くり抜き（線路のトンネルなど。どの惑星でも。A-24）
+        for bx in pl.call_method1("bore_boxes", (np3(py, local), rng))?.iter()? {
+            let bx = bx?;
+            boxes.push((v3(&bx.get_item(0)?)?, v3(&bx.get_item(1)?)?));
+        }
+        if pl.getattr("has_caves")?.is_truthy()? && pl.hasattr("cave_a")? {
             let (ca, cb, ra, rb) = (pl.getattr("cave_a")?, pl.getattr("cave_b")?, pl.getattr("cave_ra")?, pl.getattr("cave_rb")?);
             for k in pl.call_method1("caves_near", (np3(py, local), rng))?.iter()? {
                 let k = k?;

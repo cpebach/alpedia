@@ -131,6 +131,30 @@ class TestMegalopolis(CoreCase):
         w2, m2 = self.mega()
         self.assertEqual([b["id"] for b in m2.plan["buildings"]][:50], [b["id"] for b in m.plan["buildings"]][:50])
 
+    def test_lines_follow_terrain(self):
+        """A-24：線路は地形に合わせて曲がり、高架・橋・切り通し・トンネルになる。地面にめり込まない。掘った所は通れる"""
+        from megalopolis.code import transit
+        w, m = self.mega()
+        pl = w.planets[0]
+        bends, carved = [], []
+        for ln in m.plan["lines"]:
+            r = np.linalg.norm(ln["P"], axis=1)
+            g = ln["ground"]
+            self.assertEqual(len(ln["kinds"]), len(ln["P"]) - 1)
+            for i, k in enumerate(ln["kinds"]):
+                if k in (transit.GROUND, transit.VIADUCT):
+                    self.assertLessEqual(max(g[i], g[i + 1]), min(r[i], r[i + 1]) + transit.CUT_ABOVE + 0.05, "地面にめり込まない")
+                if k in (transit.CUT, transit.TUNNEL):
+                    carved.append(pl.center + ln["P"][i] + ln["U"][i] * 1.8)
+            T = np.diff(ln["P"], axis=0)
+            T /= np.linalg.norm(T, axis=1)[:, None]
+            bends += np.degrees(np.arccos(np.clip(np.sum(T[:-1] * T[1:], 1), -1, 1))).tolist()
+        self.assertLess(max(bends), 6.0, "急なカーブが無い")
+        self.assertGreater(max(bends), 0.3, "まっすぐではなく地形に合わせて曲がる")
+        if carved:
+            d = np.asarray(pl.sdf(np.array(carved)))
+            self.assertTrue((d > 0).all(), "切り通し・トンネルは掘ってあって通れる")
+
     def test_paving(self):
         """街の道はアスファルト・区画はコンクリート・公園は草地のまま。場所どうしの道路も舗装。地表の色に出る"""
         from megalopolis.code import pave, plan
@@ -285,6 +309,19 @@ class TestMegaLife(CoreCase):
         self.assertLess(price["station"], price["view"])
         self.assertTrue(all(h.get("inside") in by for h in M.homes))
 
+    def test_town_lines_and_street_people(self):
+        """A-24：街・村なども線路でつながる（駅は街の外）。大都市の地区は道を歩く人がいる（お店の前だけでない）"""
+        m = self.w.addon("megalopolis")
+        towns = [ln for ln in m.plan["lines"] if ln.get("town")]
+        self.assertTrue(towns, "街・村への線")
+        ends = {ln[e] for ln in towns for e in ("a", "b")}
+        self.assertTrue(any(str(e).startswith("t:") for e in ends))
+        metro = [c for c in self.ca.cities.cities if getattr(c, "stype", "") == "metro"]
+        walkers = [n for c in metro for n in c.npcs if n["role"] == "citizen"]
+        self.assertGreater(len(walkers), 30, "道を歩く人")
+        shops = sum(1 for c in metro for n in c.npcs if n["role"] in ("trader", "estate", "dept"))
+        self.assertGreater(len(walkers), 2 * shops)
+
     def test_station_building(self):
         """都心の駅は駅ビル（壁・屋根・上の階）。工業地帯の駅はそのまま"""
         from megalopolis.code import build
@@ -375,3 +412,38 @@ class TestMegaLife(CoreCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFerry(CoreCase):
+    """A-24：港とフェリー（海のある惑星ガイア。違う大陸の港どうしを結ぶ）"""
+
+    def test_ports_and_ferry(self):
+        from city.code.addon import CityAddon
+        from megalopolis.code.addon import MegaAddon
+        from megalopolis.code import build, plan
+        from main.world import World, default_bodies
+        from test_core import CFG
+        self.world(planets=default_bodies("gaia", False, False))
+        w = World("t", CFG, addons=[CityAddon(), MegaAddon()]).load()
+        m = w.addon("megalopolis")
+        pl = w.planets[0]
+        conts = {p["cont"] for p in m.plan["ports"]}
+        self.assertGreaterEqual(len(conts), 2, "大陸ごとに港")
+        self.assertTrue(m.plan["ferries"], "大陸どうしをフェリーで結ぶ")
+        fr = m.plan["ferries"][0]
+        # 航路は海の上だけ（深さ 1 m より深い。両端の桟橋の近くは浅くてよい）
+        g, wv = plan.ground(pl, plan.unit(fr["P"][5:-5]))
+        self.assertTrue((wv - g > 1.0).all(), "航路は海の上")
+        # 港に止まっている時刻：船尾が桟橋の先に着く
+        k = 0
+        tt = next(t for t in np.arange(0, 6000, 2.0) if m.ferry_s(k, t)[1] == 0.0)
+        s, v = m.ferry_s(k, tt)
+        self.assertAlmostEqual(s, 1.0 + build.FERRY_LEN / 2, delta=0.01)
+        # 近くにいると船を作り、動かす
+        R, x, t = m.ferries[k][1].frame(m.ferry_s(k, w.time)[0])
+        w.player.flying = True
+        for _ in range(int(1.0 / DT)):
+            w.player.pos[:] = x + R[:, 1] * 30
+            w.player.vel[:] = 0
+            w.step(DT)
+        self.assertIn("mf-0", w.constructs, "近くのフェリーは船を作る")

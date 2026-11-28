@@ -186,6 +186,33 @@ pub fn shape_topology<'py>(py: Python<'py>, c: &Bound<'py, PyAny>) -> R<Bound<'p
         p.retain(|&i| !o(i));
         s.retain(|x| !o(x[0]) && !o(x[1]));
         t.retain(|x| !o(x[0]) && !o(x[1]) && !o(x[2]));
+        // 開いた扉のセルをまたいで斜めに埋める三角形・線も外す（扉の穴の角をふさがない。A-24）
+        let doors: std::collections::HashSet<[i64; 3]> = cells.iter().zip(&open).filter(|(_, o)| **o).map(|(q, _)| *q).collect();
+        let spans_door = |ids: &[i64]| -> bool {
+            let mut lo = [i64::MAX; 3];
+            let mut hi = [i64::MIN; 3];
+            for &i in ids {
+                for a in 0..3 {
+                    lo[a] = lo[a].min(cells[i as usize][a]);
+                    hi[a] = hi[a].max(cells[i as usize][a]);
+                }
+            }
+            if (0..3).filter(|&a| hi[a] > lo[a]).count() < 2 {
+                return false;                       // 軸に沿った線：扉をまたがない
+            }
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        if doors.contains(&[x, y, z]) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        };
+        s.retain(|x| !spans_door(x));
+        t.retain(|x| !spans_door(x));
     }
     let (np_, ns, nt) = (p.len(), s.len(), t.len());
     let d = PyDict::new_bound(py);
@@ -947,6 +974,22 @@ pub fn shape_closest_on_shape<'py>(py: Python<'py>, c: &Bound<'py, PyAny>, p: &B
     let np = super::construct::np(py)?;
     let segs = crate::game::construct::as_i64(&topo.get_item("segs")?)?.call_method1("reshape", (-1, 2))?;
     let tris = crate::game::construct::as_i64(&topo.get_item("tris")?)?.call_method1("reshape", (-1, 3))?;
+    // 開いた扉は通り抜けられる（形の線・三角形からは外れているので、ブロックの中心の点も遠くへ。A-24）
+    let open = open_doors_v(c)?;
+    let cen = if open.iter().any(|x| *x) {
+        let mut v: Vec<f64> = crate::game::construct::fv(&cen)?;
+        for (i, o) in open.iter().enumerate() {
+            if *o {
+                v[3 * i] = 1e12;
+                v[3 * i + 1] = 1e12;
+                v[3 * i + 2] = 1e12;
+            }
+        }
+        let n = v.len() / 3;
+        crate::game::construct::arr(py, v, &[n, 3])?
+    } else {
+        cen
+    };
     let res = imp(py, "alpedia_core")?.call_method1("closest_on_shape", (crate::game::construct::cflt(&cen)?, segs, tris,
         v3(p)?.to_vec(), max_dist, Construct::g_size(con(&c)?)?.extract::<f64>()?))?;
     if res.is_none() {

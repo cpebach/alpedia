@@ -68,6 +68,19 @@ class TestDoor(CoreCase):
         self.assertTrue(doors and all(d["state"]["open"] == 1.0 for d in doors))
         self.assertEqual(len(devices.rebuild_networks(c).cavities), 0)
 
+    def test_walk_through_open_door(self):
+        """A-24：開いた扉は通り抜けられる（人の当たり判定に入らない）。閉じた扉はぶつかる"""
+        w = self.world()
+        c, ds = self.make(w, n=6)
+        self.run_for(w, 0.1)
+        ctr = c.voxel_centers()[ds[0]]
+        hits = lambda: [h for h in w.voxel_contacts(ctr, 0.2) if h[0] is c]  # noqa: E731
+        self.assertTrue(hits(), "閉じた扉にはぶつかる")
+        w.interact({"kind": "voxel", "construct": c, "index": ds[0], "face": 4})
+        self.assertFalse(hits(), "開いた扉は通れる")
+        self.assertIsNotNone(w.raycast(ctr + np.array([0.0, 0.0, 3.0]), np.array([0.0, 0.0, -1.0]), 8.0),
+                             "開いた扉も狙える（E で閉める）")
+
     def test_inner_faces_are_marked(self):
         """閉じた空洞の方を向いた面は inner（遠くからは描かない）。扉を開けると無くなる"""
         w = self.world()
