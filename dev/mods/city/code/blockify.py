@@ -141,6 +141,11 @@ class Streamer:
     def save(self):
         self.world.settings["city_blocks"] = {"kept": sorted(self.kept), "gone": sorted(self.gone)}
 
+    def save_skip(self):
+        """保存しない建物（A-25）：置いたまま手を加えていない物（近づけばまた作る）"""
+        cons = self.world.constructs
+        return [cid for cid, ver in self.made.items() if cid in cons and ver in (None, cons[cid].version)]
+
     def _plan(self, city):
         p = self._plans.get(city.id)
         if p is None:

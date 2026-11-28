@@ -44,7 +44,7 @@ impl T {
 
 const WORLD: &[(&str, T)] = &[
     ("format", T::Int), ("name", T::Str), ("voxel_size", T::Num), ("gravity_scale", T::Num), ("cleanup", T::Dict),
-    ("player", T::Str), ("planets", T::List), ("time", T::Num), ("full_rigid", T::Bool), ("tutorial", T::Bool),
+    ("player", T::Str), ("summary", T::Dict), ("planets", T::List), ("time", T::Num), ("full_rigid", T::Bool), ("tutorial", T::Bool),
     ("starter_sample", T::Bool), ("mode", T::Str),
     // buildkit.ensure が MOD ごとに作った建物の ID（C-05）
     ("blocks", T::Dict),

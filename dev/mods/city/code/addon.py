@@ -43,6 +43,10 @@ class CityAddon(Addon):
             world.settings["city_state"] = self.cities.to_state()
             self.blocks.save()
 
+    def save_skip(self, world):
+        """保存しない構築物：置いたまま手を加えていない街の建物（A-25）"""
+        return self.blocks.save_skip() if self.cities.enabled and getattr(self, "blocks", None) is not None else []
+
     # ------------------------------------------------------------------
     # 1ティックごと
     # ------------------------------------------------------------------

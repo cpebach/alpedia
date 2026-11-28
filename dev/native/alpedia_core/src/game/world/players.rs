@@ -111,8 +111,11 @@ impl World {
         Ok(a1(py, [c[0], c[1] + (r + 2.0), c[2]]))
     }
 
-    /// 保存する中身（ファイル名 → JSON）。保存と、マルチプレイの参加者へ送るのに使う
-    pub(crate) fn snapshot<'py>(slf: &Bound<'py, Self>) -> R<Bound<'py, PyDict>> {
+    /// 保存する中身（ファイル名 → JSON）。保存と、マルチプレイの参加者へ送るのに使う。
+    /// for_save：ディスクに書くとき。MOD が近づくと置き直す手を加えていない構築物（MOD の save_skip）は入れず、
+    /// world.json に一覧用の要約（summary）を書く（A-25）
+    #[pyo3(signature = (for_save=false))]
+    pub(crate) fn snapshot<'py>(slf: &Bound<'py, Self>, for_save: bool) -> R<Bound<'py, PyDict>> {
         let py = slf.py();
         let st = Self::settings(slf)?;
         st.set_item("time", slf.borrow().time)?;
@@ -137,11 +140,29 @@ impl World {
         out.set_item("world.json", &st)?;
         let cl = PyList::empty_bound(py);
         let sp = PyDict::new_bound(py);
-        for c in Self::cons_v(slf)? {
-            cl.append(Construct::to_dict(con(&c)?).map(|v| IntoPy::<PyObject>::into_py(v, c.py()).into_bound(c.py()))?)?;
+        let skip = pyo3::types::PySet::empty_bound(py)?;
+        if for_save {
+            for a in Self::addons_v(slf)? {
+                if a.hasattr("save_skip")? {
+                    for k in a.call_method1("save_skip", (slf,))?.iter()? {
+                        skip.add(k?)?;
+                    }
+                }
+            }
         }
-        for c in Self::cons_v(slf)? {
-            sp.set_item(Construct::g_id(con(&c)?)?, Construct::spawn_dict(con(&c)?).map(|v| IntoPy::<PyObject>::into_py(v, c.py()).into_bound(c.py()))?)?;
+        let keep: Vec<Bound<'py, PyAny>> = Self::cons_v(slf)?.into_iter()
+            .filter(|c| Construct::g_id(con(c).unwrap()).map(|id| !skip.contains(id).unwrap_or(false)).unwrap_or(true)).collect();
+        for c in &keep {
+            cl.append(Construct::to_dict(con(c)?).map(|v| IntoPy::<PyObject>::into_py(v, c.py()).into_bound(c.py()))?)?;
+        }
+        for c in &keep {
+            sp.set_item(Construct::g_id(con(c)?)?, Construct::spawn_dict(con(c)?).map(|v| IntoPy::<PyObject>::into_py(v, c.py()).into_bound(c.py()))?)?;
+        }
+        if for_save {
+            // 一覧（ワールドの選択）用の要約：constructs.json を開かずに出せるように
+            let sm = PyDict::new_bound(py);
+            sm.set_item("constructs", keep.len())?;
+            st.set_item("summary", sm)?;
         }
         out.set_item("constructs.json", cl)?;
         out.set_item("spawn.json", sp)?;
@@ -157,7 +178,7 @@ impl World {
         if !net.is_none() && !net.call_method0("can_save")?.is_truthy()? {
             return Self::message(slf, "保存はホストが行います（ワールドはホストの PC にあります）");
         }
-        let snap = Self::snapshot(slf)?;
+        let snap = Self::snapshot(slf, true)?;
         if !net.is_none() {
             snap.update(net.call_method0("save_extra")?.downcast::<PyDict>()?.as_mapping())?;      // 参加した人の状態（players.json）
         }

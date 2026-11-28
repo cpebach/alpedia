@@ -245,6 +245,19 @@ class TestMegalopolis(CoreCase):
                 moving = True
                 break
         self.assertTrue(moving, "電車が走る")
+        # 保存：置いたまま手を加えていない建物・線路と電車は保存しない（近づけばまた作る）。一覧用の要約を world.json に（A-25）
+        import json
+        from main import native
+        w.save()
+        saved = json.loads((w.dir / "constructs.json").read_text(encoding="utf-8"))
+        self.assertFalse(any(str(c["id"]).startswith(("mb-", "ms-", "mst-", "mt-")) for c in saved))
+        s = json.loads((w.dir / "world.json").read_text(encoding="utf-8"))
+        self.assertEqual(s["summary"]["constructs"], len(saved))
+        # ワールドの一覧は constructs.json を開かない（大きくても速い）
+        (w.dir / "constructs.json").write_text("壊れたファイル", encoding="utf-8")
+        info = next(i for i in native.require().menu_list_worlds() if i["name"] == w.dir.name)
+        self.assertEqual(info["constructs"], len(saved))
+        self.assertFalse(info.get("broken"))
         # 離れると片付く
         hold(pl.center + site["d"] * (pl.radius + 80) + site["F"][0] * 4000.0, 3.0)
         self.assertLess(len([c for c in w.constructs if str(c).startswith(f"mb-{site['id']}-")]), len(mine))

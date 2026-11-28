@@ -200,6 +200,14 @@ class MegaAddon(Addon):
     def on_save(self, world):
         world.settings["megalopolis"] = {"kept": sorted(self.kept), "gone": sorted(self.gone)}
 
+    def save_skip(self, world):
+        """保存しない構築物（A-25）：置いたまま手を加えていない建物・線路・駅と、電車・フェリー（近づけばまた作る。
+        保存していたのは読み込みで消して作り直すので、ファイルが大きくなるだけだった）"""
+        cons = world.constructs
+        out = [cid for cid, ver in self.made.items() if cid in cons and ver in (None, cons[cid].version)]
+        out += [cid for cid in cons if str(cid).startswith(("mt-", "mf-"))]
+        return out
+
     # ------------------------------------------------------------------ 毎ティック
     def players(self):
         w = self.world

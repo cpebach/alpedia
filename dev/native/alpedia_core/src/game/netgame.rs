@@ -719,7 +719,7 @@ impl Host {
             }
             Ok(())
         })?;
-        let snap = World::snapshot(wld(&w)?).map(|v| IntoPy::<PyObject>::into_py(v, w.py()).into_bound(w.py()))?;
+        let snap = World::snapshot(wld(&w)?, false).map(|v| IntoPy::<PyObject>::into_py(v, w.py()).into_bound(w.py()))?;
         snap.set_item("player.json", p.call_method0("to_dict")?)?;
         let scripts = Self::g(slf, "files")?.call_method0("all")?;
         let cf = PyDict::new_bound(py);

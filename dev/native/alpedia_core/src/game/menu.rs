@@ -107,10 +107,9 @@ pub fn menu_list_worlds(py: Python<'_>) -> R<Bound<'_, PyList>> {
             Err(e) if is_exc(py, &e) => info.set_item("broken", true)?,
             Err(e) => return Err(e),
         }
-        match read_json(py, &div(&d, "constructs.json")?).and_then(|x| x.len()) {
-            Ok(n) => info.set_item("constructs", n)?,
-            Err(e) if is_exc(py, &e) => {}
-            Err(e) => return Err(e),
+        // 構築物の数は world.json の要約から（constructs.json は大きいので開かない。A-25）
+        if let Ok(n) = s.dget1("summary").and_then(|x| x.dget2("constructs", 0)) {
+            info.set_item("constructs", n)?;
         }
         match read_json(py, &div(&d, "mods.json")?).and_then(|x| x.dget2("enabled", PyList::empty_bound(py))) {
             Ok(m) => info.set_item("mods", m)?,
