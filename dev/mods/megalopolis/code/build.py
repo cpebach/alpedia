@@ -170,13 +170,13 @@ RAIL_TOP = 1.5             # 区間の原点からレールの上面まで（m�
 
 # トンネル（A-24）：くり抜きの中心はレールの上面から BORE_UP 上・半径 BORE_R（transit.py と同じ）。
 # 内張りはその内側の環、出入口は環の外側の壁
-TUN_IN, TUN_OUT = 4.55, 5.05          # 内張りの環の内側・外側の半径（m）
+TUN_IN = 4.55                         # 出入口の壁の穴の半径（m）
 PORTAL_R = 8.5                        # 出入口の壁の大きさ（m）
 
 
 def segment(n_len, pier_depth=0.0, ballast="rock", kind="ground", portal=(False, False)):
     """長さ n_len セルの区間。pier_depth > 0 なら始まりに橋脚（m）。
-    kind：ground（地面）・viaduct（高架：欄干）・bridge（橋：鉄の欄干と桁・太い橋脚）・cut（切り通し）・tunnel（内張り）。
+    kind：ground（地面）・viaduct（高架：欄干）・bridge（橋：鉄の欄干と桁・太い橋脚）・cut（切り通し）・tunnel（掘ったまま）。
     portal：(始まり, 終わり) にトンネルの出入口の壁を付けるか（A-24）"""
     from .transit import BORE_UP
     V = {}
@@ -198,14 +198,8 @@ def segment(n_len, pier_depth=0.0, ballast="rock", kind="ground", portal=(False,
                 for x in (0, 1, SEG_W - 2, SEG_W - 1):
                     V[(x, -1, i)] = "steel"            # 箱桁の縁
     if kind == "tunnel":
+        # 中は掘ったまま（内張りはブロックが多くて重いので作らない。A-25）。出入口の壁だけ
         yc = RAIL_TOP + BORE_UP
-        for i in range(n_len):
-            for x in range(-4, SEG_W + 4):
-                for y in range(1, int((yc + TUN_OUT) / SEG_S) + 1):
-                    xm = (x + 0.5) * SEG_S - SEG_W * SEG_S / 2
-                    ym = (y + 0.5) * SEG_S
-                    if TUN_IN <= np.hypot(xm, ym - yc) < TUN_OUT:
-                        V[(x, y, i)] = "concrete"
         for end, on in zip((0, n_len - 1), portal):
             if not on:
                 continue
@@ -265,7 +259,14 @@ def station(enclosed=False):
         k.fill(x, 1, m + 3, x, 6, m + 3, "steel")
     if enclosed:
         _station_building(k, L, m)
-    return k.voxels()
+    V = [v for v in k.voxels() if v[0] not in (SIGN_CELLS[1], SIGN_CELLS[-1])]
+    for side, cell in SIGN_CELLS.items():
+        V.append((cell, "steel", {"def": "computer", "dir": 1 if side > 0 else 0, "name": "発車案内"}))
+    return V
+
+
+# 発車案内：ホームの上（線路の側を向く）。右（+x）のホームは線路 0（s が増える向き）、左は線路 1
+SIGN_CELLS = {1: (5, 3, STATION_LEN // 2 + 6), -1: (-5, 3, STATION_LEN // 2 + 6)}
 
 
 STATION_TOWER = (25, 26)    # 駅ビルの上の階：真ん中から前後の長さ・高さ（m）
@@ -307,6 +308,7 @@ def station_place(P, U, T):
 CAR_S = 0.5
 CAR_N = (6, 9, 38)          # 幅・高さ（車輪の段を含む）・長さのセル数
 CAR_LEN = CAR_N[2] * CAR_S
+CAR_SIGNS = {0: (0, CAR_N[1] - 3, CAR_N[2] // 2), 1: (CAR_N[0] - 1, CAR_N[1] - 3, CAR_N[2] // 2 + 1)}   # 向き → セル
 CAR_GAP = 1.0
 
 
@@ -343,8 +345,12 @@ def car(color, lead=False, tail=False):
         for z in (zc - 1, zc, zc + 1):
             for x in (0, nx - 1):
                 V[(x, 0, z)] = "hull_black"
-    # 座席（壁ぎわ。座れる）
+    # 座席（壁ぎわ。座れる）と車内の案内（コンピューターの表示。A-25）
+    for cell in CAR_SIGNS.values():
+        V.pop(cell, None)
     out = [(c, m, None) for c, m in V.items()]
+    for d, cell in CAR_SIGNS.items():
+        out.append((cell, "steel", {"def": "computer", "dir": d, "name": "車内の案内"}))
     for z in range(12, nz - 12, 3):
         for x, d in ((1, 0), (nx - 2, 1)):
             out = [v for v in out if v[0] != (x, 2, z)]
@@ -457,3 +463,38 @@ def ferry_origin_local():
     """フェリーの原点（セル (0,0,0) の角）の、船の真ん中・海面からのずれ（右・上・前）"""
     nx, _, nz = FERRY_N
     return np.array([-nx * PORT_S / 2, PIER_TOP - 3 * PORT_S, -nz * PORT_S / 2])
+
+
+# ---------------------------------------------------------------------------
+# 地下駅の階段（A-25。セル 0.5 m）
+# ---------------------------------------------------------------------------
+STAIR_S = 0.5
+
+
+def stair(run):
+    """ホームの外の縁から地上までの階段（長さ run m。1 m 進むと 0.5 m 上がる）。原点はホームの上面の 1 段下、幅の真ん中の左"""
+    from .transit import STAIR_W
+    W = int(round(STAIR_W / STAIR_S))
+    n = int(np.ceil(run / STAIR_S)) + 2
+    V = {}
+    for j in range(n):
+        y = j // 2
+        for x in range(W):
+            V[(x, y, j)] = "concrete"
+            if y > 0:
+                V[(x, y - 1, j)] = "concrete"
+        if j % 2 == 0:
+            for x in (0, W - 1):
+                V[(x, y + 2, j)] = "steel"          # 手すり
+    return [(c, m, None) for c, m in V.items()]
+
+
+def stair_place(p, u, out_dir):
+    """階段の (原点, 回転)：p はホームの外の縁（世界・ホームの上面）、out_dir は外向き"""
+    from .plan import unit
+    from .transit import STAIR_W
+    up = unit(u)
+    fwd = unit(out_dir - up * (out_dir @ up))
+    right = np.cross(up, fwd)
+    org = p - up * STAIR_S - right * (STAIR_W / 2)
+    return org, np.stack([right, up, fwd], axis=1)

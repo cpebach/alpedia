@@ -114,8 +114,8 @@ class TestMegalopolis(CoreCase):
         conn = {m.plan["sites"][0]["id"]}
         for _ in range(5):
             for ln in m.plan["lines"]:
-                if ln["a"] in conn or ln["b"] in conn:
-                    conn |= {ln["a"], ln["b"]}
+                if conn & set(ln["nodes"]):
+                    conn |= set(ln["nodes"])
         self.assertEqual(conn, {s["id"] for s in m.plan["sites"]})
         # 複線がレールの機能に登録されている
         ra = w.addon("rail")
@@ -201,6 +201,20 @@ class TestMegalopolis(CoreCase):
         mid = np.asarray(col)[3]
         self.assertGreater(float(np.abs(mid - pave.ASPHALT[0]).max()), 0.05, "40 m 間隔では道の色だけにはならない")
 
+    def test_timeline(self):
+        """A-25：路線の時刻表。各駅に止まりながら終点まで行き、折り返す。次の電車が来るまでの時間"""
+        from megalopolis.code import trains as T
+        tl = T.Timeline([70.0, 3000.0, 8000.0])
+        ss = np.array([tl.state(t)[0] for t in np.arange(0, tl.period, 1.0)])
+        self.assertAlmostEqual(ss.min(), 70.0)
+        self.assertAlmostEqual(ss.max(), 8000.0)
+        stopped = {tl.state(t)[3] for t in np.arange(0, tl.period, 1.0)} - {None}
+        self.assertEqual(stopped, {0, 1, 2}, "どの駅にも止まる")
+        self.assertLess(np.abs(np.diff(ss)).max(), T.VMAX + 0.5, "なめらかに動く")
+        w0, d0 = tl.next_arrivals(1, +1, 0.0)[0]
+        self.assertEqual(tl.state(w0 + 0.5)[3], 1, "言った時間に来る")
+        self.assertEqual(tl.state(w0 + 0.5)[2], +1)
+
     def test_schedule(self):
         from megalopolis.code import addon as A
         Ln = 4000.0
@@ -232,8 +246,7 @@ class TestMegalopolis(CoreCase):
         self.assertTrue(all(w.constructs[c].anchored for c in mine))
         self.assertTrue(any(str(c).startswith("ms-") for c in w.constructs), "線路の区間")
         # 電車：線路の端の駅のそばで待つと、車両が来て動く
-        tr = m.trains[0][2]
-        R, x, _ = tr.frame(200.0)
+        R, x, _ = m.route_tracks[0][0].frame(200.0)
         hold(x + R[:, 1] * 30, 1.0)
         cars = [c for c in w.constructs if str(c).startswith("mt-")]
         self.assertGreater(len(cars), 0, "近くの電車は車両を作る")
@@ -334,6 +347,44 @@ class TestMegaLife(CoreCase):
         self.assertGreater(len(walkers), 30, "道を歩く人")
         shops = sum(1 for c in metro for n in c.npcs if n["role"] in ("trader", "estate", "dept"))
         self.assertGreater(len(walkers), 2 * shops)
+
+    def test_routes_signs_and_underground(self):
+        """A-25：一つなぎにできる線は 1 本の路線（途中の駅に止まる）。車内・駅の案内。地下駅は地上への階段"""
+        m = self.w.addon("megalopolis")
+        L = m.plan["lines"]
+        self.assertTrue(any(len(ln["stations"]) >= 3 for ln in L), "何駅も通る路線")
+        li = max(range(len(L)), key=lambda i: len(L[i]["stations"]))
+        k = next(k for k, (lk, _) in enumerate(m.trains) if lk == li)
+        texts = [m.car_text(k, t) for t in np.arange(0, 2000, 37.0)]
+        self.assertTrue(any(t.startswith("次は ") for t in texts), "走っている間は次の駅")
+        self.assertTrue(all("行き" in t for t in texts))
+        st = m.station_text(li, 1, +1, 0.0)
+        self.assertIn(L[li]["stations"][-1]["name"], st)
+        self.assertTrue("後" in st or "まもなく" in st)
+        # 乗り換え：同じ町を通るほかの路線の名前
+        node_lines = {}
+        for i, ln in enumerate(L):
+            for s_ in ln["stations"]:
+                node_lines.setdefault(s_["node"], set()).add(i)
+        hub = next(((i, j) for i, ln in enumerate(L) for j, s_ in enumerate(ln["stations"]) if len(node_lines[s_["node"]]) > 1), None)
+        if hub is not None:
+            self.assertTrue(m.transfers(*hub))
+            self.assertIn("乗り換え", m.station_text(hub[0], hub[1], +1, 0.0))
+        # 地下駅：ホームのまわりはくり抜いてあり、階段は地上まで
+        pl = self.w.planets[0]
+        from megalopolis.code import transit
+        for ln in L:
+            S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(ln["P"], axis=0), axis=1))])
+            for s_ in ln["stations"]:
+                if not s_["underground"]:
+                    continue
+                p, t, u, r = transit.frame_at(ln["P"], ln["U"], S, s_["s"])
+                for x in (-6.0, 6.0):
+                    self.assertGreater(float(pl.sdf((pl.center + p + r * x + u * 2.0)[None])[0]), 0.0, "ホームの上は空いている")
+                self.assertEqual(len(s_["stairs"]), 2)
+                for side, run in s_["stairs"]:
+                    top = p + r * side * (transit.STAIR_X + run) + u * (1.0 + transit.STAIR_RISE * run)
+                    self.assertGreater(float(pl.sdf((pl.center + top + u * 0.3)[None])[0]), 0.0, "階段の上は地上")
 
     def test_station_building(self):
         """都心の駅は駅ビル（壁・屋根・上の階）。工業地帯の駅はそのまま"""

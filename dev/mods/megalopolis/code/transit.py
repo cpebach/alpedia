@@ -260,9 +260,16 @@ def bores_of(lines):
             if k in (CUT, TUNNEL):
                 A.append(Pm[i] + U[i] * BORE_UP)
                 B.append(Pm[i + 1] + U[i + 1] * BORE_UP)
+    Rr = [BORE_R] * len(A)
+    for ln in lines:
+        for st in ln.get("stations", []):
+            for a_, b_, r_ in st.get("cavern", []):
+                A.append(a_)
+                B.append(b_)
+                Rr.append(r_)
     if not A:
         return None
-    return np.array(A), np.array(B), np.full(len(A), BORE_R)
+    return np.array(A), np.array(B), np.array(Rr)
 
 
 # ---------------------------------------------------------------------------
@@ -290,13 +297,17 @@ def _endpoint(node, toward, R):
     return P.unit(d * R + t * off)
 
 
-def network(pl, grid, nodes, seed):
-    """線：[{id, a, b, name, P, U, ground, water, kinds, tracks, town}]"""
-    R = grid.R
+STATION_GUIDE = 70.0       # 途中の駅：前後この長さ（m）は線路が駅の向きにまっすぐ来るように道しるべを置く
+UNDERGROUND = 3.0          # 駅のまわりで、レールの上にこれより地面があれば地下駅（ホームのまわりをくり抜き、地上へ階段）
+CAVERN_R = 10.5            # 地下駅のくり抜きの半径（m）
+CAVERN_UP = 3.0            # 地下駅のくり抜きの中心：レールの上面から上へ（m）
+STAIR_W = 3.0              # 地下駅の階段の幅（m）
+
+
+def _edges(nodes, grid, R):
+    """大陸ごとに、近い所から全部つなぐ（最小全域木）＋ 大きな街どうし"""
     lab = grid.land_labels()
-    near = [grid.nearest(n["d"], ~grid.water) for n in nodes]
-    cont = [int(lab[i]) for i in near]
-    # 大陸ごとに、近い所から全部つなぐ（最小全域木）＋ 大きな街どうし
+    cont = [int(lab[grid.nearest(n["d"], ~grid.water)]) for n in nodes]
     edges = []
     for c in sorted(set(cont)):
         idx = [k for k, cc in enumerate(cont) if cc == c]
@@ -310,50 +321,237 @@ def network(pl, grid, nodes, seed):
             edges.append((idx[best[1]], idx[best[2]]))
             inside.add(best[2])
         big = [k for k in idx if nodes[k]["kind"] in ("tokyo", "newyork")]
-        for a in big:
-            for b in big:
-                if a < b and (a, b) not in edges and (b, a) not in edges:
-                    edges.append((a, b))
+        for x in big:
+            for y in big:
+                if x < y and (x, y) not in edges and (y, x) not in edges:
+                    edges.append((x, y))
+    return edges
+
+
+def _chains(nodes, edges):
+    """一つなぎにできる所はつなぐ（A-25）：町ごとに、いちばんまっすぐ続く線どうしを組にし、組をたどって路線（町の並び）にする。
+    組にならない線はその町で終わる（乗り換え）"""
+    inc = {}
+    for e, (x, y) in enumerate(edges):
+        inc.setdefault(x, []).append((e, y))
+        inc.setdefault(y, []).append((e, x))
+    pair = {}
+    for n, lst in inc.items():
+        if len(lst) < 2:
+            continue
+        d = nodes[n]["d"]
+
+        def tdir(o):
+            v = nodes[o]["d"] - d * (nodes[o]["d"] @ d)
+            return v / max(np.linalg.norm(v), 1e-12)
+        cands = sorted((float(tdir(oa) @ tdir(ob)), ea, eb) for i, (ea, oa) in enumerate(lst) for (eb, ob) in lst[i + 1:])
+        used = set()
+        for dv, ea, eb in cands:
+            if dv > -0.2:                           # 100° より曲がる所ではつながない
+                break
+            if ea in used or eb in used:
+                continue
+            pair[(ea, n)], pair[(eb, n)] = eb, ea
+            used |= {ea, eb}
+
+    def other(e, n):
+        x, y = edges[e]
+        return y if n == x else x
+    done, out = set(), []
+    for e0 in range(len(edges)):
+        if e0 in done:
+            continue
+        # 組をさかのぼって端（組になっていない所）を探す
+        e, n, seen = e0, edges[e0][0], set()
+        while (e, n) in pair and pair[(e, n)] not in seen and pair[(e, n)] not in done:
+            seen.add(e)
+            pe = pair[(e, n)]
+            n = other(pe, n)
+            e = pe
+        seq = [n]
+        while True:
+            done.add(e)
+            n = other(e, n)
+            seq.append(n)
+            ne = pair.get((e, n))
+            if ne is None or ne in done:
+                break
+            e = ne
+        out.append(seq)
+    return out
+
+
+def _through(node, prev_d, next_d, R):
+    """途中の駅の線路の点（町の横）と、駅の向き"""
+    d = node["d"]
+    t = next_d - prev_d
+    t = P.unit(t - d * (t @ d))
+    side = P.unit(np.cross(d, t))
+    off = P.STATION_OFF if node["mega"] else node["r"] + TOWN_GAP
+    return P.unit(d * R + side * off), t
+
+
+def network(pl, grid, nodes, seed):
+    """路線：[{id, a, b, name, nodes, stations, P, U, ground, water, kinds, tracks, town}]。
+    stations：[{node, name, s（線路の真ん中に沿った長さ）, terminal, underground}]"""
+    from . import build
+    R = grid.R
     in_town = np.zeros(len(grid.D), bool)
     for n in nodes:
         in_town |= grid.D @ n["d"] > np.cos((n["r"] + 60.0) / R)
     in_town_l = in_town.tolist()
-    lines = []
-    for ia, ib in edges:
-        a, b = nodes[ia], nodes[ib]
-        p0, p1 = _endpoint(a, b["d"], R), _endpoint(b, a["d"], R)
+    hl, wl_ = grid.h_l, grid.water_l
+
+    def leg(p0, p1, g0=None, g1=None):
+        """駅の点 p0 → p1 の道（向きの並び）。g0・g1 は駅の向きの道しるべ"""
         s, t = grid.nearest(p0), grid.nearest(p1)
         own = {s, t}
-
-        hl, wl_, tl = grid.h_l, grid.water_l, in_town_l
 
         def cost(i, j, L):
             c = L + CLIMB_COST * abs(hl[j] - hl[i])
             if wl_[j] or wl_[i]:
                 c += L * WATER_COST
-            if tl[j] and j not in own:
+            if in_town_l[j] and j not in own:
                 c += L * TOWN_COST
             return c
         path = grid.astar(s, t, cost)
         if path is None:
-            continue
-        dirs = [p0] + [grid.D[k] for k in path[1:-1]] + [p1]
-        D = smooth_path(dirs, R, P.STEP)
+            return None
+        return [p0] + ([g0] if g0 is not None else []) + [grid.D[k] for k in path[1:-1]] + ([g1] if g1 is not None else []) + [p1]
+
+    def build_route(seq, pts, tans):
+        raw = []
+        for i in range(len(seq) - 1):
+            g0 = P.unit(pts[i] * R + tans[i] * STATION_GUIDE) if tans[i] is not None else None
+            g1 = P.unit(pts[i + 1] * R - tans[i + 1] * STATION_GUIDE) if tans[i + 1] is not None else None
+            d_ = leg(pts[i], pts[i + 1], g0, g1)
+            if d_ is None:
+                return None
+            raw += d_ if i == 0 else d_[1:]
+        # 路線全体をまとめてなめらかにする（区間ごとだと途中の駅で向きがそろわない）
+        D = smooth_path(raw, R, P.STEP)
         res = profile(pl, D)
         if res is None:
-            continue
+            return None
         Pm, g, w = res
-        U = D
-        from . import build
         kind = kinds(Pm, g, w, build.RAIL_TOP)
         if not water_runs_ok(kind):
+            return None
+        S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))])
+        # 途中の駅のまわりで道が折り返す（急なカーブ）なら、その駅で分ける（乗り換えにする）
+        T_ = np.diff(Pm, axis=0)
+        T_ /= np.maximum(np.linalg.norm(T_, axis=1), 1e-9)[:, None]
+        bend = np.degrees(np.arccos(np.clip(np.sum(T_[:-1] * T_[1:], 1), -1, 1)))
+        if len(seq) > 2 and len(bend) and float(bend.max()) > MAX_BEND:
+            sb = S[int(np.argmax(bend)) + 1]
+            mids = range(1, len(seq) - 1)
+            k_ = min(mids, key=lambda i: abs(float(S[int(np.argmax(D @ pts[i]))]) - sb))
+            return ("split", k_)
+        sts = []
+        for i, ni in enumerate(seq):
+            if i == 0:
+                s_ = STOP_END
+            elif i == len(seq) - 1:
+                s_ = S[-1] - STOP_END
+            else:
+                s_ = float(S[int(np.argmax(D @ pts[i]))])
+            r = np.linalg.norm(Pm, axis=1)
+            m = np.abs(S - s_) < build.STATION_LEN / 2
+            under = bool(m.any() and float(np.max(g[m] - r[m])) > UNDERGROUND)
+            sts.append({"node": nodes[ni]["id"], "name": nodes[ni]["name"], "s": float(s_),
+                        "terminal": i in (0, len(seq) - 1), "underground": under})
+        for st in sts:
+            if st["underground"]:
+                _underground(pl, st, Pm, D, S)
+        # 駅どうしが近すぎれば（ホームが重なる）この路線は作らない
+        ss = [x["s"] for x in sts]
+        if any(b_ - a_ < build.STATION_LEN + 20.0 for a_, b_ in zip(ss[:-1], ss[1:])):
+            return None
+        a, b = nodes[seq[0]], nodes[seq[-1]]
+        return {"a": a["id"], "b": b["id"], "name": f"{a['name']}・{b['name']}線", "nodes": [nodes[k]["id"] for k in seq],
+                "stations": sts, "P": Pm, "U": D, "ground": g, "water": w, "kinds": kind,
+                "town": not all(nodes[k]["mega"] for k in seq),
+                "tracks": [P.offset_track(Pm, D, P.TRACK_GAP), P.offset_track(Pm, D, -P.TRACK_GAP)]}
+
+    def stations_of(seq):
+        pts, tans = [], []
+        for i, ni in enumerate(seq):
+            n = nodes[ni]
+            if i == 0:
+                pts.append(_endpoint(n, nodes[seq[1]]["d"], R))
+                tans.append(None)
+            elif i == len(seq) - 1:
+                pts.append(_endpoint(n, nodes[seq[-2]]["d"], R))
+                tans.append(None)
+            else:
+                p_, t_ = _through(n, nodes[seq[i - 1]]["d"], nodes[seq[i + 1]]["d"], R)
+                pts.append(p_)
+                tans.append(t_)
+        return pts, tans
+
+    routes = []
+    todo = _chains(nodes, _edges(nodes, grid, R))
+    while todo:
+        seq = todo.pop(0)
+        pts, tans = stations_of(seq)
+        r = build_route(seq, pts, tans)
+        if isinstance(r, tuple):
+            k_ = r[1]
+            todo = [seq[:k_ + 1], seq[k_:]] + todo
             continue
-        lid = f"L{len(lines)}"
-        lines.append({"id": lid, "a": a["id"], "b": b["id"], "name": f"{a['name']}・{b['name']}線",
-                      "P": Pm, "U": U, "ground": g, "water": w, "kinds": kind,
-                      "town": not (a["mega"] and b["mega"]),
-                      "tracks": [P.offset_track(Pm, U, P.TRACK_GAP), P.offset_track(Pm, U, -P.TRACK_GAP)]})
-    return lines
+        if r is None:
+            if len(seq) > 2:
+                # つながらない所があれば分ける（町ごとの短い線にする）
+                todo = [list(x) for x in zip(seq[:-1], seq[1:])] + todo
+            continue
+        r["id"] = f"L{len(routes)}"
+        routes.append(r)
+    return routes
+
+
+STOP_END = 70.0            # 終点：線路の端から駅の真ん中まで（m）
+MAX_BEND = 6.0             # 路線の点ごとの向きの変わり（度）の上限。越えたら途中の駅で分ける
+
+
+def frame_at(Pm, U, S, s_):
+    """線路の真ん中の s_ m の所の (点, 前, 上, 右)（惑星ローカル）"""
+    i = int(np.clip(np.searchsorted(S, s_) - 1, 0, len(Pm) - 2))
+    f = (s_ - S[i]) / max(S[i + 1] - S[i], 1e-9)
+    p = Pm[i] * (1 - f) + Pm[i + 1] * f
+    t = P.unit(Pm[i + 1] - Pm[i])
+    u = P.unit(U[i] - t * (U[i] @ t))
+    return p, t, u, np.cross(u, t)
+
+
+def _underground(pl, st, Pm, U, S):
+    """地下駅：ホームのまわりのくり抜き（cavern）と、両側のホームの外から地上へ出る階段（stairs：(向き ±1, 長さ m)）"""
+    from . import build
+    half = build.STATION_LEN / 2 + 2.0
+    cav = []
+    ks = np.linspace(st["s"] - half, st["s"] + half, 13)
+    for a_, b_ in zip(ks[:-1], ks[1:]):
+        pa, _, ua, _ = frame_at(Pm, U, S, a_)
+        pb, _, ub, _ = frame_at(Pm, U, S, b_)
+        cav.append((pa + ua * CAVERN_UP, pb + ub * CAVERN_UP, CAVERN_R))
+    p, t, u, r = frame_at(Pm, U, S, st["s"])
+    stairs = []
+    for side in (1, -1):
+        x = np.arange(0.0, 160.0, 1.0)
+        pts = p[None] + r[None] * side * (STAIR_X + x[:, None]) + u[None] * (1.0 + STAIR_RISE * x[:, None])
+        g, _ = P.ground(pl, P.unit(pts))
+        top = np.linalg.norm(pts, axis=1)
+        out = np.nonzero(top >= g + 0.2)[0]
+        run = float(x[out[0]]) + 2.0 if len(out) else float(x[-1])
+        a = p + r * side * STAIR_X + u * (1.0 + 1.8)
+        b = p + r * side * (STAIR_X + run) + u * (1.0 + STAIR_RISE * run + 1.8)
+        cav.append((a, b, 2.4))
+        stairs.append((side, run))
+    st["cavern"] = cav
+    st["stairs"] = stairs
+
+
+STAIR_X = 9.0              # 地下駅の階段の始まり：線路の真ん中から横へ（m。ホームの外の縁）
+STAIR_RISE = 0.5           # 階段：1 m 進むごとに上がる高さ（m）
 
 
 # ---------------------------------------------------------------------------
