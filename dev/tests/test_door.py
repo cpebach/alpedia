@@ -167,5 +167,64 @@ class TestDoor(CoreCase):
         self.assertLess(rise_open, -0.5, "扉を開けると沈む")
 
 
+def tower():
+    """下の床（y=0）と 20 m 上の床（y=40）。どちらにもエレベーター（+z 向き）、下の床にベッド・別の名前のエレベーター"""
+    V = []
+    for y in (0, 40):
+        for x in range(6):
+            for z in range(6):
+                V.append(((x, y, z), "steel", None))
+    V += [((0, -1, 0), "steel", {"def": "anchor", "dir": 2}),
+          ((2, 1, 2), "steel", {"def": "elevator", "dir": 4, "name": "E1"}),
+          ((2, 41, 2), "steel", {"def": "elevator", "dir": 4, "name": "E1"}),
+          ((5, 1, 0), "steel", {"def": "elevator", "dir": 4, "name": "ほか"}),
+          ((4, 1, 4), "wood", {"def": "bed", "dir": 2}),
+          ((4, 1, 5), "wood", {"def": "bed", "dir": 2})]
+    return V
+
+
+class TestBedElevator(CoreCase):
+    """A-31：ベッド（休むとそこからリスポーン）・エレベーター（同じ名前どうしで行き来）のブロック"""
+
+    def e(self, w, c, cell):
+        w.msgs.clear()
+        w.interact({"kind": "voxel", "construct": c, "index": c.index[cell], "face": 4})
+        return " ".join(m for _, m in w.msgs)
+
+    def test_elevator_goes_to_same_name(self):
+        w = self.world()
+        c = self.put(w, tower(), extra=1.0)
+        up = np.array([0.0, 1.0, 0.0])
+        lo, hi = c.voxel_center(c.index[(2, 1, 2)]), c.voxel_center(c.index[(2, 41, 2)])
+        msg = self.e(w, c, (2, 1, 2))
+        self.assertIn("上へ", msg)
+        p = np.asarray(w.player.pos, float)
+        self.assertAlmostEqual(float((p - hi) @ up), -0.25 + w.player.radius + 0.05, delta=0.05, msg="上の床の上に立つ")
+        self.assertGreater(float((p - hi) @ np.array([0, 0, 1.0])), 0.4, "エレベーターの向きの前に出る")
+        msg = self.e(w, c, (2, 41, 2))
+        self.assertIn("下へ", msg)
+        self.assertLess(float((np.asarray(w.player.pos) - lo) @ up), 1.0)
+        # 同じ名前が無い
+        self.assertIn("同じ名前のエレベーターがありません", self.e(w, c, (5, 1, 0)))
+
+    def test_bed_sets_respawn(self):
+        w = self.world()
+        c = self.put(w, tower(), extra=1.0)
+        self.assertIn("リスポーン", self.e(w, c, (4, 1, 4)))
+        self.assertEqual(w.settings["beds"][w.player.name or "player"]["cell"], [4, 1, 4])
+        w.player.pos = w.player.pos + np.array([300.0, 0, 0])
+        w.respawn()
+        bed = c.voxel_center(c.index[(4, 1, 4)])
+        self.assertLess(float(np.linalg.norm(np.asarray(w.player.pos) - bed)), 1.5, "ベッドの上に戻る")
+        # 保存して読み直しても覚えている
+        w2 = self.reload(w)
+        self.assertIn("beds", w2.settings)
+        # 構築物が無い（遠くの街など）ときは、ほかの決め方で戻る
+        w.constructs.pop(c.id)
+        w.respawn()
+        self.assertGreater(float(np.linalg.norm(np.asarray(w.player.pos) - bed)), 3.0)
+        self.assertIn(w.player.name or "player", w.settings["beds"], "構築物が無いだけなら覚えたまま")
+
+
 if __name__ == "__main__":
     unittest.main()

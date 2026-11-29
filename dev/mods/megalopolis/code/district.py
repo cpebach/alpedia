@@ -5,8 +5,9 @@
   高層階の部屋は街でいちばん高いビルの上の方の階（3 フロア。1 階のロビーのエレベーターで上がる）。
   店の前には住民（半分は情報通）。
 - 工業地帯：駅にいちばん近い工場の建物の中に仕事場（班長・置き場・装置・作業員）、倉庫の中に商人。
-- 建物はそのまま（ブロックの殻）。中の家具・NPC・明かり・看板・入口の階段は街の箱。部屋の壁は街の壁（ブロック）。
-  建物の中の床は、殻の 1 段目の上（地面から セルの大きさ だけ上）なので、入口の前に階段を置く。
+- 建物はそのまま（ブロックの殻）。中の NPC・明かり・看板は街の箱。部屋の壁・家具・入口の階段は街のブロック
+  （A-31。ベッド・エレベーターは機能ブロック）。建物の中の床は、殻の 1 段目の上（地面から セルの大きさ だけ上）なので、
+  入口の前に階段を置く。
 中身（百貨店・値下げ・物件・仕事）は街 MOD の metro.py。街 MOD が無いワールドでは作らない。
 """
 import importlib
@@ -18,6 +19,7 @@ from . import plan as P
 
 CONC = np.array([0.5, 0.5, 0.52])
 FRONT_CLEAR = 10.0      # 入口の前にこれだけ空いている建物だけ使う（道に面している）
+STEP = 0.5              # 入口の階段の 1 段（高さ・奥行き。ブロック 1 つ。歩いて上れる）
 
 
 def _stations(mplan, site):
@@ -76,13 +78,16 @@ class Host:
         drop = float(self.pp["top"] - g[0])            # 足もとの地面から入口の前の地面まで（下が正）
         rise = s + drop
         width = (2 * self.dw + 1) * s / 2
-        if rise > 0.3:
-            n = int(np.ceil(rise / 0.22))
-            for k in range(n):
-                st = s - (k + 1) * rise / (n + 1)       # 段の上面（足もとの地面から）
-                bot = -drop - 0.4
-                c.add(self.at(0.0, self.front_out + (k + 0.5) * 0.35, (st + bot) / 2), fr, (width, (st - bot) / 2, 0.18),
-                      CONC, None, True, b, "stair")
+        # 階段（A-31：ブロック 0.5 m。段の上面は床から STEP ずつ下がり、地面に届いたら終わり。下は地面に埋める）
+        hw = max(np.ceil(2 * width / STEP), 1.0) * STEP / 2      # width は半分の幅
+        n = int(np.ceil(rise / STEP)) - 1
+        for k in range(max(n, 0)):
+            top = s - (k + 1) * STEP                    # 段の上面（足もとの地面から）
+            m = int(np.ceil((top + drop + STEP) / STEP))  # 地面の 1 段下まで
+            if m <= 0:
+                break
+            c.add(self.at(0.0, self.front_out + (k + 0.5) * STEP, top - m * STEP / 2), fr, (hw, m * STEP / 2, STEP / 2),
+                  CONC, None, True, b, "stair")
         if sign_col is not None:
             col = np.asarray(sign_col, float)
             h = s * (self.dh + 1) + 0.6
@@ -240,7 +245,7 @@ def build(ca, pl, pi, site, mplan, seed):
                 fb = nb()
                 metro.build_view_floor(c, rng, h.at((h.x_lo + h.x_hi) / 2, (h.z_lo + h.z_hi) / 2, hf), h.fr(),
                                        h.inner[0], h.inner[1], fb, lobby, (k - (len(floors) - 1) / 2) * 2.2,
-                                       f"{site['name']} タワー {int(round(hf))} m の階", h.b["id"])
+                                       f"{site['name']} タワー {int(round(hf))} m の階", h.b["id"], lobby_b=bt)
             h.entrance(pl, bt, (0.4, 0.9, 1.0))
         R_ = site["R"]
         picks = [

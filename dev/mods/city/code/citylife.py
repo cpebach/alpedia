@@ -99,6 +99,11 @@ def rent_price(city, home):
 # ---------------------------------------------------------------------------
 WALL = np.array([0.3, 0.31, 0.37])      # 内装のある建物の壁（窓の模様なし）
 FURN = np.array([0.42, 0.4, 0.45])
+
+
+def bed_dev(hid):
+    """部屋のベッド（A-31：ベッドのブロック。E で休むとここからリスポーン。data の home：買う・借りると使える）"""
+    return {"def": "bed", "name": "ベッド", "state": {"data": {"home": hid}}}
 WOOD = np.array([0.45, 0.32, 0.22])
 SIGN = {"trader": np.array([1.0, 0.7, 0.15]), "estate": np.array([0.3, 1.0, 0.5]), "home": np.array([0.1, 0.95, 1.0]),
         "dept": np.array([1.0, 0.3, 0.7]), "factory": np.array([1.0, 0.55, 0.1])}
@@ -169,8 +174,7 @@ def build_shop(city, rng, base, fr, w, d, b, role, walls=True):
             city.add(base + U * yy + X * s * (w / 2 - T - 0.48), fr, (0.03, 0.02, hd - 1.3), sc * 0.8, sc * 0.8,
                      False, b, "neon")
     _light(city, base, fr, 0.0, 0.0, b)
-    npc = add_npc(city, rng, role, base + Z * (cz - 0.9), Z, U, b)
-    city.parts[cnt]["tag"] = ("counter", npc["id"])
+    add_npc(city, rng, role, base + Z * (cz - 0.9), Z, U, b)      # カウンターはただの家具（ブロック）。店員に話しかける（A-31）
     return top
 
 
@@ -185,11 +189,11 @@ def build_housing(city, rng, base, fr, w, d, b):
     hd = d / 2
     for k, cx in enumerate(xs):
         hid = f"{city.id}-h{len(city.homes)}"
-        bed = city.add(base + U * 0.3 + X * (cx - rw / 2 + T + 0.55) + Z * (-hd + T + 1.05), fr, (0.5, 0.3, 1.0),
+        bed = city.add(base + U * 0.25 + X * (cx - rw / 2 + T + 0.55) + Z * (-hd + T + 1.05), fr, (0.5, 0.25, 1.0),
                        np.array([0.3, 0.35, 0.7]), None, True, b, "furn")
+        city.parts[bed]["dev"] = bed_dev(hid)
         chest = city.add(base + U * 0.4 + X * (cx + rw / 2 - T - 0.45) + Z * (-hd + T + 0.35), fr, (0.4, 0.4, 0.3),
                          WOOD, None, True, b, "furn")
-        city.parts[bed]["tag"] = ("bed", hid)
         city.parts[chest]["tag"] = ("chest", hid)
         _light(city, base, fr, cx, 0.0, b, (1.0, 0.85, 0.6))
         sc = SIGN["home"]

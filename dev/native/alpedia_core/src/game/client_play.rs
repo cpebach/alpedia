@@ -229,6 +229,8 @@ pub fn game_device_status_text(py: Python<'_>, c: &B<'_>, i: &B<'_>, d: &B<'_>, 
         if !store.is_empty() {
             out += &format!("　中: {}", reg.call_method1("res_text", (store, ", "))?.str()?);
         }
+    } else if is("custom")? && (get(dd, "behavior", py.None())?.eq("bed")? || get(dd, "behavior", py.None())?.eq("elevator")?) {
+        // ベッド・エレベーター：ON/OFF は無い（A-31）
     } else if is("generator")? || is("antenna")? || is("air_vent")? || is("custom")? {
         out = if get(&st, "enabled", true)?.is_truthy()? { "ON".into() } else { "OFF".into() };
         if is("air_vent")? {
@@ -311,6 +313,10 @@ pub fn play_aim<'py>(py: Python<'py>, w: &B<'py>, h: &B<'py>, look_vectors: &B<'
                 if surv { "E 原料を入れる・できた物を受け取る" } else { "P 設定" }
             } else if t_.eq("seat")? {
                 "E 座る"
+            } else if t_.eq("custom")? && get(&dd, "behavior", py.None())?.eq("bed")? {
+                "E 休む（ここからリスポーン）・P 名前"
+            } else if t_.eq("custom")? && get(&dd, "behavior", py.None())?.eq("elevator")? {
+                "E 同じ名前のエレベーターへ・P 名前（同じ名前どうしで行き来）"
             } else {
                 "P 名前の設定"
             };

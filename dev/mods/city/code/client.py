@@ -106,18 +106,11 @@ class CityClient(ClientAddon):
             tag = city.parts[h["part"]].get("tag")
             if not tag:
                 return False
-            if tag[0] == "counter":
-                npc = next((n for n in city.npcs if n["id"] == tag[1]), None)
-                if npc is None or not citylife.npc_alive(city, npc):
-                    return True
-            elif tag[0] in ("pad", "machine"):
+            if tag[0] in ("pad", "machine"):
                 # 工場の置き場・装置（metro.py の仕事）
                 msg = w.addon_call("city", "economy.job_act", city, tag[0], tag[1])
                 if msg:
                     w.message(msg)
-                return True
-            elif tag[0] == "lift":
-                self._lift(city, tag)
                 return True
             else:
                 home = next((x for x in city.homes if x["id"] == tag[1]), None)
@@ -128,14 +121,6 @@ class CityClient(ClientAddon):
                     return True
                 if not self.pack.can_use_home(home["id"]):
                     w.message(f"{home['name']} は使えません（不動産屋で買うか借りると使えます）")
-                    return True
-                if tag[0] == "bed":
-                    w.addon_call("city", "set_home", home["id"])
-                    if w.net is None or w.net.can_save():
-                        w.save()
-                        w.message(f"{home['name']} で休みました（保存しました）。ここが自宅です（M で自宅の目印）")
-                    else:
-                        w.message(f"{home['name']} で休みました。ここが自宅です（保存はホストが行います）")
                     return True
                 game._open_panel(lambda: ui.StoragePanel(game, city, home))
                 return True
@@ -158,29 +143,8 @@ class CityClient(ClientAddon):
             w.message(f"{npc['name']}「{citylife.talk_line(city, npc, self.pack, w.time)}」")
         return True
 
-    def _lift(self, city, tag):
-        """スカイタワーのエレベーター：使える部屋（買った・借りた）なら上の部屋へ／下へ"""
-        w = self.world
-        home = next((x for x in city.homes if x["id"] == tag[1]), None)
-        if home is None:
-            return
-        if city.state[home["bld"]] >= 2:
-            w.message("建物が壊れていて使えません")
-            return
-        if not self.pack.can_use_home(home["id"]):
-            w.message(f"{home['name']} 専用のエレベーターです（不動産屋で買うか借りると使えます）")
-            return
-        local = home["lift_up"] if tag[2] == "up" else home["lift_down"]
-        pl = city.host
-        p = city.x + city.R @ np.asarray(local, float)
-        up = (p - pl.center) / np.linalg.norm(p - pl.center)
-        pp = w.player
-        pp.pos = p + up * 1.0
-        pp.vel = np.zeros(3)
-        w.message(f"{home['name']}へ上がりました" if tag[2] == "up" else "1 階に下りました")
-
     # ------------------------------------------------------------------
-    # 近くのもの（画面右のボタン）：NPC・カウンター・ベッド・収納箱
+    # 近くのもの（画面右のボタン）：NPC・収納箱・工場の置き場と装置（ベッド・エレベーターはブロック。A-31）
     # ------------------------------------------------------------------
     def nearby(self, pos, radius):
         if not self.pack.enabled:
@@ -214,9 +178,6 @@ class CityClient(ClientAddon):
                 d = float(np.linalg.norm(wp - pos))
                 if d > radius + 0.8:
                     continue
-                tag = city.parts[k]["tag"]
-                if tag[0] == "counter" and any(t["hit"].get("npc", {}).get("id") == tag[1] for t in out):
-                    continue                    # 商人がもう出ている（同じお店）
                 h = {"kind": "city", "city": city, "part": k, "t": d, "point": wp}
                 txt = (self.aim(h) or ("",))[0]
                 if "［E " not in txt:
@@ -249,8 +210,6 @@ class CityClient(ClientAddon):
         city = h["city"]
         tag = city.parts[h["part"]].get("tag")
         if tag:
-            if tag[0] == "counter":
-                return "カウンター［E 取引する］", False
             if tag[0] in ("pad", "machine"):
                 from . import metro
                 what = f"置き場 {tag[1] + 1}" if tag[0] == "pad" else metro.MACHINES[tag[1]][0]
@@ -260,18 +219,10 @@ class CityClient(ClientAddon):
                 if job.get("type") == tag[0] and job.get("target") == tag[1]:
                     return f"{what}［E 「{job['item']}」を{'置く' if tag[0] == 'pad' else '入れる'}］", False
                 return f"{what}（「{job['item']}」の行き先ではありません）", False
-            if tag[0] == "lift":
-                home = next((x for x in city.homes if x["id"] == tag[1]), None)
-                name = home["name"] if home else "部屋"
-                if not self.pack.can_use_home(tag[1]):
-                    return f"{name} 専用のエレベーター（不動産屋で買うか借りると使えます）", False
-                return f"エレベーター［E {'上の部屋へ' if tag[2] == 'up' else '1 階へ'}］", False
             home = next((x for x in city.homes if x["id"] == tag[1]), None)
             name = home["name"] if home else "部屋"
             if not self.pack.can_use_home(tag[1]):
-                return f"{name} の{'ベッド' if tag[0] == 'bed' else '収納箱'}（不動産屋で買うか借りると使えます）", False
-            if tag[0] == "bed":
-                return f"{name} のベッド［E 休む：保存して、ここを自宅に］", False
+                return f"{name} の収納箱（不動産屋で買うか借りると使えます）", False
             return f"{name} の収納箱［E 開く］", False
         st = int(city.state[city.bld[h["part"]]]) if city.bld[h["part"]] >= 0 else 0
         kind_ = city.parts[h["part"]]["kind"]

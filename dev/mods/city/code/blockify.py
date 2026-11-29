@@ -1,7 +1,9 @@
 """A-03：街・集落の建物をブロックの構築物にする。
 
 - 箱（"body"・"wall"）で作った建物：ビルは中が空いた殻（1〜2 m のブロック、窓はガラス）、店・住宅の壁は 0.5 m のブロック。
-  箱は街から抜き出す（当たり判定・描画はブロックの構築物が受け持つ）。家具・看板・ネオン・舗装は今までどおり箱。
+  箱は街から抜き出す（当たり判定・描画はブロックの構築物が受け持つ）。看板・ネオン・明かり・舗装は今までどおり箱。
+- 家具（"furn"）と建物の入口の階段（"stair"）も 0.5 m のブロック（A-31。床に合わせて並べる。素材は色のいちばん近い物）。
+  ベッド・エレベーターは機能ブロック（部品の "dev"。main/bedlift.py）。E で使う印（"tag"）のある家具（収納箱・装置）は箱のまま。
 - Kit で作った建物（集落の家・納屋・工場・港のクレーンなど。settlements.py）：そのまま置く。
 - どの建物もアンカーで固定（動かない・軽い）。近くにプレイヤーがいる街だけ作り（NEAR m）、離れたら（FAR m）片付ける。
   プレイヤーが手を加えた建物（形が変わった）は残す。壊されて無くなった建物は作り直さない。
@@ -23,22 +25,53 @@ TOWER_MATS = ("hull_dark", "hull_navy", "hull_black", "concrete", "hull_teal")
 WALL_MAT = "concrete"
 
 
+# 家具の素材：箱の色にいちばん近い物（色は sauce/base/materials と同じ）
+FURN_MATS = {"wood": (0.6, 0.42, 0.25), "hull_dark": (0.22, 0.23, 0.26), "hull_white": (0.93, 0.94, 0.95),
+             "carpet_red": (0.62, 0.12, 0.14), "carpet_blue": (0.2, 0.28, 0.55), "hull_navy": (0.14, 0.2, 0.4),
+             "concrete": (0.66, 0.66, 0.64), "hull_black": (0.1, 0.1, 0.12), "hull_teal": (0.2, 0.62, 0.62),
+             "hull_gold": (0.86, 0.68, 0.25), "bar_red": (0.85, 0.2, 0.15), "hull_green": (0.3, 0.75, 0.35)}
+_FM_NAMES = list(FURN_MATS)
+_FM_COLS = np.array([FURN_MATS[k] for k in _FM_NAMES])
+FURN_BRIGHT = 1.3       # 箱の色は暗め（描くときに明るくする）なので、比べる前に明るくする
+STAIR_MAT = "concrete"
+FLOOR_KINDS = ("furn", "stair")      # 床に合わせて並べる（下の面を箱の下の面に）
+
+
+def furn_mat(color):
+    c = np.clip(np.asarray(color, float) * FURN_BRIGHT, 0.0, 1.0)
+    return _FM_NAMES[int(np.argmin(np.linalg.norm(_FM_COLS - c, axis=1)))]
+
+
+def _to_block(p):
+    """ブロックにする部品か：(グループの種類, 箱) か None"""
+    k = p["kind"]
+    if p["bld"] < 0:
+        return None
+    if k in ("body", "wall", "glass", "door"):
+        return ("wall" if k == "door" else k), (p["c"], p["A"], p["e"], k == "door", None, None)      # 扉は壁と同じ構築物に（A-14）
+    if k == "furn" and not p.get("tag"):
+        return "furn", (p["c"], p["A"], p["e"], False, furn_mat(p["color"]), p.get("dev"))
+    if k == "stair":
+        return "stair", (p["c"], p["A"], p["e"], False, STAIR_MAT, None)
+    return None
+
+
 def extract(city):
-    """city.parts から建物の箱（"body"・"wall"）を抜き出して city.blocks に入れる（finish の前に呼ぶ）。地表の街だけ。"""
+    """city.parts から建物の箱（"body"・"wall"）・家具・入口の階段を抜き出して city.blocks に入れる（finish の前に呼ぶ）。地表の街だけ。"""
     if city.kind != "surface":
         return
     keep, groups = [], {}
     for p in city.parts:
-        if p["kind"] in ("body", "wall", "glass", "door") and p["bld"] >= 0:
-            kind = "wall" if p["kind"] == "door" else p["kind"]          # 扉は壁と同じ構築物に（A-14）
-            groups.setdefault((p["bld"], kind), []).append(p)
+        tb = _to_block(p)
+        if tb is not None:
+            groups.setdefault((p["bld"], tb[0]), []).append(tb[1])
         elif p["kind"] != "door":
             keep.append(p)
     city.parts = keep
     blocks = getattr(city, "blocks", None) or []
-    for (b, kind), parts in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1])):
-        parts = sorted(parts, key=lambda p: p["kind"] == "door")          # 扉はあとで（壁のセルを上書き）
-        blocks.append({"bld": b, "kind": kind, "boxes": [(p["c"], p["A"], p["e"], p["kind"] == "door") for p in parts]})
+    for (b, kind), boxes in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        boxes = sorted(boxes, key=lambda bx: bool(bx[3]) or bx[5] is not None)      # 扉・機能ブロックはあとで（セルを上書き）
+        blocks.append({"bld": b, "kind": kind, "boxes": boxes})
     city.blocks = blocks
 
 
@@ -53,10 +86,12 @@ def extent(city):
     return r
 
 
-def _box_voxels(c, A, e, s, mat, shell, rng):
-    """向きつきの箱 → (セル, 素材, None) のリスト・原点（セル (0,0,0) の角、街ローカル）・セルの数"""
+def _box_voxels(c, A, e, s, mat, shell, rng, floor=False):
+    """向きつきの箱 → (セル, 素材, None) のリスト・原点（セル (0,0,0) の角、街ローカル）・セルの数。
+    floor：下の面を箱の下の面に合わせる（家具・階段。床に沈まない・浮かない）"""
     n = [max(1, int(round(2 * e[k] / s))) for k in range(3)]
-    org = np.asarray(c, float) - sum(np.asarray(A[k], float) * (n[k] * s / 2) for k in range(3))
+    half = [n[0] * s / 2, e[1] if floor else n[1] * s / 2, n[2] * s / 2]
+    org = np.asarray(c, float) - sum(np.asarray(A[k], float) * half[k] for k in range(3))
     vox = []
     nx, ny, nz = n
     win = "glass"
@@ -103,16 +138,18 @@ def plan(city, rng_seed):
             s, mat, shell = 0.5, "glass", False             # ガラスの壁（高層階の部屋。metro.py）
         else:
             s, mat, shell = 0.5, WALL_MAT, False
+        floor = bl["kind"] in FLOOR_KINDS
         # 1 つの建物の箱は同じ向き。最初の箱の向き・原点に合わせて、ほかの箱のセルを並べる
         c0, A0 = bl["boxes"][0][0], bl["boxes"][0][1]
         A0 = np.asarray(A0, float)
         vox, org0 = {}, None
         for bx in bl["boxes"]:
-            c, A, e = bx[0], bx[1], bx[2]
-            door = len(bx) > 3 and bx[3]
-            v, org, _ = _box_voxels(c, A0, e, s, mat, shell, rng)
+            c, A, e, door, bmat, dev = bx
+            v, org, _ = _box_voxels(c, A0, e, s, bmat or mat, shell, rng, floor)
             if door:
                 v = [(cell, "steel", {"def": "door", "dir": 4}) for cell, _m, _d in v]
+            elif dev is not None:
+                v = [(cell, m, dict(dev)) for cell, m, _d in v]
             if org0 is None:
                 org0 = org
             off = np.round(A0 @ (org - org0) / s).astype(int)
@@ -120,7 +157,7 @@ def plan(city, rng_seed):
                 vox[(cell[0] + off[0], cell[1] + off[1], cell[2] + off[2])] = (m, d)
         V = [(cell, m, d) for cell, (m, d) in vox.items()]
         V = buildkit.anchored(V, 4 if s < 1 else 3)
-        name = {"body": "ビル", "glass": "ガラスの壁"}.get(bl["kind"], "建物")
+        name = {"body": "ビル", "glass": "ガラスの壁", "furn": "家具", "stair": "階段"}.get(bl["kind"], "建物")
         out.append((cid, bl["bld"], V, city.x + R @ org0, R @ A0.T, s, name))
     return out
 

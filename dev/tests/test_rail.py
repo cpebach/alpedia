@@ -29,6 +29,12 @@ def cart():
             ((2, 1, 0), "steel", {"def": "battery", "dir": 2})]
 
 
+def _lifts(M, hid):
+    """部屋 hid のエレベーターのブロックの箱の真ん中（街ローカル）"""
+    return [np.asarray(bx[0], float) for bl in M.blocks if "boxes" in bl for bx in bl["boxes"]
+            if bx[5] and bx[5]["def"] == "elevator" and bx[5]["state"]["data"]["home"] == hid]
+
+
 class TestRail(CoreCase):
     def setup_track(self, n1=60):
         w = self.world()
@@ -327,8 +333,8 @@ class TestMegaLife(CoreCase):
         tall = sorted((b for b in m.plan["buildings"] if b["site"] == site["id"]), key=lambda b: -b["h"])[:6]
         self.assertIn(tower["id"], [b["id"] for b in tall])
         up = (M.x - self.w.planets[0].center) / np.linalg.norm(M.x - self.w.planets[0].center)
-        hgt = float((np.asarray(views[0]["lift_up"]) - np.asarray(views[0]["lift_down"])) @ up)
-        self.assertGreater(hgt, tower["h"] * 0.7, "上の方の階")
+        lf = _lifts(M, views[0]["id"])
+        self.assertGreater(abs(float((lf[0] - lf[1]) @ up)), tower["h"] * 0.7, "上の方の階")
         # 部屋：ふつう < 駅近 < 高層階
         price = {g: np.mean([citylife.home_price(M, h) for h in M.homes if h.get("grade") == g]) for g in ("normal", "station", "view")}
         self.assertLess(price["normal"], price["station"])
@@ -466,12 +472,29 @@ class TestMegaLife(CoreCase):
         M = self.city("metro")
         h = next(x for x in M.homes if x.get("grade") == "view")
         up = (M.x - self.w.planets[0].center) / np.linalg.norm(M.x - self.w.planets[0].center)
-        self.assertGreater(float((np.asarray(h["lift_up"]) - np.asarray(h["lift_down"])) @ up), 60.0, "最上階は高い")
-        self.assertEqual(sum(1 for p in M.parts if p.get("tag", (None,))[0] == "lift" and p["tag"][1] == h["id"]), 2)
+        lf = _lifts(M, h["id"])
+        self.assertEqual(len(lf), 2, "1 階と部屋の階に 1 つずつ（同じ名前のエレベーターのブロック）")
+        self.assertGreater(abs(float((lf[0] - lf[1]) @ up)), 60.0, "最上階は高い")
+        # ベッドもブロック（A-31）。E で使う物の印は収納箱だけ
+        beds = [bx for bl in M.blocks if "boxes" in bl for bx in bl["boxes"] if bx[5] and bx[5]["def"] == "bed"
+                and bx[5]["state"]["data"]["home"] == h["id"]]
+        self.assertEqual(len(beds), 1)
+        self.assertEqual({p["tag"][0] for p in M.parts if p.get("tag") and p["tag"][1] == h["id"]}, {"chest"})
         self.w.player.inventory["credits"] = 1e6
         self.assertFalse(self.ca.can_use_home(h["id"]))
+        d = {"state": {"data": {"home": h["id"]}}}
+        self.assertIn("不動産屋", self.ca.interact_device(self.w, None, 0, d, {"behavior": "elevator"}), "借りるまで使えない")
         self.ca.economy.rent_home(M, h)
         self.assertTrue(self.ca.can_use_home(h["id"]))
+        self.assertIsNone(self.ca.interact_device(self.w, None, 0, d, {"behavior": "bed"}), "借りたら本体のベッドとして使える")
+        self.assertEqual(self.ca.home_id(), h["id"], "休むとその部屋が自宅")
+        # 入口の階段・家具はブロック（A-31）。箱で残る家具は E で使う物（収納箱・装置）だけ
+        self.assertFalse([p for p in M.parts if p["kind"] == "stair" or (p["kind"] == "furn" and not p.get("tag"))])
+        st = [bl for bl in M.blocks if bl.get("kind") == "stair"]
+        self.assertTrue(st)
+        for bl in st:
+            for c_, A, e, *_ in bl["boxes"]:
+                self.assertAlmostEqual(float(e[2]) * 2, 0.5, msg="1 段 0.5 m（歩いて上れる）")
 
 
 if __name__ == "__main__":

@@ -296,29 +296,33 @@ def build_dept(city, rng, base, fr, w, d, b, walls=True):
     return top
 
 
-def lift(city, base, fr, x, z, b, hid, way):
-    """エレベーター（E で上の部屋へ／下へ）"""
+def lift(city, base, fr, x, z, b, hid, name):
+    """エレベーター（A-31：ブロック。柱と、手の高さのエレベーターのブロック。同じ名前の物どうしを E で行き来する。
+    前（出る側）は -Z。data の home：その部屋を買う・借りると使える（addon.interact_device）"""
     X, U, Z = fr
-    k = city.add(base + U * 1.25 + X * x + Z * z, fr, (0.6, 1.25, 0.45), (0.18, 0.2, 0.26), None, True, b, "furn")
-    city.parts[k]["tag"] = ("lift", hid, way)
+    city.add(base + U * 1.25 + X * x + Z * z, fr, (0.5, 1.25, 0.25), (0.18, 0.2, 0.26), None, True, b, "furn")
+    dev = {"def": "elevator", "dir": 5, "name": name, "state": {"data": {"home": hid}}}
+    k = city.add(base + U * 1.25 + X * (x + 0.25) + Z * z, fr, (0.25, 0.25, 0.25), (0.18, 0.2, 0.26), None, True, b, "furn")
+    city.parts[k]["dev"] = dev
     c = np.array([0.4, 1.0, 1.0])
-    city.add(base + U * 2.55 + X * x + Z * z, fr, (0.65, 0.05, 0.5), c, c, False, b, "neon")
-    city.add(base + U * 1.25 + X * x + Z * (z + 0.47), fr, (0.03, 1.1, 0.02), c, c, False, b, "neon")
+    city.add(base + U * 2.55 + X * x + Z * z, fr, (0.6, 0.05, 0.3), c, c, False, b, "neon")
+    city.add(base + U * 1.25 + X * (x - 0.25) + Z * (z - 0.27), fr, (0.03, 1.1, 0.02), c, c, False, b, "neon")
     return k
 
 
-def build_view_floor(city, rng, base, fr, w, d, b, lobby, lobby_x, name, inside=None):
+def build_view_floor(city, rng, base, fr, w, d, b, lobby, lobby_x, name, inside=None, lobby_b=None):
     """高層階の部屋：既にある高いビルの中の上の階に、床と家具（ビルの窓から街が見える）。
     base：床の上面の真ん中（街ローカル）、w×d：床の広さ。lobby：1 階のロビーの床の点（街ローカル）、lobby_x：ロビーのエレベーターの横の位置。
-    1 階のエレベーターと、この階のエレベーターでつなぐ。部屋（city.homes の 1 つ）を返す"""
+    1 階のエレベーターと、この階のエレベーターでつなぐ（同じ名前のエレベーターのブロック）。lobby_b：ロビーの物の建物番号
+    （ブロックの構築物を階ごとに分ける。無ければ b）。部屋（city.homes の 1 つ）を返す"""
     X, U, Z = fr
     city.add(base - U * 0.15, fr, (w / 2, 0.15, d / 2), (0.32, 0.3, 0.3), None, True, b, "found")      # 床
     hid = f"{city.id}-h{len(city.homes)}"
     rw, rd = min(w, 18.0), min(d, 14.0)                                   # 住む所（床の真ん中あたり）
-    bed = city.add(base + U * 0.3 + X * (-rw / 2 + 0.8) + Z * (-rd / 2 + 1.2), fr, (0.65, 0.3, 1.05),
+    bed = city.add(base + U * 0.25 + X * (-rw / 2 + 0.8) + Z * (-rd / 2 + 1.2), fr, (0.5, 0.25, 1.0),
                    np.array([0.78, 0.78, 0.84]), None, True, b, "furn")
+    city.parts[bed]["dev"] = citylife.bed_dev(hid)
     chest = city.add(base + U * 0.4 + X * (rw / 2 - 0.6) + Z * (-rd / 2 + 0.5), fr, (0.4, 0.4, 0.3), WOOD, None, True, b, "furn")
-    city.parts[bed]["tag"] = ("bed", hid)
     city.parts[chest]["tag"] = ("chest", hid)
     city.add(base + U * 0.3 + X * (rw / 4) + Z * (rd / 2 - 1.5), fr, (1.6, 0.3, 0.5), np.array([0.5, 0.2, 0.25]), None, True, b,
              "furn")                                                       # ソファ（窓の方）
@@ -327,11 +331,10 @@ def build_view_floor(city, rng, base, fr, w, d, b, lobby, lobby_x, name, inside=
              b, "decor")                                                   # 敷物
     for x in (-rw / 4, rw / 4):
         _light(city, base, fr, x, 0.0, b, (1.0, 0.9, 0.75))
-    lift(city, base, fr, -rw / 4, rd / 2 - 0.8, b, hid, "down")
-    lift(city, lobby, fr, lobby_x, 0.0, b, hid, "up")
+    lift(city, base, fr, -rw / 4, rd / 2 - 0.8, b, hid, name)
+    lift(city, lobby, fr, lobby_x, 0.0, b if lobby_b is None else lobby_b, hid, name)
     stand = base + X * (-rw / 4) + Z * (rd / 2 - 2.2)
-    home = {"id": hid, "name": name, "bld": b, "grade": "view", "door": stand, "lift_up": stand,
-            "lift_down": lobby + X * lobby_x - Z * 1.6, "inside": inside}
+    home = {"id": hid, "name": name, "bld": b, "grade": "view", "door": stand, "inside": inside}
     city.homes.append(home)
     return home
 

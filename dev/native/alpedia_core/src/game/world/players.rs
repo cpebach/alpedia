@@ -74,11 +74,18 @@ impl World {
             _ => Self::g_player(slf)?,
         };
         let mut pos: Option<Bound<'_, PyAny>> = None;
+        // 休んだベッド（A-31）。無ければ MOD（自宅など）
+        let b = imp(py, "main.bedlift")?.call_method1("bed_point", (slf, &p))?;
+        if !b.is_none() {
+            pos = Some(a1(py, v3(&b)?));
+        }
         for a in Self::addons_v(slf)? {
+            if pos.is_some() {
+                break;
+            }
             let r = a.call_method1("respawn_point", (slf, &p))?;
             if !r.is_none() {
                 pos = Some(a1(py, v3(&r)?));
-                break;
             }
         }
         let pos = match pos { Some(p) => p, None => Self::_default_spawn(slf)? };

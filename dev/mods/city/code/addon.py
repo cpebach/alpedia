@@ -299,6 +299,24 @@ class CityAddon(Addon):
         up = pl.up(city.x) if pl is not None else city.R[:, 1]
         return city.x + city.R @ home["door"] + up * 1.2
 
+    def interact_device(self, world, c, i, d, dd):
+        """部屋のベッド・エレベーターのブロック（A-31。state の data の home）：買う・借りるまで使えない。
+        使えるベッドで休むと、その部屋が自宅（このあと本体がベッドの所をリスポーンにして保存する）"""
+        b = dd.get("behavior") if dd else None
+        if b not in ("bed", "elevator"):
+            return None
+        hid = ((d.get("state") or {}).get("data") or {}).get("home")
+        if not hid:
+            return None
+        home = next((h for ct in self.cities.cities for h in ct.homes if h["id"] == hid), None)
+        name = home["name"] if home else "部屋"
+        if not self.can_use_home(hid):
+            what = "ベッド" if b == "bed" else "専用のエレベーター"
+            return f"{name} の{what}です（不動産屋で買うか借りると使えます）"
+        if b == "bed":
+            self.set_home(hid)
+        return None
+
     def home(self):
         """自宅：(街, 家) か (None, None)"""
         hid = self.home_id()

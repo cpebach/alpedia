@@ -50,6 +50,8 @@ const WORLD: &[(&str, T)] = &[
     ("blocks", T::Dict),
     // マップ：訪れた場所の id → 初めて訪れた時刻（A-27）
     ("visited", T::Dict),
+    // 休んだベッド：遊ぶ人の名前 → {c: 構築物の ID, cell}（A-31）
+    ("beds", T::Dict),
 ];
 const CLEANUP: &[(&str, T)] = &[("enabled", T::Bool), ("distance", T::Num), ("seconds", T::Num), ("max_vertices", T::Int),
                                 ("check_interval", T::Num)];
