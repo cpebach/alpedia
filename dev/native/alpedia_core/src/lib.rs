@@ -508,6 +508,18 @@ impl PlanetShape {
         Ok(PyArray1::from_vec_bound(py, out))
     }
 
+    /// 地球型：池を除いた高さと川の水面 (N,2)（遠景で高さと川を 1 回で。A-29）
+    fn height_rw<'py>(&self, py: Python<'py>, dirs: RoF<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let d = ro(&dirs, "dirs")?;
+        let e = self.shape.earth.as_ref().ok_or_else(|| PyValueError::new_err("地球型ではありません"))?;
+        let n = d.len() / 3;
+        let out: Vec<f64> = py.allow_threads(|| (0..n).into_par_iter().flat_map_iter(|i| {
+            let (h, w) = self.shape.height_full(e, [d[3 * i], d[3 * i + 1], d[3 * i + 2]]);
+            [h, w]
+        }).collect());
+        Ok(PyArray1::from_vec_bound(py, out).reshape([n, 2])?)
+    }
+
     /// 地球型：池を除いた高さ
     fn height0<'py>(&self, py: Python<'py>, dirs: RoF<'py>) -> PyResult<Bound<'py, PyArray1<f64>>> {
         let d = ro(&dirs, "dirs")?;
@@ -559,12 +571,16 @@ impl PlanetShape {
     }
 
     /// 地形の名所 (N,8)：色 r,g,b・色の重み・草木を生やさない度合い・木の種類（-1 は気候のまま）・名所の水面（m、無ければ -1e9）・名所の中か(1/0)
-    fn features_at<'py>(&self, py: Python<'py>, dirs: RoF<'py>, h: RoF<'py>, slope: RoF<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    /// river：川の水面（height_rw の 2 列目）。渡せば高さを計算し直さない（A-29）
+    #[pyo3(signature = (dirs, h, slope, river=None))]
+    fn features_at<'py>(&self, py: Python<'py>, dirs: RoF<'py>, h: RoF<'py>, slope: RoF<'py>, river: Option<RoF<'py>>)
+        -> PyResult<Bound<'py, PyArray2<f64>>> {
         let d = ro(&dirs, "dirs")?;
         let hh = ro(&h, "h")?;
         let sl = ro(&slope, "slope")?;
+        let rv: Option<&[f64]> = match &river { Some(r) => Some(ro(r, "river")?), None => None };
         let n = d.len() / 3;
-        if hh.len() != n || sl.len() != n {
+        if hh.len() != n || sl.len() != n || rv.map_or(false, |r| r.len() != n) {
             return Err(PyValueError::new_err("features_at: 数が違います"));
         }
         let mut out = vec![0.0; 8 * n];
@@ -574,7 +590,7 @@ impl PlanetShape {
                 let dd = [d[3 * i], d[3 * i + 1], d[3 * i + 2]];
                 let p = self.shape.feature_paint(dd, hh[i], sl[i]);
                 let inside = e.features.iter().any(|f| f.local(dd, self.shape.radius).is_some());
-                let rw = self.shape.height_full(e, dd).1;
+                let rw = match rv { Some(r) => r[i], None => self.shape.height_full(e, dd).1 };
                 [p.rgb[0], p.rgb[1], p.rgb[2], p.w, p.bare, p.tree as f64, self.shape.feature_water(e, dd).max(rw), if inside { 1.0 } else { 0.0 }]
             }).collect());
             for (i, r) in rows.iter().enumerate() {

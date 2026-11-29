@@ -288,6 +288,14 @@ def generate(pl, seed, avoid=(), towns=()):
                 cs = np.clip(bd[k0:k0 + 2000] @ LP.T, -1, 1)
                 near[k0:k0 + 2000] = np.arccos(cs.max(1)) * R
             keep &= near > half + CLEAR + STEP / 2
+        # 名所（石柱の林・岩の塔など）の中：足もとを細かく見て、柱が建物を貫かないように区画を縮める（無理なら空ける。A-29）
+        inside = transit.landmark_mask(pl, bd)
+        for i in np.nonzero(inside & keep)[0]:
+            fit = fit_between_spikes(pl, by[buildings[i]["site"]], buildings[i], bd[i])
+            if fit is None:
+                keep[i] = False
+            else:
+                buildings[i]["w"], buildings[i]["d"] = fit
         out = []
         for b, d, gg, k in zip(buildings, bd, g, keep):
             if k:
@@ -296,3 +304,26 @@ def generate(pl, seed, avoid=(), towns=()):
                 out.append(b)
         buildings = out
     return {"sites": sites, "buildings": buildings, "lines": lines, "ports": port_list, "ferries": ferry_list}
+
+
+SPIKE = 4.0          # 足もとの地面がいちばん低い所よりこれ以上高ければ、柱・岩が建物を貫く（m）
+FIT_SCALES = (1.0, 0.8, 0.62, 0.48)
+MIN_SIDE = 8.0       # 縮めてもこれより小さい建物は作らない（m）
+
+
+def fit_between_spikes(pl, site, b, d):
+    """名所の中の建物：足もと（7×7 点）の地面の高低差が SPIKE より小さくなるまで区画を縮める。
+    戻り値 (幅, 奥行き) か None（縮めても柱にかかる・小さすぎる）"""
+    R = pl.radius
+    F = frame(d, site["F"][2])
+    t = np.linspace(-0.5, 0.5, 7)
+    for k in FIT_SCALES:
+        w, dd = b["w"] * k, b["d"] * k
+        if min(w, dd) < MIN_SIDE:
+            return None
+        X, Z = np.meshgrid(t * w, t * dd)
+        D = unit(d[None] * R + F[0][None] * X.reshape(-1, 1) + F[2][None] * Z.reshape(-1, 1))
+        g, _ = ground(pl, D)
+        if float(g.max() - g.min()) < SPIKE:
+            return float(w), float(dd)
+    return None

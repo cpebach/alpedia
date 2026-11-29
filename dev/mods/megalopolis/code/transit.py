@@ -318,12 +318,18 @@ def nodes_of(pl, sites, towns):
     return out
 
 
-def _endpoint(node, toward, R):
-    """駅（線路の端）の向き：大都市圏の場所は中心から STATION_OFF、街は縁の外（TOWN_GAP）"""
+def _endpoint(node, toward, R, extra=0.0):
+    """駅（線路の端）の向き：大都市圏の場所は中心から STATION_OFF、街は縁の外（TOWN_GAP）。
+    extra：さらに相手の方へ離す（m。山の上の町の駅をふもとに置く。A-29）"""
     d = node["d"]
     t = P.unit(toward - d * (toward @ d))
-    off = P.STATION_OFF if node["mega"] else node["r"] + TOWN_GAP
+    off = (P.STATION_OFF if node["mega"] else node["r"] + TOWN_GAP) + extra
     return P.unit(d * R + t * off)
+
+
+FOOT_STEPS = (350.0, 800.0, 1400.0, 2200.0)
+RETRY_TRIES = 3            # 線が来なかった所を、ほかの所とつなぎ直す数
+PLATFORM_GAP = 45.0        # 同じ町のほかの路線の駅とこれより近ければ横へずらす（m）   # 山の上の町へ線路が届かないとき、駅を相手の方へ離す長さ（m）を順に試す
 
 
 STATION_GUIDE = 70.0       # 途中の駅：前後この長さ（m）は線路が駅の向きにまっすぐ来るように道しるべを置く
@@ -448,7 +454,7 @@ def network(pl, grid, nodes, seed):
             return None
         return [p0] + ([g0] if g0 is not None else []) + [grid.D[k] for k in path[1:-1]] + ([g1] if g1 is not None else []) + [p1]
 
-    def build_route(seq, pts, tans):
+    def build_route(seq, pts, tans, rename=None):
         raw = []
         for i in range(len(seq) - 1):
             g0 = P.unit(pts[i] * R + tans[i] * STATION_GUIDE) if tans[i] is not None else None
@@ -487,7 +493,7 @@ def network(pl, grid, nodes, seed):
             r = np.linalg.norm(Pm, axis=1)
             m = np.abs(S - s_) < build.STATION_LEN / 2
             under = bool(m.any() and float(np.max(g[m] - r[m])) > UNDERGROUND)
-            sts.append({"node": nodes[ni]["id"], "name": nodes[ni]["name"], "s": float(s_),
+            sts.append({"node": nodes[ni]["id"], "name": (rename or {}).get(i, nodes[ni]["name"]), "s": float(s_),
                         "terminal": i in (0, len(seq) - 1), "underground": under})
         for st in sts:
             if st["underground"]:
@@ -502,25 +508,88 @@ def network(pl, grid, nodes, seed):
                 "town": not all(nodes[k]["mega"] for k in seq),
                 "tracks": [P.offset_track(Pm, D, P.TRACK_GAP), P.offset_track(Pm, D, -P.TRACK_GAP)]}
 
+    used = {}                      # 町 → ほかの路線の駅の真ん中（向き）のリスト
+    shift = {}                     # 町 → 駅を横へずらす長さ（m）
+
+    def apart(ni, p_, t_):
+        """同じ町にほかの路線の駅があってホームが重なったら、横へずらして並べる（A-29：25 m で重なっていた）"""
+        k = shift.get(ni, 0.0)
+        if k == 0.0:
+            return p_
+        d = nodes[ni]["d"]
+        t = t_ if t_ is not None else P.unit(p_ - d * (p_ @ d))
+        return P.unit(p_ * R + P.unit(np.cross(p_, t)) * k)
+
+    def overlaps(r, seq):
+        """作った路線の駅のうち、同じ町のほかの路線の駅と近すぎる物の町（無ければ None）"""
+        S_ = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(r["P"], axis=0), axis=1))])
+        for st, ni in zip(r["stations"], seq):
+            u = np.asarray(r["U"][min(int(np.searchsorted(S_, st["s"])), len(r["U"]) - 1)], float)
+            if any(float(np.arccos(np.clip(u @ v, -1, 1))) * R < PLATFORM_GAP for v in used.get(ni, [])):
+                return ni
+        return None
+
     def stations_of(seq):
         pts, tans = [], []
         for i, ni in enumerate(seq):
             n = nodes[ni]
             if i == 0:
-                pts.append(_endpoint(n, nodes[seq[1]]["d"], R))
+                pts.append(apart(ni, _endpoint(n, nodes[seq[1]]["d"], R), None))
                 tans.append(None)
             elif i == len(seq) - 1:
-                pts.append(_endpoint(n, nodes[seq[-2]]["d"], R))
+                pts.append(apart(ni, _endpoint(n, nodes[seq[-2]]["d"], R), None))
                 tans.append(None)
             else:
                 p_, t_ = _through(n, nodes[seq[i - 1]]["d"], nodes[seq[i + 1]]["d"], R)
-                pts.append(p_)
+                pts.append(apart(ni, p_, t_))
                 tans.append(t_)
         return pts, tans
 
+    def foot_route(seq):
+        """2 つの所の線が引けない（山の上の町で、勾配の限り・トンネルの深さを越える）とき：高い方の町の駅を
+        相手の方（ふもと）へ離して引き直す。駅の名前は「〇〇口」（A-29：山の中の町に線路が届かなかった）"""
+        a, b = nodes[seq[0]], nodes[seq[1]]
+        ga, gb = (float(x) for x in P.ground(pl, np.array([a["d"], b["d"]]))[0])
+        k = 0 if ga >= gb else 1
+        if nodes[seq[k]]["mega"]:
+            return None
+        hi, lo = nodes[seq[k]], nodes[seq[1 - k]]
+        gap = float(np.arccos(np.clip(hi["d"] @ lo["d"], -1, 1))) * R
+        for extra in FOOT_STEPS:
+            if extra > gap - hi["r"] - lo["r"] - 2 * TOWN_GAP - 400.0:
+                break
+            pts = [None, None]
+            pts[k] = _endpoint(hi, lo["d"], R, extra)
+            pts[1 - k] = _endpoint(lo, hi["d"], R)
+            r = build_route(seq, pts, [None, None], rename={k: hi["name"] + "口"})
+            if isinstance(r, dict):
+                return r
+        return None
+
+    retried = set()
+
+    def retry():
+        """線が 1 本も来なかった所：同じ大陸の、線のある所へ近い順に RETRY_TRIES か所まで試す（A-29：最初の相手との間が
+        水・急なカーブなどで引けないと、その町には線路が来なかった）"""
+        lab = grid.land_labels()
+        cont = [int(lab[grid.nearest(n["d"], ~grid.water)]) for n in nodes]
+        served = {nodes.index(n) for n in nodes if n["id"] in {st["node"] for r_ in routes for st in r_["stations"]}}
+        out = []
+        for k in range(len(nodes)):
+            if k in served or k in retried:
+                continue
+            retried.add(k)
+            cands = sorted((float(np.arccos(np.clip(nodes[k]["d"] @ nodes[j]["d"], -1, 1))), j) for j in served if cont[j] == cont[k])
+            out += [[k, j] for _, j in cands[:RETRY_TRIES]]
+        return out
+
     routes = []
     todo = _chains(nodes, _edges(nodes, grid, R))
-    while todo:
+    while True:
+        if not todo:
+            todo = retry()               # 線が来なかった所をつなぎ直す（無ければ終わり）
+            if not todo:
+                break
         seq = todo.pop(0)
         pts, tans = stations_of(seq)
         r = build_route(seq, pts, tans)
@@ -528,13 +597,28 @@ def network(pl, grid, nodes, seed):
             k_ = r[1]
             todo = [seq[:k_ + 1], seq[k_:]] + todo
             continue
+        if r is None and len(seq) == 2:
+            r = foot_route(seq)
+        if r is not None and len(seq) == 2 and seq[0] in retried:
+            todo = [x for x in todo if x[0] != seq[0]]     # つながったら残りの相手は試さない
         if r is None:
             if len(seq) > 2:
                 # つながらない所があれば分ける（町ごとの短い線にする）
                 todo = [list(x) for x in zip(seq[:-1], seq[1:])] + todo
             continue
+        bad = overlaps(r, seq)
+        if bad is not None and shift.get(bad, 0.0) < PLATFORM_GAP * 3:
+            shift[bad] = shift.get(bad, 0.0) + PLATFORM_GAP      # 横へずらして作り直す
+            todo.insert(0, seq)
+            continue
+        for ni in seq:
+            shift.pop(ni, None)
         r["id"] = f"L{len(routes)}"
         routes.append(r)
+        S_ = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(r["P"], axis=0), axis=1))])
+        for st, ni in zip(r["stations"], seq):
+            k_ = min(int(np.searchsorted(S_, st["s"])), len(r["U"]) - 1)
+            used.setdefault(ni, []).append(np.asarray(r["U"][k_], float))
     return routes
 
 
@@ -609,7 +693,8 @@ def ports(pl, grid, nodes, towns):
         i = grid.nearest(d, coast)
         if not coast[i] or np.arccos(np.clip(grid.D[i] @ d, -1, 1)) * R > 1500.0:
             continue
-        out.append(_port(pl, grid, i, c.name + "港", f"p:{c.id}", int(lab[i])))
+        tp = _town_port(pl, grid, c, c.name + "港", f"p:{c.id}", int(lab[i]))
+        out.append(tp if tp is not None else _port(pl, grid, i, c.name + "港", f"p:{c.id}", int(lab[i])))
     have = {p["cont"] for p in out}
     by_cont = {}
     for n in nodes:
@@ -625,6 +710,46 @@ def ports(pl, grid, nodes, towns):
         i = grid.nearest(big["d"], m)
         out.append(_port(pl, grid, i, big["name"] + "港", f"p:{big['id']}", cid))
     return out
+
+
+TOWN_PIER_Z = 30.0         # 街 MOD の港町の桟橋：町の真ん中から前（F[2]）へ（settlements.py の _layout と同じ）
+
+
+def _town_port(pl, grid, c, name, pid, cont):
+    """街 MOD の港町：町の桟橋の所から沖へ、本当の海岸線を桟橋の付け根にする（A-29：町の桟橋と 200〜980 m 離れた所に
+    もう 1 つ港を作っていた）。町の向き（F）が無い・沖が浅いなら None"""
+    F = getattr(c, "F", None)
+    if F is None:
+        return None
+    R = pl.radius
+    pc = np.asarray(pl.center, float)
+    root = np.asarray(c.x, float) + np.asarray(F[2], float) * TOWN_PIER_Z
+    d0 = P.unit(root - pc)
+    out = P.unit(np.asarray(F[2], float) - d0 * (np.asarray(F[2], float) @ d0))
+    t = np.linspace(-40.0, 400.0, 221)[:, None]
+    line = P.unit(d0[None] * R + out[None] * t)
+    g, w = P.ground(pl, line)
+    wet = np.nonzero(w - g > 0.5)[0]
+    if not len(wet):
+        return None
+    k = max(int(wet[0]) - 1, 0)
+    d = line[k]
+    far = P.unit(d * R + out * (PIER_LEN + 120.0))
+    sea = grid.water & (grid.depth > FERRY_DEPTH)
+    if not sea.any():
+        return None
+    deep = grid.nearest(far, sea)
+    if float(np.arccos(np.clip(grid.D[deep] @ far, -1, 1))) * R > 1500.0:
+        return None
+    # 桟橋の先から沖の深い所まで、ずっと海でなければ使わない（町の桟橋が入り江・川を向いているなど）
+    tip = P.unit(d * R + out * PIER_LEN)
+    t = np.linspace(0, 1, 60)[:, None]
+    seg = np.concatenate([P.unit(d[None] * R + out[None] * np.linspace(20.0, PIER_LEN, 12)[:, None]),
+                          P.unit(tip[None] * (1 - t) + grid.D[deep][None] * t)])
+    g2, w2 = P.ground(pl, seg)
+    if not (w2 - g2 > 1.0).all():
+        return None
+    return {"id": pid, "name": name, "d": d, "out": out, "cont": cont, "deep": int(deep), "town": True}
 
 
 def _port(pl, grid, i, name, pid, cont):

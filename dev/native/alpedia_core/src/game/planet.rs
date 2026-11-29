@@ -1157,13 +1157,14 @@ impl EarthPlanet {
         }).collect()
     }
     /// 地形の名所の色を混ぜる。戻り値：(色, 名所の水面（無ければ -1e9）)
-    fn feature_tint(slf: &Bound<'_, Self>, d: &[V3], h: &[f64], slope: &[f64], mut col: Vec<V3>) -> R<(Vec<V3>, Vec<f64>)> {
+    fn feature_tint(slf: &Bound<'_, Self>, d: &[V3], h: &[f64], slope: &[f64], mut col: Vec<V3>, river: Option<&[f64]>) -> R<(Vec<V3>, Vec<f64>)> {
         let py = slf.py();
         let n = h.len();
         if slf.borrow().feat_kind.is_empty() && slf.borrow().rivers <= 0.0 {
             return Ok((col, vec![-1e9; n]));
         }
-        let r = Planet::_nat(&sup(slf))?.call_method1("features_at", (rows3(py, d)?, arr(py, h.to_vec(), &[n])?, arr(py, slope.to_vec(), &[n])?))?;
+        let rv: PyObject = match river { Some(r) => arr(py, r.to_vec(), &[n])?.unbind(), None => py.None() };
+        let r = Planet::_nat(&sup(slf))?.call_method1("features_at", (rows3(py, d)?, arr(py, h.to_vec(), &[n])?, arr(py, slope.to_vec(), &[n])?, rv))?;
         let v = fv(&r)?;
         let mut water = vec![-1e9; n];
         for i in 0..n {
@@ -1376,7 +1377,7 @@ impl EarthPlanet {
         let col = slf.borrow().pal(&h, &slope, Some(&w), &cl);
         // 鉱石の色の後に名所の色（名所の地面が勝つように）
         let col = Planet::tint(&sup(slf), &d, &h, col)?;
-        let col = Self::feature_tint(slf, &d, &h, &slope, col)?.0;
+        let col = Self::feature_tint(slf, &d, &h, &slope, col, None)?.0;
         let col = Planet::pave_tint(&sup(slf), &d, col, false)?;
         rows3(slf.py(), &col)
     }
@@ -1423,7 +1424,10 @@ impl EarthPlanet {
         let py = slf.py();
         let d = v3s(dirs)?;
         let rad = sup(slf).borrow().radius;
-        let h = fv(&Self::height0(slf, dirs)?)?;          // 遠景では池は省略（海だけ）
+        // 遠景では池は省略（海だけ）。高さと川の水面を 1 回で（A-29：高さを 3 回計算していた）
+        let hr = fv(&Planet::_nat(&sup(slf))?.call_method1("height_rw", (rows3(py, &d)?,))?)?;
+        let h: Vec<f64> = hr.chunks_exact(2).map(|c| c[0]).collect();
+        let rw: Vec<f64> = hr.chunks_exact(2).map(|c| c[1]).collect();
         let sea = slf.borrow().sea;
         // 傾きは近くの高さとの差から
         let e = 3.0 / rad;
@@ -1433,7 +1437,7 @@ impl EarthPlanet {
         let cl = Self::clim(slf, &d, &h)?;
         let col = slf.borrow().pal(&h, &slope, None, &cl);
         let col = Planet::tint(&sup(slf), &d, &h, col)?;
-        let (col, fwater) = Self::feature_tint(slf, &d, &h, &slope, col)?;
+        let (col, fwater) = Self::feature_tint(slf, &d, &h, &slope, col, Some(&rw))?;
         let mut col = Planet::pave_tint(&sup(slf), &d, col, true)?;
         let mut r = vec![0.0; d.len()];
         for i in 0..d.len() {

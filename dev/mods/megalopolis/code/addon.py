@@ -118,7 +118,7 @@ class MegaAddon(Addon):
         seed = (pl.id, pl.seed, round(pl.radius))
         towns = [c for c in getattr(getattr(ca, "cities", None), "cities", []) or []
                  if getattr(c, "host", None) is pl and getattr(c, "kind", "") == "surface"]
-        self.plan = plan.generate(pl, seed, avoid, towns)
+        self.plan = self._cached_plan(world, pl, seed, avoid, towns)
         self._seed = seed
         pave.apply(pl, self.plan, seed)              # 街の道・区画・場所どうしの道路を舗装の色に
         # 切り通し・トンネルは地形をくり抜く（A-24）
@@ -169,6 +169,48 @@ class MegaAddon(Addon):
         L.info("大都市圏：%d か所・建物 %d・線 %d（街・村などへ %d）・港 %d・フェリー %d", len(self.plan["sites"]),
                len(self.plan["buildings"]), len(self.plan["lines"]), sum(1 for ln in self.plan["lines"] if ln.get("town")),
                len(self.plan.get("ports", [])), len(self.plan.get("ferries", [])))
+
+    def _cached_plan(self, world, pl, seed, avoid, towns):
+        """線路の計画はワールドのフォルダの cache/ に覚えておき、同じ条件なら作り直さない（A-29：読み込みのたびに約 3 秒）。
+        条件：種・惑星（半径・定義）・結ぶ街の位置・計画のプログラム（plan.py・transit.py の中身）"""
+        import hashlib
+        import json
+        import pickle
+        from pathlib import Path
+        h = hashlib.sha256()
+        h.update(repr((seed, float(pl.radius))).encode())
+        h.update(json.dumps(pl.defn, sort_keys=True, default=str).encode())
+        for c in towns:
+            h.update(repr((c.id, np.round(np.asarray(c.x, float), 2).tolist(), round(float(getattr(c, "radius", 0.0) or 0.0), 2),
+                           getattr(c, "stype", ""))).encode())
+        for a in avoid:
+            h.update(repr((np.round(np.asarray(a[0], float), 6).tolist(), round(float(a[1]), 2))).encode())
+        here = Path(__file__).resolve().parent
+        for f in ("plan.py", "transit.py"):
+            h.update((here / f).read_bytes())
+        key = h.hexdigest()
+        d = getattr(world, "dir", None)
+        path = Path(d) / "cache" / "megalopolis_plan.pkl" if d is not None else None
+        if path is not None and path.exists():
+            try:
+                with open(path, "rb") as fp:
+                    k, pln = pickle.load(fp)
+                if k == key:
+                    L.info("大都市圏：線路の計画は覚えておいた物を使います")
+                    return pln
+            except Exception:  # noqa: BLE001
+                L.warning("大都市圏：覚えておいた線路の計画が読めないので作り直します")
+        pln = plan.generate(pl, seed, avoid, towns)
+        if path is not None:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".tmp")
+                with open(tmp, "wb") as fp:
+                    pickle.dump((key, pln), fp, protocol=pickle.HIGHEST_PROTOCOL)
+                tmp.replace(path)
+            except Exception:  # noqa: BLE001
+                L.warning("大都市圏：線路の計画を覚えておけませんでした")
+        return pln
 
     def _objects(self):
         pl = self.planet
