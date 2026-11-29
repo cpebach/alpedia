@@ -183,6 +183,9 @@ impl Viewer {
         let slots: i64 = imp(py, "main.client.inventory")?.getattr("SLOTS")?.extract()?;
         let u = imp(py, "main.client_rs.ui")?;
         let w = Self::ga_w(slf)?;
+        if let Some(sb) = World::seat_bar(wld(&w)?, None)? {
+            return Self::_seat_hotbar(slf, &sb);
+        }
         let hb = ga(&ga(&w, "player")?, "hotbar")?;
         let items: Vec<B<'_>> = hb.iter()?.collect::<R<_>>()?;
         let mut allowed = vec![];
@@ -214,6 +217,68 @@ impl Viewer {
                 let m = u.call_method1("rect_mesh", (&root, x - sw * 0.44, y - sw * 0.44, x + sw * 0.44, y + sw * 0.44,
                     (1.0, 1.0, 1.0, if allowed[k as usize] { 1.0 } else { 0.18 }), tex))?;
                 view.call_method1("mesh_props", (m.getattr("mid")?, true, false, true, 0, 11))?;
+            }
+            let t = rs_text(py, root.clone(), true, None, Some(11))?;
+            t.call_method1("set", ((k + 1).to_string(), 0.0138, (1.0, 1.0, 1.0, 0.8)))?;
+            t.call_method1("place", (x - sw / 2.0 + 0.005, y + sw / 2.0 - 0.003))?;
+        }
+        if !gd(s, "_hud_shown", tb(py, true)).is_truthy()? {
+            root.call_method0("hide")?;
+        }
+        Self::sa_hotbar(slf, PyTuple::new_bound(py, [state.into_any(), root]))?;
+        Ok(())
+    }
+    /// 座っている間のホットバー（操縦席の欄：機能ブロックのアイコン・名前・ON/OFF。数字キーで動かす。A-27）
+    pub(crate) fn _seat_hotbar(slf: &Bound<'_, Self>, sb: &Bound<'_, PyList>) -> R<()> {
+        let py = slf.py();
+        let s = slf.as_any();
+        let u = imp(py, "main.client_rs.ui")?;
+        let w = Self::ga_w(slf)?;
+        let items: Vec<B<'_>> = sb.iter().collect();
+        let mut labels = vec![];
+        for it in &items {
+            if it.is_none() {
+                labels.push(py.None().into_bound(py));
+            } else {
+                let st = World::seat_bar_state(wld(&w)?, it, None)?;
+                labels.push(PyTuple::new_bound(py, [it.get_item("def")?, it.get_item("label")?, st.into_py(py).into_bound(py)]).into_any());
+            }
+        }
+        let state = PyTuple::new_bound(py, [PyString::new_bound(py, "seat").into_any(), PyTuple::new_bound(py, &labels).into_any()]);
+        let cur = Self::ga_hotbar(slf)?;
+        if !cur.is_none() && cur.get_item(0)?.eq(&state)? {
+            return Ok(());
+        }
+        if !cur.is_none() {
+            cur.get_item(1)?.call_method0("removeNode")?;
+        }
+        let gx = gfx(py)?;
+        let root = gx.getattr("RsNode")?.call1((py.None(), "hotbar"))?;
+        let (sw, gap, y) = (0.07, 0.008, -0.448);
+        let view = gview(py)?;
+        let n = items.len() as i64;
+        for (k, it) in items.iter().enumerate() {
+            let k = k as i64;
+            let x = (k as f64 - (n - 1) as f64 / 2.0) * (sw + gap);
+            let on = !it.is_none() && labels[k as usize].get_item(2)?.eq("ON")?;
+            let col = if on { (0.25, 0.75, 0.4, 0.8) } else { (0.05, 0.1, 0.2, 0.6) };
+            u.call_method1("rect_mesh", (&root, x - sw / 2.0, y - sw / 2.0, x + sw / 2.0, y + sw / 2.0, col))?;
+            if !it.is_none() {
+                let item = PyTuple::new_bound(py, [PyString::new_bound(py, "device").into_any(), it.get_item("def")?]);
+                let tex = u.call_method1("item_tex", (ga(&w, "registry")?, item))?;
+                let m = u.call_method1("rect_mesh", (&root, x - sw * 0.36, y - sw * 0.3, x + sw * 0.36, y + sw * 0.42, (1.0, 1.0, 1.0, 1.0), tex))?;
+                view.call_method1("mesh_props", (m.getattr("mid")?, true, false, true, 0, 11))?;
+                let name: String = it.get_item("label")?.str()?.to_string();
+                let short = if name.chars().count() <= 6 { name } else { format!("{}…", name.chars().take(5).collect::<String>()) };
+                let t = rs_text(py, root.clone(), true, None, Some(11))?;
+                let r = t.call_method1("set", (short, 0.0105, (1.0, 1.0, 1.0, 0.95)))?;
+                t.call_method1("place", (x - f64of(&r.get_item(0)?)? / 2.0, y - sw / 2.0 + 0.014))?;
+                let st = labels[k as usize].get_item(2)?;
+                if !st.is_none() && st.is_truthy()? {
+                    let t = rs_text(py, root.clone(), true, None, Some(11))?;
+                    let r = t.call_method1("set", (st, 0.0115, if on { (0.6, 1.0, 0.6, 1.0) } else { (0.85, 0.85, 0.85, 0.9) }))?;
+                    t.call_method1("place", (x + sw / 2.0 - 0.004 - f64of(&r.get_item(0)?)?, y + sw / 2.0 - 0.003))?;
+                }
             }
             let t = rs_text(py, root.clone(), true, None, Some(11))?;
             t.call_method1("set", ((k + 1).to_string(), 0.0138, (1.0, 1.0, 1.0, 0.8)))?;
@@ -321,7 +386,11 @@ impl Viewer {
         let tw = f64of(&aim_text.call_method("set", (&at, 0.022), Some(&k))?.get_item(0)?)?;
         aim_text.call_method1("show", (at.is_truthy()?,))?;
         aim_text.call_method1("place", (-tw / 2.0, -0.03))?;
-        let it = imp(py, "main.client.play")?.call_method1("item_text", (&w, ga(&p, "hotbar")?.get_item(Self::ga_sel(slf)?)?, Self::ga_sel(slf)?, Self::ga_dir_index(slf)?))?;
+        let it = if seated.is_truthy()? {
+            PyString::new_bound(py, "操縦席のホットバー：数字キーで機能ブロックを動かす・I で入れ替え").into_any()
+        } else {
+            imp(py, "main.client.play")?.call_method1("item_text", (&w, ga(&p, "hotbar")?.get_item(Self::ga_sel(slf)?)?, Self::ga_sel(slf)?, Self::ga_dir_index(slf)?))?
+        };
         let r = item_text.call_method1("set", (it, 0.022))?;
         let (tw, th) = (f64of(&r.get_item(0)?)?, f64of(&r.get_item(1)?)?);
         item_text.call_method1("place", (-tw / 2.0, -0.5 + 0.13 + th))?;

@@ -30,6 +30,6 @@ def dev_def(c, i):
     return c.reg.device(d["def"]) if d else None
 
 
-def update(c, dt, input_keys=frozenset(), seated=False, ambient_kpa=0.0):
-    """機器の1ティック。"""
-    _C.dev_update(c, float(dt), input_keys, bool(seated), float(ambient_kpa))
+def update(c, dt, ambient_kpa=0.0):
+    """機器の1ティック（推進機はプログラムかホットバーで点ける。キーだけでは動かない）。"""
+    _C.dev_update(c, float(dt), float(ambient_kpa))

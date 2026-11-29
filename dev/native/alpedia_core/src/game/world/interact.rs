@@ -90,35 +90,6 @@ impl World {
         let tm: f64 = Construct::total_mass(con(&c)?).map(|v| IntoPy::<PyObject>::into_py(v, c.py()).into_bound(c.py()))?.extract()?;
         Self::message(slf, &format!("{cname}: {} / ボクセル {} / 質量 {:.1} t", m.get_item("name")?.str()?, Construct::n(con(&c)?)?.into_py(py).into_bound(py), tm / 1000.0))
     }
-    /// 操縦席で押されたキー：キー割り当てのあるアクチュエータを切り替える
-    pub(crate) fn key_pressed(slf: &Bound<'_, Self>, key: &Bound<'_, PyAny>) -> R<()> {
-        let s = Self::g_player(slf)?.getattr("seated")?;
-        if !s.is_truthy()? {
-            return Ok(());
-        }
-        let c = Self::g_constructs(slf)?.dget1(s.get_item(0)?)?;
-        if !c.is_truthy()? {
-            return Ok(());
-        }
-        let reg = Self::g_registry(slf)?;
-        for (i, d) in Construct::g_devs(con(&c)?)?.iter()?.enumerate() {
-            let d = d?;
-            if !d.is_truthy()? {
-                continue;
-            }
-            let dd = crate::game::registry::dev_dict(&reg, &d.get_item("def")?)?;
-            if dd.is_truthy()? && dd.get_item("type")?.eq("actuator")? && getd(&dd.get_item("params")?, "key", slf.py().None())?.eq(key)? {
-                let pr = getd(&d.get_item("state")?, "preset", slf.py().None())?;
-                if pr.is_truthy()? && getd(&pr, "action", slf.py().None())?.eq("none")? {
-                    continue;               // 動作「なし」：キーでは動かさない（プログラムが動かす）
-                }
-                let m = crate::game::actuator::act_execute_preset(slf.as_any(), &c, i)?;
-                Self::message(slf, &m)?;
-            }
-        }
-        Ok(())
-    }
-
     // ------------------------------------------------------------------ OBJ
     pub(crate) fn export_obj<'py>(slf: &Bound<'py, Self>, c: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {
         let py = slf.py();

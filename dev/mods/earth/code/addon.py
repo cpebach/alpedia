@@ -27,6 +27,14 @@ class EarthAddon(Addon):
         if self.places:
             L.info("地形の名所 %d", len(self.places))
 
+    def map_places(self, world):
+        """マップ（A-27）：地形の名所。名所の範囲（半径の 8 割）に入ると訪れたことになる"""
+        out = []
+        for k, (name, pl, d, r) in enumerate(self.places):
+            out.append({"id": f"earth:{k}", "name": name, "kind": "landmark", "planet": pl,
+                        "pos": (np.asarray(pl.center, float) + d * pl.radius).tolist(), "radius": r * 0.8 + 50.0})
+        return out
+
     def before_physics(self, world, dt):
         self.t += dt
         if self.t < 1.0 or not self.places:

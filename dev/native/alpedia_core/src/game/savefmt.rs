@@ -48,6 +48,8 @@ const WORLD: &[(&str, T)] = &[
     ("starter_sample", T::Bool), ("mode", T::Str),
     // buildkit.ensure が MOD ごとに作った建物の ID（C-05）
     ("blocks", T::Dict),
+    // マップ：訪れた場所の id → 初めて訪れた時刻（A-27）
+    ("visited", T::Dict),
 ];
 const CLEANUP: &[(&str, T)] = &[("enabled", T::Bool), ("distance", T::Num), ("seconds", T::Num), ("max_vertices", T::Int),
                                 ("check_interval", T::Num)];

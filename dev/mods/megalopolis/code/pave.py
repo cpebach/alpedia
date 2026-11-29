@@ -12,6 +12,7 @@ PATCH = 4                   # 色むらの大きさ（マスの数）
 ROAD_SIDE = 15.0            # 道路：線路の真ん中から道路の真ん中まで（m）
 ROAD_HALF = 5.5             # 道路の幅の半分（m。片側 2 車線）
 ROAD_EDGE = 2.0
+ROAD_UNDER = 6.0            # 高架でレールが地面からこれより高い所の下には道路を塗らない（m。A-27）
 ASPHALT = [(0.19, 0.19, 0.205), (0.215, 0.215, 0.23), (0.17, 0.17, 0.185)]
 CONCRETE = [(0.50, 0.50, 0.49), (0.46, 0.46, 0.45)]
 YARD = [(0.43, 0.42, 0.39), (0.39, 0.38, 0.355)]
@@ -76,9 +77,11 @@ def apply(pl, mplan, seed):
         Pr = plan.unit(plan.offset_track(ln["P"], ln["U"], ROAD_SIDE))
         ks = ln.get("kinds") or ["ground"] * (len(Pr) - 1)
         # 地上の所ごとに分けて塗る（トンネル・橋の所は山の上・水の上になるので塗らない。A-24）
+        # 高い高架（レールが地面から ROAD_UNDER より上）の下も塗らない：崖を下る道になる（A-27）
+        hi = np.linalg.norm(np.asarray(ln["P"], float), axis=1) - np.asarray(ln["ground"], float) > ROAD_UNDER
         run, part = [], 0
         for i, k in enumerate(ks + ["end"]):
-            if k in ("tunnel", "bridge", "end"):
+            if k in ("tunnel", "bridge", "end") or (k == "viaduct" and (hi[i] or hi[min(i + 1, len(hi) - 1)])):
                 if len(run) >= 2:
                     nat.set_pave_strip(f"mega:road:{ln['id']}:{part}", Pr[run[0]:run[-1] + 2], ROAD_HALF, ROAD_EDGE, ASPHALT[0])
                     part += 1

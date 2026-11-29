@@ -75,8 +75,8 @@ pub const COMMON: &[F] = &[opt("error", Str), opt("error_line", Int), opt("displ
 
 pub fn schema(dtype: &str) -> Option<Vec<F>> {
     Some(match dtype {
-        // 推進機：lit＝燃えている。ignite＝点火の頼み。firing / throttle＝いまの出力 0〜1
-        "thruster" => vec![f("lit", Bool, Def::B(false)), tmp("ignite", Bool), tmp("firing", Float), tmp("throttle", Float)],
+        // 推進機：lit＝燃えている。ignite＝点火の頼み。firing / throttle＝いまの出力 0〜1。manual＝操縦席のホットバーで噴射を ON にした（A-27）
+        "thruster" => vec![f("lit", Bool, Def::B(false)), tmp("ignite", Bool), tmp("firing", Float), tmp("throttle", Float), opt("manual", Bool)],
         "tank" => vec![f("contents", Dict, Def::PDictCopy("contents"))],
         "pipe" => vec![],
         // バルブ：open＝開き具合 0〜1。set＝E で開け直すときの開き具合
@@ -92,7 +92,8 @@ pub fn schema(dtype: &str) -> Option<Vec<F>> {
                         f("preset", Dict, Def::Preset), f("hinge", Int, Def::I(-1))],
         "processor" => vec![f("progress", Float, Def::F(0.0)), f("enabled", Bool, Def::B(true)), opt("next", Int),
                          f("store", Dict, Def::EmptyDict), tmp("working", Bool)],
-        "seat" => vec![],
+        // 操縦席：hotbar＝座っている間のホットバー（9 個の欄。A-27）
+        "seat" => vec![opt("hotbar", List)],
         "anchor" => vec![],
         "rail" => vec![],
         // 扉：open＝開いているか（0 か 1。スクリプトの d.open）。開くと形・当たり判定・気密から外れる（A-14）

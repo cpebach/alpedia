@@ -167,7 +167,7 @@ pub struct Shape {
     falls: std::sync::OnceLock<Vec<[f64; 7]>>,
     tiles: RwLock<(HashMap<(usize, i64, i64), Arc<Vec<[f64; 2]>>>, VecDeque<(usize, i64, i64)>)>,
     /// 舗装（MOD の街・道。pave.rs）
-    pub paving: RwLock<Vec<(String, crate::pave::Pave)>>,
+    pub paving: RwLock<crate::pave::PaveSet>,
     /// 火山（A-13。惑星の定義の "volcanoes" から、最初に一度だけ作る）
     pub volcanoes: std::sync::OnceLock<Vec<Volcano>>,
     /// 形ごとの番号（スレッドごとのタイルの覚えの鍵。A-23）
@@ -257,7 +257,7 @@ impl Shape {
     pub fn new(radius: f64, amp: f64, freq: f64, seed: i64, earth: Option<Earth>) -> Self {
         let n = ((std::f64::consts::PI / 2.0 * radius / RES / TILE as f64).ceil() as usize) * TILE;
         Shape { radius, amp, freq, seed, earth, n, falls: std::sync::OnceLock::new(), tiles: RwLock::new((HashMap::new(), VecDeque::new())),
-                paving: RwLock::new(Vec::new()), volcanoes: std::sync::OnceLock::new(),
+                paving: RwLock::new(crate::pave::PaveSet::default()), volcanoes: std::sync::OnceLock::new(),
                 uid: SHAPE_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 bores: RwLock::new(Arc::new(Bores::default())), bores_n: std::sync::atomic::AtomicUsize::new(0),
                 bores_ver: std::sync::atomic::AtomicU64::new(0) }
@@ -450,7 +450,17 @@ impl Shape {
         if p.is_empty() {
             return ([0.0; 3], 0.0);
         }
-        crate::pave::paint(&p, d, self.radius, blur)
+        p.paint(d, self.radius, blur)
+    }
+    /// 舗装の (色, 重み) をまとめて（読むときの鍵は 1 回・並列。A-27）
+    pub fn pave_many(&self, d: &[[f64; 3]], blur: &[f64]) -> Vec<([f64; 3], f64)> {
+        use rayon::prelude::*;
+        let p = self.paving.read().unwrap();
+        if p.is_empty() {
+            return vec![([0.0; 3], 0.0); d.len()];
+        }
+        let r = self.radius;
+        d.par_iter().enumerate().map(|(i, q)| p.paint(*q, r, blur.get(i).copied().unwrap_or(0.0))).collect()
     }
 
     /// 名所の地表の色・草木（いちばん強いもの）

@@ -894,7 +894,7 @@ impl Host {
                 World::interact(wld(&w)?, &IntoPy::<PyObject>::into_py(h, w.py()).into_bound(w.py())).map(|v| IntoPy::<PyObject>::into_py(v, w.py()).into_bound(w.py()))?;
             }
             "key" => {
-                World::key_pressed(wld(&w)?, &IntoPy::<PyObject>::into_py(m.get_item("key")?, w.py()).into_bound(w.py())).map(|v| IntoPy::<PyObject>::into_py(v, w.py()).into_bound(w.py()))?;
+                World::key_pressed(wld(&w)?, &m.get_item("key")?, None)?;
             }
             "import" => {
                 let data = ns(py)?.call_method1("unpack_import", (m.get_item("data")?,))?;

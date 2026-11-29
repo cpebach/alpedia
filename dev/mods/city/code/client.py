@@ -54,18 +54,31 @@ class CityClient(ClientAddon):
         return a
 
     # ------------------------------------------------------------------
+    # 本体のマップ（K）から：街の様子・助言の画面（A-27）
+    # ------------------------------------------------------------------
+    def map_can_open(self, place_id):
+        pid = str(place_id)
+        return pid.startswith("city:") and self.pack.enabled and pid[5:] in self.pack.cities.by_id
+
+    def map_open(self, place_id):
+        from . import ui
+        c = self.pack.cities.by_id.get(str(place_id)[5:])
+
+        def make():
+            p = ui.MapPanel(self.game)
+            if c is not None:
+                if c.host is not None:
+                    p.planet = c.host
+                p._select(c)
+            return p
+        self.game._open_panel(make)
+
+    # ------------------------------------------------------------------
     # キー
     # ------------------------------------------------------------------
     def on_key(self, key):
         c = self.game.cfg["controls"]
         w = self.world
-        if key == c.get("city_map", "k"):
-            if not self.pack.enabled:
-                w.message("このワールドには街がありません")
-            else:
-                from . import ui
-                self.game._open_panel(lambda: ui.MapPanel(self.game))
-            return True
         if key == c.get("city_marker", "m"):
             # 目印：最寄りの街 → 自宅（あれば）→ なし
             modes = ["city"] + (["home"] if self.pack.home_id() else []) + ["off"]

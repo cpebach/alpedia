@@ -336,13 +336,13 @@ impl Planet {
         let rad = ps.shape.radius;
         let gap = |i: usize, j: usize| -> f64 { let a = d[i]; let b = d[j]; ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt() * rad };
         let n = d.len();
-        for (i, (q, c)) in d.iter().zip(col.iter_mut()).enumerate() {
-            let blur = if coarse && n > 1 {
-                let a = if i > 0 { gap(i, i - 1) } else { f64::INFINITY };
-                let b = if i + 1 < n { gap(i, i + 1) } else { f64::INFINITY };
-                a.min(b)
-            } else { 0.0 };
-            let (rgb, w) = ps.shape.pave_blur(*q, blur);
+        let blurs: Vec<f64> = (0..n).map(|i| if coarse && n > 1 {
+            let a = if i > 0 { gap(i, i - 1) } else { f64::INFINITY };
+            let b = if i + 1 < n { gap(i, i + 1) } else { f64::INFINITY };
+            a.min(b)
+        } else { 0.0 }).collect();
+        let pv = ps.shape.pave_many(d, &blurs);           // 鍵は 1 回・並列（A-27）
+        for ((rgb, w), c) in pv.into_iter().zip(col.iter_mut()) {
             if w > 0.0 {
                 for k in 0..3 {
                     c[k] = c[k] * (1.0 - w) + rgb[k] * w;

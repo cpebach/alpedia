@@ -317,9 +317,10 @@ fn map_points<T: Send, F: Fn([f64; 3]) -> T + Sync>(pts: &[f64], f: F) -> Vec<T>
 
 impl PlanetShape {
     fn put_pave(&self, key: String, p: pave::Pave) {
-        let mut v = self.shape.paving.write().unwrap();
-        v.retain(|(k, _)| *k != key);
-        v.push((key, p));
+        self.shape.paving.write().unwrap().edit(|v| {
+            v.retain(|(k, _)| *k != key);
+            v.push((key, p));
+        });
     }
 }
 
@@ -540,13 +541,13 @@ impl PlanetShape {
     }
     /// 舗装を外す（key で始まる物すべて）
     fn clear_pave(&self, prefix: &str) {
-        self.shape.paving.write().unwrap().retain(|(k, _)| !k.starts_with(prefix));
+        self.shape.paving.write().unwrap().edit(|v| v.retain(|(k, _)| !k.starts_with(prefix)));
     }
     /// 舗装 (N,4)：色 r,g,b・重み（0 は舗装していない）
     fn pave_at<'py>(&self, py: Python<'py>, dirs: RoF<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let d = rows3(ro(&dirs, "dirs")?);
         let n = d.len();
-        let out: Vec<f64> = py.allow_threads(|| d.iter().flat_map(|q| { let (c, w) = self.shape.pave(*q); [c[0], c[1], c[2], w] }).collect());
+        let out: Vec<f64> = py.allow_threads(|| self.shape.pave_many(&d, &[]).into_iter().flat_map(|(c, w)| [c[0], c[1], c[2], w]).collect());
         Ok(PyArray1::from_vec_bound(py, out).reshape([n, 4])?)
     }
 
@@ -1780,7 +1781,6 @@ impl DevPlan {
                 ignite_energy: dget(d, "ignite_energy", 0.0)?,
                 max_flow: dget(d, "max_flow", 6.0)?,
                 air_breathing: dget(d, "air_breathing", false)?,
-                key: dget(d, "key", None)?,
                 recipes: rs,
                 inputs: dget(d, "inputs", Vec::new())?,
                 outputs: dget(d, "outputs", Vec::new())?,
@@ -1806,9 +1806,9 @@ impl DevPlan {
     /// 1ティック。states：devs と同じ順の state の dict。force・cav_air は書き換える。
     /// 戻り値 (production, demand, stored, capacity, ratio, 電力が来た機器のボクセル, 知らせ)
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    #[pyo3(signature = (states, dt, keys, seated, pos, mass, force, cav_air, air=1.0))]
+    #[pyo3(signature = (states, dt, pos, mass, force, cav_air, air=1.0))]
     fn update(
-        &self, states: Vec<Bound<'_, PyDict>>, dt: f64, keys: Vec<String>, seated: bool, pos: RoF, mass: RoF, mut force: RwF,
+        &self, states: Vec<Bound<'_, PyDict>>, dt: f64, pos: RoF, mass: RoF, mut force: RwF,
         mut cav_air: RwF, air: f64,
     ) -> PyResult<(f64, f64, f64, f64, f64, Vec<usize>, Vec<String>)> {
         let p = &self.p;
@@ -1818,8 +1818,7 @@ impl DevPlan {
         let ca = rw(&mut cav_air, "cav_air")?;
         need(ps.len() == 3 * ms.len() && f.len() == ps.len() && ca.len() == p.cav_volume.len()
              && p.devs.iter().all(|d| 8 * d.vox + 8 <= ms.len()), "DevPlan.update")?;
-        let ks = keys.into_iter().collect();
-        let r = devices::update(p, &states, dt, &ks, seated, ps, ms, f, ca, air)?;
+        let r = devices::update(p, &states, dt, ps, ms, f, ca, air)?;
         Ok((r.production, r.demand, r.stored, r.capacity, r.ratio, r.powered, r.notes))
     }
 }

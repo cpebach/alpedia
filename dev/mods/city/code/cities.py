@@ -773,9 +773,28 @@ class CityManager:
         return out
 
     # --- 問い合わせ ---------------------------------------------------------
+    def _split(self):
+        """動かない街（公転しない惑星の地表の街）とそれ以外に分ける。一覧が変わったら作り直す（A-27：毎ティック全部の街を見ていた）"""
+        key = (id(self.cities), len(self.cities))
+        if getattr(self, "_split_key", None) != key:
+            st = [c for c in self.cities if c.kind != "orbit" and not getattr(c.host, "orbiting", False)]
+            ids = {id(c) for c in st}
+            self._static = st
+            self._static_x = np.array([c.x for c in st], float).reshape(-1, 3)
+            self._static_r = np.array([c.radius for c in st], float)
+            self._dynamic = [c for c in self.cities if id(c) not in ids]
+            self._split_key = key
+        return self._static, self._static_x, self._static_r, self._dynamic
+
     def near(self, p, margin):
         p = np.asarray(p, float)
-        return [c for c in self.cities if np.linalg.norm(p - c.x) < c.radius + margin and c.alive()]
+        st, X, Rr, dyn = self._split()
+        out = []
+        if len(st):
+            for i in np.nonzero(np.linalg.norm(X - p, axis=1) < Rr + margin)[0]:
+                if st[i].alive():
+                    out.append(st[i])
+        return out + [c for c in dyn if np.linalg.norm(p - c.x) < c.radius + margin and c.alive()]
 
     def nearest(self, p, cands=None):
         best, bd = None, 1e300
@@ -869,7 +888,7 @@ class CityManager:
     # --- 軌道上の街の運動 ---------------------------------------------------
     def step(self, dt, anchored):
         w = self.world
-        for c in self.cities:
+        for c in self._split()[3]:            # 動かない地表の街は飛ばす（A-27）
             if getattr(c.host, "orbiting", False):
                 # 公転する惑星の上・影響圏の中の街：惑星と一緒に動く（L-08。速度は惑星に対する速度のまま）
                 hc = np.array(c.host.center, float)

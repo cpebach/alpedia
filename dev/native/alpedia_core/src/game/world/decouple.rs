@@ -1,6 +1,6 @@
 //! ワールド：切り離し（多段式ロケットの段を切り離す。A-01）
 //!
-//! 切り離し（decoupler）は向きのある機器。キー（定義の params.key、ふつうは G）を押すたびに、まだ使っていない切り離しのうち
+//! 切り離し（decoupler）は向きのある機器。操縦席のホットバーの「次の段を切り離す」を使うたびに、まだ使っていない切り離しのうち
 //! 操縦席からいちばん遠い 1 つ（同じ名前の切り離しはまとめて）が、出力面の結合を外す。外れた部分は別の構築物になり、
 //! 互いに少し離れる向きに押される。1 回きり（使った切り離しはそのまま残る）。プログラムからは state["fire"] = True でも外せる。
 
@@ -11,8 +11,8 @@ use crate::game::construct::{con, Construct};
 const PUSH: f64 = 1.5;
 
 impl World {
-    /// 座っている人のキー（keys）で切り離しを使う
-    pub(crate) fn fire_decouplers(slf: &Bound<'_, Self>, c: &Bound<'_, PyAny>, keys: &Bound<'_, PyAny>) -> R<()> {
+    /// ホットバーの「次の段」（c._stage_req）・プログラム（state["fire"]）で切り離しを使う
+    pub(crate) fn fire_decouplers(slf: &Bound<'_, Self>, c: &Bound<'_, PyAny>) -> R<()> {
         let py = slf.py();
         let ids: Vec<usize> = Construct::dev_ids(con(c)?, Some(&IntoPy::<PyObject>::into_py("decoupler", py).into_bound(py)))?.extract()?;
         if ids.is_empty() {
@@ -20,28 +20,18 @@ impl World {
         }
         let reg = Construct::g_reg(con(c)?)?;
         let devs = Construct::g_devs(con(c)?)?;
-        // 押した瞬間だけ（押し続けても 1 段ずつ）
-        let mut pressed = false;
+        let _ = reg;
         let mut scripted: Vec<usize> = vec![];
-        let mut key = "g".to_string();
         for &i in &ids {
             let d = devs.get_item(i)?;
-            let dd = crate::game::registry::dev_dict(&reg, &d.get_item("def")?)?;
-            if let Ok(k) = dd.dget2("params", PyDict::new_bound(py))?.dget1("key") {
-                if !k.is_none() {
-                    key = k.extract()?;
-                }
-            }
             let st = d.dsetdefault("state", PyDict::new_bound(py))?;
             if st.dpop2("fire", false)?.is_truthy()? && !st.dget2("fired", false)?.is_truthy()? {
                 scripted.push(i);
             }
         }
-        let down = keys.contains(&key)?;
-        let was: bool = c.getattr("_decouple_key").and_then(|x| x.extract()).unwrap_or(false);
-        c.setattr("_decouple_key", down)?;
-        if down && !was {
-            pressed = true;
+        let pressed: bool = c.getattr("_stage_req").and_then(|x| x.extract()).unwrap_or(false);
+        if pressed {
+            c.setattr("_stage_req", false)?;
         }
         let mut fire: Vec<usize> = scripted;
         if pressed {

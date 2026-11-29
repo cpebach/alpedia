@@ -24,7 +24,7 @@ def dev(def_id, name, d=UP, **state):
 def rocket():
     """2段式のロケット（A-01：燃料に重さがあり、1段ではやっと低い軌道に届くかどうか）。
     第1段：推進機4つ・バルブ4つ・タンク27。第2段：切り離し・推進機1つ・バルブ（閉）・タンク9・バッテリー・操縦席。
-    座って Space で点火。第1段の燃料が切れたら G で切り離し、P で第2段のバルブを開ける"""
+    操縦席のホットバー（A-27）：1 推進機の噴射 ON/OFF・2 次の段を切り離す・3 第2段のバルブ。座って数字キーで使う"""
     V = []
     for x, z in ((0, 0), (2, 0), (0, 2), (2, 2)):
         V.append([x, 0, z, "steel", dev("thruster", "第1段の推進機")])
@@ -45,10 +45,15 @@ def rocket():
                 V.append([x, 7, z, "aluminum", None])
             V.append([x, 8, z, "aluminum", dev("tank", "第2段の燃料タンク", contents={"fuel": 800.0})])
     V.append([1, 9, 1, "steel", dev("battery", "バッテリー")])
-    V.append([1, 10, 1, "steel", dev("seat", "操縦席", FWD)])
+    thr = [[x, 0, z] for x, z in ((0, 0), (2, 0), (0, 2), (2, 2))] + [[1, 6, 1]]
+    bar = [{"label": f"推進機すべて（{len(thr)} 個）", "def": "thruster", "type": "thruster", "kind": "group", "cells": thr, "count": len(thr)},
+           {"label": "次の段を切り離す", "def": "decoupler", "type": "decoupler", "kind": "stage", "cells": [[1, 5, 1]], "count": 1},
+           {"label": "第2段のバルブ", "def": "valve", "type": "valve", "kind": "dev", "cells": [[1, 7, 1]], "count": 1}] + [None] * 6
+    V.append([1, 10, 1, "steel", dev("seat", "操縦席", FWD, hotbar=bar)])
     return ("starter_rocket", "はじめのロケット（2段式）",
-            "2段式のロケット。座って Space で点火（第2段のバルブは閉じてある）。第1段の燃料が切れたら G で切り離し、"
-            "P で第2段のバルブを開ける。燃料には重さがあるので、1段だけでは軌道に届かない", V)
+            "2段式のロケット。座って 1 で噴射（第2段のバルブは閉じてある）。第1段の燃料が切れたら 2 で切り離し、"
+            "3 で第2段のバルブを開ける（I でホットバーを入れ替えられる）。K の軌道マップで Ap・Pe を見ながら。"
+            "燃料には重さがあるので、1段だけでは軌道に届かない", V)
 
 
 def factory():

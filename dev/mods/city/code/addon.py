@@ -48,6 +48,44 @@ class CityAddon(Addon):
         return self.blocks.save_skip() if self.cities.enabled and getattr(self, "blocks", None) is not None else []
 
     # ------------------------------------------------------------------
+    # マップ（A-27）：街・軌道都市・村などの集落。大都市圏の場所の街（metro・works）は大都市圏 MOD が出す
+    # ------------------------------------------------------------------
+    STYPE_KIND = {"village": "village", "farm": "farm", "port": "port", "mine": "mine", "industrial": "industrial",
+                  "residential": "residential"}
+
+    def map_places(self, world):
+        if not self.cities.enabled:
+            return None
+        out = []
+        for c in self.cities.cities:
+            st = getattr(c, "stype", "") or ""
+            if st in ("metro", "works"):
+                continue
+            kind = "orbit" if c.kind == "orbit" else self.STYPE_KIND.get(st, "city")
+            r = float(getattr(c, "radius", 60.0) or 60.0)
+            out.append({"id": f"city:{c.id}", "name": c.name + ("（廃墟）" if getattr(c, "fallen", False) else ""),
+                        "kind": kind, "planet": c.host, "pos": np.asarray(c.x, float).tolist(),
+                        "radius": r + (250.0 if c.kind == "orbit" else 120.0)})
+        return out
+
+    def map_detail(self, world, place_id):
+        if not str(place_id).startswith("city:") or not self.cities.enabled:
+            return None
+        c = self.cities.by_id.get(str(place_id)[5:])
+        if c is None:
+            return None
+        from . import citylife
+        info = citylife.region_info(c)
+        lines = [f"{info['name']}：{info['note']}"]
+        if self.politics is not None and c.kind != "wreck":
+            s = self.politics.st(c)
+            lines.append(f"緊張 {s['tension']:.0f}" + ("（計画あり）" if s.get("plan") else ""))
+        n = sum(1 for x in c.npcs if x.get("role") == "trader") if isinstance(getattr(c, "npcs", None), list) else 0
+        if n:
+            lines.append(f"商人 {n} 人")
+        return lines
+
+    # ------------------------------------------------------------------
     # 1ティックごと
     # ------------------------------------------------------------------
     def before_physics(self, world, dt):

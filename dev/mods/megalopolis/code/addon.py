@@ -216,6 +216,75 @@ class MegaAddon(Addon):
     def on_save(self, world):
         world.settings["megalopolis"] = {"kept": sorted(self.kept), "gone": sorted(self.gone)}
 
+    # ------------------------------------------------------------------ マップ（A-27）
+    def _node_place(self, node):
+        """線路の駅の所（transit の node の id）→ マップの場所の id（街 MOD の街は city:、大都市圏の場所は mega:）"""
+        node = str(node)
+        return f"city:{node[2:]}" if node.startswith("t:") else f"mega:{node}"
+
+    def map_places(self, world):
+        if self.plan is None:
+            return None
+        if getattr(self, "_map_places", None) is None:
+            pl = self.planet
+            pc = np.asarray(pl.center, float)
+            out = []
+            for s in self.plan["sites"]:
+                kind = "industrial" if s["kind"] == "industrial" else "megacity"
+                out.append({"id": f"mega:{s['id']}", "name": s["name"], "kind": kind, "planet": pl,
+                            "pos": (pc + np.asarray(s["d"], float) * pl.radius).tolist(), "radius": float(s["R"]) + 150.0})
+            for p in self.plan.get("ports", []):
+                out.append({"id": f"port:{p['id']}", "name": p["name"], "kind": "port", "planet": pl,
+                            "pos": (pc + np.asarray(p["d"], float) * pl.radius).tolist(), "radius": 200.0})
+            self._map_places = out
+        return self._map_places
+
+    def map_routes(self, world):
+        if self.plan is None:
+            return None
+        if getattr(self, "_map_routes", None) is None:
+            pl = self.planet
+            pc = np.asarray(pl.center, float)
+            out = []
+            for ln in self.plan["lines"]:
+                P = np.asarray(ln["P"], float)
+                S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+                sts = sorted(ln.get("stations", []), key=lambda st: st["s"])
+                for k in range(len(sts) - 1):
+                    a, b = sts[k], sts[k + 1]
+                    i0 = max(int(np.searchsorted(S, a["s"])) - 1, 0)
+                    i1 = min(int(np.searchsorted(S, b["s"])) + 1, len(P))
+                    pts = P[i0:i1]
+                    if len(pts) > 300:
+                        pts = pts[:: int(np.ceil(len(pts) / 300))]
+                    out.append({"id": f"rail:{ln['id']}:{k}", "name": ln.get("name", ""), "kind": "rail", "planet": pl,
+                                "a": self._node_place(a["node"]), "b": self._node_place(b["node"]),
+                                "pts": (pc + pts).tolist()})
+            for f in self.plan.get("ferries", []):
+                pts = np.asarray(f["P"], float)
+                if len(pts) > 300:
+                    pts = pts[:: int(np.ceil(len(pts) / 300))]
+                out.append({"id": f"ferry:{f['id']}", "name": f["name"], "kind": "ferry", "planet": pl,
+                            "a": f"port:{f['a']}", "b": f"port:{f['b']}", "pts": (pc + pts).tolist()})
+            self._map_routes = out
+        return self._map_routes
+
+    def map_detail(self, world, place_id):
+        pid = str(place_id)
+        if self.plan is None or not (pid.startswith("mega:") or pid.startswith("port:")):
+            return None
+        lines = []
+        if pid.startswith("mega:"):
+            node = pid[5:]
+            names = sorted({ln.get("name", "") for ln in self.plan["lines"] if any(st["node"] == node for st in ln.get("stations", []))})
+            if names:
+                lines.append("駅のある路線：" + "、".join(n for n in names[:4] if n) + ("ほか" if len(names) > 4 else ""))
+        else:
+            fs = [f["name"] for f in self.plan.get("ferries", []) if f"port:{f['a']}" == pid or f"port:{f['b']}" == pid]
+            if fs:
+                lines.append("フェリー：" + "、".join(fs))
+        return lines
+
     def save_skip(self, world):
         """保存しない構築物（A-25）：置いたまま手を加えていない建物・線路・駅と、電車・フェリー（近づけばまた作る。
         保存していたのは読み込みで消して作り直すので、ファイルが大きくなるだけだった）"""
@@ -423,7 +492,16 @@ class MegaAddon(Addon):
         self._ct = 0.0
         pp = self.players()
         cons = world.constructs
-        for k, (li, _) in enumerate(self.trains):
+        live = {k for k, _ in self.cars.values()}
+        span = CARS * (build.CAR_LEN + build.CAR_GAP)
+        for k, (li, off) in enumerate(self.trains):
+            if k not in live:
+                # 車両の無い編成は、真ん中の 1 点だけで遠いか見る（全部の車両の姿勢は近いときだけ。A-27）
+                tr0, tr1, tl, Lc = self.route_tracks[li]
+                sc = tl.state(world.time + off)[0]
+                _, xc, _ = tr0.frame(sc * tr0.length / Lc)
+                if not pp or min(float(np.linalg.norm(xc - p)) for p in pp) > NEAR_C + span:
+                    continue
             poses, _ = self.car_poses(k, world.time)
             col = build.LINE_COLORS[li % len(build.LINE_COLORS)]
             for j, (R, x, vel) in enumerate(poses):

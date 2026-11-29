@@ -467,8 +467,6 @@ fn native_plan<'py>(py: Python<'py>, c: &Bound<'py, PyAny>, net: &Bound<'py, PyA
         e.set_item("power_output", pg("power_output", 0.0)?)?;
         e.set_item("ignite_energy", pg("ignite_energy", 0.0)?)?;
         e.set_item("max_flow", pg("max_flow", 6.0)?)?;
-        let key = p.dget1("key")?;
-        e.set_item("key", if key.is_truthy()? { key.unbind() } else { py.None() })?;
         e.set_item("air_breathing", p.dget2("air_breathing", false)?.is_truthy()?)?;
         e.set_item("rate", pg("rate", 1.0)?)?;
         e.set_item("target_kpa", pg("target_kpa", 101.3)?)?;
@@ -543,8 +541,8 @@ fn native_plan<'py>(py: Python<'py>, c: &Bound<'py, PyAny>, net: &Bound<'py, PyA
 
 /// 機器の1ティック（電力・推進機・配管・精錬機・通気口は DevPlan、アクチュエーターは actuator）
 #[pyfunction]
-#[pyo3(signature = (c, dt, input_keys=None, seated=false, ambient_kpa=0.0))]
-pub fn dev_update(py: Python<'_>, c: &Bound<'_, PyAny>, dt: f64, input_keys: Option<&Bound<'_, PyAny>>, seated: bool, ambient_kpa: f64) -> R<()> {
+#[pyo3(signature = (c, dt, ambient_kpa=0.0))]
+pub fn dev_update(py: Python<'_>, c: &Bound<'_, PyAny>, dt: f64, ambient_kpa: f64) -> R<()> {
     let net = ensure_net(py, c)?;
     let force = Construct::g_force(con(&c)?)?;
     force.call_method1("fill", (0.0,))?;
@@ -621,14 +619,8 @@ pub fn dev_update(py: Python<'_>, c: &Bound<'_, PyAny>, dt: f64, input_keys: Opt
     c.call_method1("_contig", ("pos", "force"))?;
     let np = crate::game::imp(py, "numpy")?;
     let mass = np.getattr("ascontiguousarray")?.call1((Construct::g_mass(con(&c)?)?, "float64"))?;
-    let keys = PyList::empty_bound(py);
-    if let Some(k) = input_keys.filter(|k| !k.is_none()) {
-        for x in k.iter()? {
-            keys.append(x?.str()?)?;
-        }
-    }
     // ambient_kpa：その場の空気の密度（地表を 1。ジェット用。A-01）
-    let res = plan.call_method1("update", (states, dt, keys, seated, Construct::g_pos(con(&c)?)?, mass, Construct::g_force(con(&c)?)?, &cav_arr, ambient_kpa))?;
+    let res = plan.call_method1("update", (states, dt, Construct::g_pos(con(&c)?)?, mass, Construct::g_force(con(&c)?)?, &cav_arr, ambient_kpa))?;
     let production: f64 = res.get_item(0)?.extract()?;
     let stored: f64 = res.get_item(2)?.extract()?;
     let ratio: f64 = res.get_item(4)?.extract()?;

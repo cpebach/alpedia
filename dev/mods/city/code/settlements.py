@@ -380,6 +380,8 @@ def generate(manager, pl, pi, seed, spawn, used_names, ground_fn, rng_fn, City):
     order = rng.permutation(len(cand))
     H, REL, WA, WM, T, M = _probe(pl, np.array([c_[0] for c_ in cand]), ground_fn)
     for oi in order:
+        if all(count[k] >= limit[k] for k in count):
+            break                                         # 全部の種類が数に達した（残りの候補の資源を調べない。A-27）
         d, near = cand[oi]
         if np.arccos(np.clip(d @ up_s, -1, 1)) * pl.radius < 400.0:
             continue                                      # 出現地点のそばには作らない

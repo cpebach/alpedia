@@ -152,4 +152,22 @@ impl Addon {
     fn net_ref(&self, world: PyObject, kind: PyObject, id: PyObject) -> Option<PyObject> {
         None
     }
+    /// マップに載せる場所（A-27）：[{"id", "name", "kind", "planet"（惑星か番号）, "pos"（ワールドの位置 [3]）, "radius"（m。ここまで近づくと訪れた）}]。
+    /// 1 秒ごとに呼ぶので、作った一覧を覚えておいて返す。kind：megacity・city・village・mine・port・landmark・station・base など
+    fn map_places(&self, world: PyObject) -> Option<PyObject> {
+        None
+    }
+    /// マップに載せる路線（A-27）：[{"id", "name", "kind"（rail・ferry・road）, "a", "b"（両端の場所の id）, "planet", "pts"（ワールドの位置 (N,3)）}]。
+    /// 両端の場所を訪れていればマップに出る
+    fn map_routes(&self, world: PyObject) -> Option<PyObject> {
+        None
+    }
+    /// マップで場所を選んだときの説明の行（A-27）。この MOD の場所でなければ None
+    fn map_detail(&self, world: PyObject, place_id: PyObject) -> Option<PyObject> {
+        None
+    }
+    /// 操縦席に座っている構築物 c で、この MOD が読むキー（A-27。押しても何も起きないキーの知らせに使う）
+    fn seat_keys(&self, world: PyObject, c: PyObject) -> Option<PyObject> {
+        None
+    }
 }

@@ -74,15 +74,11 @@ impl World {
                 cdt = sd;
                 Construct::s_slow_dt(con(&c)?, 0.0)?;
             }
-            let keys = PyFrozenSet::new_bound(py, &match seats.get_item(&cid)? {
-                Some(s) => s.iter()?.collect::<R<Vec<_>>>()?,
-                None => vec![],
-            })?;
             prof_add(7, &mut pt);
             let air = { let p = Construct::g_pos(con(&c)?)?; Self::air_at(slf, v3(&p.get_item(0)?)?)? };      // ジェット用の空気の濃さ
             let _ = ambient;
-            crate::game::devices::dev_update(py, &c, cdt, Some(keys.as_any()), in_seat, air)?;
-            Self::fire_decouplers(slf, &c, keys.as_any())?;         // 切り離し（多段式）
+            crate::game::devices::dev_update(py, &c, cdt, air)?;
+            Self::fire_decouplers(slf, &c)?;         // 切り離し（多段式）
             prof_add(0, &mut pt);
             if let Some(n) = Construct::o_notes(con(&c)?)? {
                 if n.is_truthy()? {
@@ -153,6 +149,7 @@ impl World {
                 anchored_ids.call_method1("__ior__", (py.get_type_bound::<PySet>().call1((r,))?,))?;
             }
         }
+        Self::visit_tick(slf, dt)?;            // マップ：訪れた場所（A-27）
         let mut moved: Vec<Bound<'_, PyAny>> = vec![];
         for k in anchored_ids.iter() {
             if constructs.contains(&k)? {

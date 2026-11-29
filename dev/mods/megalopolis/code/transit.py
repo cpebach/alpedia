@@ -197,6 +197,23 @@ def _resample(D, R, step):
 # ---------------------------------------------------------------------------
 # 線路の高さと区間の種類
 # ---------------------------------------------------------------------------
+def landmark_mask(pl, D):
+    """向き D の点が地形の名所（惑星の定義の "features"）の範囲の中か (N,) bool"""
+    feats = pl.defn.get("features") or []
+    D = np.asarray(D, float).reshape(-1, 3)
+    out = np.zeros(len(D), bool)
+    for f in feats:
+        x, z = (list(f["at"]) + [0.0])[:2]
+        dist = float(np.hypot(x, z))
+        a = dist / pl.radius
+        c = np.array([0.0, 1.0, 0.0]) if dist < 1e-9 else np.array([np.sin(a) * x / dist, np.cos(a), np.sin(a) * z / dist])
+        out |= D @ c > np.cos(float(f["radius"]) / pl.radius)
+    return out
+
+
+LANDMARK_MIN = 3            # 名所の中：前後この数の点のいちばん低い地面を目標に（石柱・岩の塔の上へ線路を上げない。A-27）
+
+
 def profile(pl, D):
     """道筋の向き D → (レールの真ん中の点 P（惑星ローカル）, 地表の半径 g, 水面の半径 w)。深すぎれば None"""
     R = pl.radius
@@ -205,16 +222,28 @@ def profile(pl, D):
     wl = w - R
     wet = wl > h + 0.2
     tgt = np.where(wet, wl + 6.0, h + 0.6)
+    inside = landmark_mask(pl, D)
+    if inside.any():
+        m = LANDMARK_MIN
+        pad = np.concatenate([np.full(m, np.inf), tgt, np.full(m, np.inf)])
+        low = np.min(np.stack([pad[j:j + len(tgt)] for j in range(2 * m + 1)]), axis=0)
+        tgt = np.where(inside & ~wet, low, tgt)
     k = 7
     pad = np.concatenate([np.full(k, tgt[0]), tgt, np.full(k, tgt[-1])])
     sm = np.convolve(pad, np.ones(2 * k + 1) / (2 * k + 1), mode="valid")
     sm = np.maximum(sm, np.where(wet, wl + 6.0, -1e9))
     ds = float(np.mean(np.arccos(np.clip(np.sum(D[:-1] * D[1:], 1), -1, 1)))) * R if len(D) > 1 else P.STEP
+    # 勾配の制限（Python の数で。np.clip を点ごとに呼ぶと遅い。A-27）
+    lim = P.GRADE * ds
+    v = sm.tolist()
     for _ in range(2):
-        for i in range(1, len(sm)):
-            sm[i] = np.clip(sm[i], sm[i - 1] - P.GRADE * ds, sm[i - 1] + P.GRADE * ds)
-        for i in range(len(sm) - 2, -1, -1):
-            sm[i] = np.clip(sm[i], sm[i + 1] - P.GRADE * ds, sm[i + 1] + P.GRADE * ds)
+        for i in range(1, len(v)):
+            lo, hi = v[i - 1] - lim, v[i - 1] + lim
+            v[i] = lo if v[i] < lo else (hi if v[i] > hi else v[i])
+        for i in range(len(v) - 2, -1, -1):
+            lo, hi = v[i + 1] - lim, v[i + 1] + lim
+            v[i] = lo if v[i] < lo else (hi if v[i] > hi else v[i])
+    sm = np.asarray(v)
     if float(np.max(h - sm)) > MAX_DEPTH:
         return None
     return D * (R + sm)[:, None], g, w

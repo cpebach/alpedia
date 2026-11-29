@@ -450,7 +450,7 @@ impl TouchHUD {
         };
         let top = PyList::empty_bound(py);
         for (id, label, ot) in [("menu", "メニュー", tap(py, 1, g, "escape")?), ("inventory", "持ち物", tap(py, 0, g, "inventory")?),
-            ("map", "マップ", tap(py, 0, g, "city_map")?), ("marker", "目印", tap(py, 0, g, "city_marker")?), ("view", "視点", tap(py, 0, g, "third_person")?),
+            ("map", "マップ", tap(py, 0, g, "map")?), ("marker", "目印", tap(py, 0, g, "city_marker")?), ("view", "視点", tap(py, 0, g, "third_person")?),
             ("camera", "カメラ", g.getattr("enter_camera")?.unbind()), ("import", "読み込み", tap(py, 0, g, "import")?),
             ("export", "出力", tap(py, 0, g, "export")?), ("save", "保存", tap(py, 0, g, "save")?)] {
             top.append(b(id, id, label, SMALL, "tap", None, Some(ot))?)?;
@@ -576,7 +576,7 @@ impl TouchHUD {
         fn hint(id: &str) -> &str {
             match id {
             "menu" => "Esc",
-            "map" => "city_map",
+            "map" => "map",
             "marker" => "city_marker",
             "view" => "third_person",
             "camera" => "camera_mode",

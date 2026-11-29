@@ -69,7 +69,6 @@ pub struct Dev {
     pub power_output: f64,
     pub ignite_energy: f64,
     pub max_flow: f64,
-    pub key: Option<String>,
     pub recipes: Vec<Recipe>,
     pub inputs: Vec<(String, f64)>,  // proc_inputs
     pub outputs: Vec<String>,        // proc_outputs
@@ -466,7 +465,7 @@ pub struct Result_ {
 /// devices.update の本体。st：plan.devs と同じ順の state の dict。cav_air：空洞ごとの空気（書き換える）
 #[allow(clippy::too_many_arguments)]
 pub fn update(
-    p: &Plan, st: &[Bound<'_, PyDict>], dt: f64, keys: &HashSet<String>, seated: bool, pos: &[f64], mass: &[f64],
+    p: &Plan, st: &[Bound<'_, PyDict>], dt: f64, pos: &[f64], mass: &[f64],
     force: &mut [f64], cav_air: &mut [f64], air: f64,
 ) -> PyResult<Result_> {
     let mut notes: Vec<String> = Vec::new();
@@ -501,7 +500,8 @@ pub fn update(
     for k in of(T::Thruster) {
         let d = &p.devs[k];
         let s = &st[k];
-        let want = pop_truthy(s, "ignite")? || (seated && d.key.as_ref().map(|q| keys.contains(q)).unwrap_or(false));
+        // 点ける：プログラム（ignite）か、操縦席のホットバーで噴射を ON にした物（manual）。キーだけでは点かない
+        let want = pop_truthy(s, "ignite")? || gb(s, "manual", false);
         let asked = pop_truthy(s, "_ask")?;
         if want && !gb(s, "lit", false) {
             let e = d.ignite_energy;

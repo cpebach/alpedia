@@ -204,6 +204,8 @@ impl Viewer {
         let cls = match name {
             "pause" => sc.getattr("Pause")?,
             "inventory" => sc.getattr("Inventory")?,
+            "seatbar" => imp(py, "main.client_rs.seat_screen")?.getattr("SeatBarScreen")?,
+            "map" => imp(py, "main.client_rs.map_screen")?.getattr("MapScreen")?,
             _ => return Err(pyo3::exceptions::PyKeyError::new_err(name.to_string())),
         };
         Self::ga_ui(slf)?.call_method1("open", (cls, s))?;
@@ -365,11 +367,17 @@ impl Viewer {
         let ci = |name: &str| -> R<bool> { c.get_item(name)?.eq(k) };
         if ga(&p, "seated")?.is_truthy()? && k != "escape" {
             let kk = keymap(k);
-            let in_seat = seat_keys.contains(kk)?;
-            if in_seat || kk == "x" {
-                World::key_pressed(wld(&w)?, &IntoPy::<PyObject>::into_py(kk, w.py()).into_bound(w.py())).map(|v| IntoPy::<PyObject>::into_py(v, w.py()).into_bound(w.py()))?;
+            let digit = kk.chars().count() == 1 && "123456789".contains(kk);
+            let in_seat = seat_keys.contains(kk)? || digit;
+            if in_seat && !ci("interact")? {
+                // 数字はホットバーの欄。何も動かないキーなら「このキーには動作が設定されていません」（A-27）
+                World::key_pressed(wld(&w)?, &PyString::new_bound(py, kk), None)?;
             }
-            if ci("interact")? {
+            if ck("inventory", "i")? {
+                Self::open_screen(slf, "seatbar")?;
+            } else if ck("map", "k")? {
+                Self::open_screen(slf, "map")?;
+            } else if ci("interact")? {
                 World::interact(wld(&w)?, &IntoPy::<PyObject>::into_py(py.None(), w.py()).into_bound(w.py())).map(|v| IntoPy::<PyObject>::into_py(v, w.py()).into_bound(w.py()))?;
                 s.call_method1("sfx", ("seat",))?;
             } else if ck("third_person", "v")? {
@@ -412,6 +420,8 @@ impl Viewer {
             Self::open_screen(slf, "pause").map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
         } else if ck("inventory", "i")? {
             Self::open_screen(slf, "inventory").map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
+        } else if ck("map", "k")? {
+            Self::open_screen(slf, "map")?;
         } else if ck("edit_script", "p")? {
             Self::open_editor(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
         } else if ck("jetpack", "f")? {

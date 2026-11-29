@@ -7,7 +7,7 @@ use crate::game::PyDictOps;
 use crate::game::player::{ply, Player};
 use pyo3::exceptions::{PyAttributeError, PyFileNotFoundError};
 use pyo3::prelude::*;
-use pyo3::types::{PyCFunction, PyDict, PyFrozenSet, PyList, PySet, PyString, PyTuple};
+use pyo3::types::{PyCFunction, PyDict, PyList, PySet, PyString, PyTuple};
 
 use super::construct::{a1, a3, arr, con, Construct, cross, dot, fv, iv, norm, opt, sub, v3, v3s, with_rw, R, V3};
 use super::imp;
@@ -613,6 +613,9 @@ mod interact;
 mod inner;
 mod orbit;
 mod decouple;
+mod seatbar;
+mod orbitmap;
+mod places;
 
 // ---------------------------------------------------------------- 欄の読み書き（C-01）
 // g_欄：値（Python の値として）、s_欄：入れる（型を確かめる）

@@ -163,6 +163,13 @@ pub fn modmeta_resolve(py: Python<'_>, enabled: Vec<String>, mods_dir: Option<&B
         for r in reqs {
             visit(py, st, &r, Some(mid), chosen, md)?;
         }
+        // "after"：一緒に選ばれていれば先に読み込む MOD（足しはしない。A-27：大都市圏は街 MOD の街を見て線路を引く）
+        let after: Vec<String> = meta.get_item("after")?.map(|r| r.extract()).transpose()?.unwrap_or_default();
+        for a in after {
+            if chosen.iter().any(|x| *x == a) {
+                visit(py, st, &a, None, chosen, md)?;
+            }
+        }
         st.visiting.retain(|x| x != mid);
         if !st.order.iter().any(|x| x == mid) {
             st.order.push(mid.to_string());

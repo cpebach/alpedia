@@ -65,6 +65,78 @@ pub fn ui_rect_mesh<'py>(py: Python<'py>, node: &Bound<'py, PyAny>, x0: f64, y0:
     Ok(m.into_any())
 }
 
+/// 色の三角形の集まりのメッシュ（画面の上。tris：[(x, y), ...] を 3 つずつ）
+fn ui_tri_mesh<'py>(py: Python<'py>, node: &Bound<'py, PyAny>, pts: &[[f64; 2]], rgba: [f64; 4], z: f64) -> R<Bound<'py, PyAny>> {
+    let m = RsDynamicMesh::create(py, Some(node))?;
+    let v = view(py)?;
+    let mid: i64 = m.getattr("mid")?.extract()?;
+    v.call_method1("mesh_overlay", (mid, true))?;
+    let n = pts.len() / 3 * 3;
+    let mut verts = vec![0f32; 12 * n];
+    for (k, p) in pts.iter().take(n).enumerate() {
+        let r = &mut verts[12 * k..12 * k + 12];
+        r[0] = p[0] as f32;
+        r[1] = p[1] as f32;
+        r[2] = z as f32;
+        r[5] = -1.0;
+        for c in 0..4 {
+            r[6 + c] = rgba[c] as f32;
+        }
+    }
+    let tris: Vec<i64> = (0..n as i64).collect();
+    let va = numpy::PyArrayMethods::reshape(&numpy::PyArray1::from_vec_bound(py, verts), [n, 12])?;
+    let ta = numpy::PyArrayMethods::reshape(&numpy::PyArray1::from_vec_bound(py, tris), [n / 3, 3])?;
+    m.call_method1("set", (va, ta))?;
+    v.call_method1("mesh_props", (mid, rgba[3] < 0.999, false, true, 0, 0))?;
+    Ok(m.into_any())
+}
+
+/// 折れ線を太さ width の帯（三角形）にする。点の数が 2 未満の線は飛ばす
+pub fn line_tris(lines: &[Vec<[f64; 2]>], width: f64) -> Vec<[f64; 2]> {
+    let h = width / 2.0;
+    let mut out = vec![];
+    for l in lines {
+        for s in l.windows(2) {
+            let (a, b) = (s[0], s[1]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let n = (dx * dx + dy * dy).sqrt();
+            if !(n > 1e-12) || !n.is_finite() {
+                continue;
+            }
+            // 少し伸ばしてつなぎ目の隙間を消す
+            let (ux, uy) = (dx / n * h * 0.5, dy / n * h * 0.5);
+            let (nx, ny) = (-dy / n * h, dx / n * h);
+            let a = [a[0] - ux, a[1] - uy];
+            let b = [b[0] + ux, b[1] + uy];
+            let q = [[a[0] + nx, a[1] + ny], [a[0] - nx, a[1] - ny], [b[0] - nx, b[1] - ny], [b[0] + nx, b[1] + ny]];
+            out.extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]);
+        }
+    }
+    out
+}
+
+/// 塗った円（n 角形）
+pub fn disc_tris(x: f64, y: f64, r: f64, n: usize) -> Vec<[f64; 2]> {
+    let n = n.max(3);
+    let mut out = Vec::with_capacity(3 * n);
+    for k in 0..n {
+        let a0 = std::f64::consts::TAU * k as f64 / n as f64;
+        let a1 = std::f64::consts::TAU * (k + 1) as f64 / n as f64;
+        out.extend_from_slice(&[[x, y], [x + r * a0.cos(), y + r * a0.sin()], [x + r * a1.cos(), y + r * a1.sin()]]);
+    }
+    out
+}
+
+fn rgba_of(c: Option<&Bound<'_, PyAny>>, d: [f64; 4]) -> R<[f64; 4]> {
+    match c {
+        Some(c) if !c.is_none() => {
+            let v: Vec<f64> = c.iter()?.map(|x| x?.extract::<f64>()).collect::<R<_>>()?;
+            Ok([v[0], v[1], v[2], if v.len() > 3 { v[3] } else { 1.0 }])
+        }
+        _ => Ok(d),
+    }
+}
+
 /// 画面ひとつ（メニュー・インベントリなど）。build() で部品を作り、閉じるときは close()
 #[pyclass(module = "alpedia_core", subclass, dict)]
 pub struct Screen {
@@ -162,6 +234,29 @@ impl Screen {
         let c = tup4(rgba, [0.07, 0.08, 0.11, 0.96])?;
         let m = ui_rect_mesh(py, &Self::root(slf), x0, y0, x1, y1, c.bind(py), None, 0.0)?;
         view(py)?.call_method1("mesh_props", (m.getattr("mid")?, true, false, true, 0, Self::bin(slf, 0)))?;
+        Ok(m)
+    }
+    /// 折れ線（lines：[[(x, y), ...], ...]）。layer：0 板・1 ボタン・2 画像の重なりの順（A-27 の地図・軌道図）
+    #[pyo3(signature = (lines, width=0.003, color=None, layer=2))]
+    fn lines<'py>(slf: &Bound<'py, Self>, lines: Vec<Vec<(f64, f64)>>, width: f64, color: Option<&Bound<'py, PyAny>>, layer: i64) -> R<PyObject> {
+        let py = slf.py();
+        let l: Vec<Vec<[f64; 2]>> = lines.into_iter().map(|v| v.into_iter().map(|(x, y)| [x, y]).collect()).collect();
+        let t = line_tris(&l, width);
+        if t.is_empty() {
+            return Ok(py.None());
+        }
+        let c = rgba_of(color, [1.0, 1.0, 1.0, 1.0])?;
+        let m = ui_tri_mesh(py, &Self::root(slf), &t, c, 0.0)?;
+        view(py)?.call_method1("mesh_props", (m.getattr("mid")?, true, false, true, 0, Self::bin(slf, layer)))?;
+        Ok(m.unbind())
+    }
+    /// 塗った円（真ん中 (x, y)・半径 r）
+    #[pyo3(signature = (x, y, r, color=None, n=32, layer=2))]
+    fn disc<'py>(slf: &Bound<'py, Self>, x: f64, y: f64, r: f64, color: Option<&Bound<'py, PyAny>>, n: usize, layer: i64) -> R<Bound<'py, PyAny>> {
+        let py = slf.py();
+        let c = rgba_of(color, [1.0, 1.0, 1.0, 1.0])?;
+        let m = ui_tri_mesh(py, &Self::root(slf), &disc_tris(x, y, r, n), c, 0.0)?;
+        view(py)?.call_method1("mesh_props", (m.getattr("mid")?, true, false, true, 0, Self::bin(slf, layer)))?;
         Ok(m)
     }
     /// 文字。anchor：(0,0) 左上・(0.5,0.5) 真ん中 など（文字の大きさに対する置き場所）
@@ -479,6 +574,9 @@ impl UI {
                 s.call_method1("on_text", (t,))?;
             }
             return Ok(true);
+        }
+        if kind == "wheel" && a.is_truthy()? && s.hasattr("on_wheel")? {
+            s.call_method1("on_wheel", (a,))?;              // マップの拡大・縮小など（A-27）
         }
         Ok(kind == "wheel" || kind == "mouse")
     }
