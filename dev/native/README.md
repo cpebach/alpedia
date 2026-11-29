@@ -61,24 +61,21 @@ Rust と同じ計算をする Python の予備（numpy 版）はもうありま�
    - 選択肢は既定（1）のままで大丈夫です。
 2. 入れ終わったら、開いているコマンドのウィンドウは閉じます。
 
-あとは **`native\build_windows.bat` をダブルクリック**するだけです。`alpedia_core` と `alpedia_view` を、それぞれ2つの形で作ります。
+あとは **`native\build_windows.bat` をダブルクリック**するだけです。`lib\alpedia_core.pyd`・`lib\alpedia_view.pyd` を作ります
+（Python 3.10 以上ならどれでも使える、`python3.dll` を使う形＝abi3）。パッケージ版もこの 2 つを使います（同梱の Python にも `python3.dll` があります）。
+パッケージ版へは `packages\windows\パッケージを作る.bat` で入れます。
 
-| できるもの | 使う Python |
-|---|---|
-| `lib\alpedia_core.pyd`・`lib\alpedia_view.pyd` | この PC の Python（3.10 以上ならどれでも。`python3.dll` を使う形＝abi3） |
-| `lib\alpedia_core.cp312-win_amd64.pyd`・`lib\alpedia_view.cp312-win_amd64.pyd` と `..\packages\windows\Alpedia\game\lib\`（alpedia フォルダの packages） の同じもの | パッケージ版に同梱の Python 3.12（`python3.dll` が無いので 3.12 専用に作る） |
-
-- abi3 の形では、`#[pyclass]` で Python の例外などの組み込みの型を継げません（3.12 専用の形では通ってしまうので、両方のビルドで確かめる）。
+- 前は、パッケージ版用に Python 3.12 専用の `*.cp312-win_amd64.pyd` も作っていました。名前に版の付いた物は Python が先に読むので、
+  作り直し忘れた古い物でパッケージ版が起動で落ちました（問題点一覧の A-32）。今は作らず、`build_windows.bat` は `lib` に残っていれば消します。
+- abi3 の形では、`#[pyclass]` で Python の例外などの組み込みの型を継げません。
 - 初回は、Windows 用の GNU ツールチェーンの準備とビルドに数分かかります。
 - ビルドの途中のファイルは `%LOCALAPPDATA%\alpedia_build` に置きます（OneDrive で同期されないように）。
 - 記録は `native\build_log.txt` に残ります。失敗したときはこのファイルを見ます。
-- Python のインストールが無くても、パッケージ版用は作れます（Python の情報は設定ファイルで渡し、
-  リンクは `python312.dll` に直接します）。
 - Rust のコードを変えたら、もう一度ダブルクリックします。
 
 ### Python の DLL へのつなぎ方（Windows・GNU）
 
-物理コアと画面は、Python の取り込みライブラリにつないで作ります（元のフォルダ用はこの PC の Python の `libs\python3.lib`、パッケージ版用は同梱の `python312.dll` から `make_import_lib.py` が作る `libpython312.dll.a`）。DLL に直接つなぐと、Python のデータへの参照を読み込むときに書き換える仕組み（auto-import）が使われ、Windows が DLL を離れた所に置いたときに読み込みで落ちます（作るたびに落ちたり落ちなかったりする。問題点一覧の X-07）。`alpedia_core/.cargo/config.toml`・`alpedia_view/.cargo/config.toml` でこの仕組みを使えなくしているので、取り込みライブラリなしでつなごうとするとリンクで失敗します。
+物理コアと画面は、Python の取り込みライブラリにつないで作ります（この PC の Python の `libs\python3.lib`。`test_windows.bat` の単体テストは、同梱の `python312.dll` から `make_import_lib.py` が作る `libpython312.dll.a`）。DLL に直接つなぐと、Python のデータへの参照を読み込むときに書き換える仕組み（auto-import）が使われ、Windows が DLL を離れた所に置いたときに読み込みで落ちます（作るたびに落ちたり落ちなかったりする。問題点一覧の X-07）。`alpedia_core/.cargo/config.toml`・`alpedia_view/.cargo/config.toml` でこの仕組みを使えなくしているので、取り込みライブラリなしでつなごうとするとリンクで失敗します。
 
 ## Linux / macOS でビルドする
 

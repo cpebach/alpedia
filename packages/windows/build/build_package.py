@@ -16,7 +16,7 @@ Windows 用の部品はすべてダウンロードして組み立てるので、
 3. ゲーム本体（game/）：このフォルダの2つ上（alpedia フォルダ）からコピーする。元のフォルダは一切変更しない
    - game/saves・game/logs・game/config/settings.json・game/mods に後から足したものは、作り直しても消さない
 4. 起動用の boot.py、ランチャー（Alpedia.exe / Alpedia-console.exe）
-画面は Rust（game/lib/alpedia_view.cp312-win_amd64.pyd。native/build_windows.bat が作る）。
+物理コアと画面は Rust（game/lib/alpedia_core.pyd・alpedia_view.pyd。開発版と同じ abi3 の物。native/build_windows.bat が作る）。
 """
 import argparse
 import io
@@ -296,19 +296,21 @@ def copy_game(game):
             if not d.exists() or int(p.stat().st_mtime) > int(d.stat().st_mtime):
                 d.parent.mkdir(parents=True, exist_ok=True)
                 _retry(shutil.copy2, p, d)
-    # Rust の物理コアと画面（native/build_windows.bat で作った lib/alpedia_core*.pyd・alpedia_view*.pyd。どちらも必要）
-    #   同梱の Python 3.12 には python3.dll が無いので、使われるのは *.cp312-win_amd64.pyd
+    # Rust の物理コアと画面（native/build_windows.bat で作った lib/alpedia_core.pyd・alpedia_view.pyd。どちらも必要）
+    #   開発版と同じ abi3 の物を使う（同梱の Python の python3.dll で読める）。前は Python 3.12 専用の *.cp312-win_amd64.pyd を
+    #   別に作っていたが、作り直し忘れの古い物が優先して読まれ、起動で落ちた（A-32）。名前に版の付いた物は入れず、残っていれば消す
+    if not (game.parent / "runtime" / "python3.dll").exists():
+        sys.exit("同梱の Python に python3.dll がありません（Rust の abi3 の物を読めません）。python.org の埋め込み用 Python で作り直してください")
+    (game / "lib").mkdir(exist_ok=True)
     for mod, what in (("alpedia_core", "物理コア"), ("alpedia_view", "画面")):
-        pyds = sorted((SRC / "lib").glob(f"{mod}*.pyd"))
-        if not any(".cp312-" in p.name for p in pyds):
-            pyds = []                                    # 同梱の Python 3.12 で使える物が無い
-        if pyds:
-            (game / "lib").mkdir(exist_ok=True)
-            for pyd in pyds:
-                shutil.copy2(pyd, game / "lib" / pyd.name)
-            log(f"Rust の{what}を入れました:", ", ".join(p.name for p in pyds))
-        else:
-            sys.exit(f"Rust の{what}（lib/{mod}.cp312-win_amd64.pyd）がありません。native/build_windows.bat で作ってください")
+        pyd = SRC / "lib" / f"{mod}.pyd"
+        if not pyd.exists():
+            sys.exit(f"Rust の{what}（lib/{mod}.pyd）がありません。native/build_windows.bat で作ってください")
+        for old in (game / "lib").glob(f"{mod}.*.pyd"):
+            _retry(old.unlink)
+            log("古い Rust のモジュールを消しました:", old.name)
+        _retry(shutil.copy2, pyd, game / "lib" / pyd.name)
+        log(f"Rust の{what}を入れました:", pyd.name)
     for d in ("saves", "logs", "config"):
         (game / d).mkdir(exist_ok=True)
     cfg_path = game / "config" / "settings.json"

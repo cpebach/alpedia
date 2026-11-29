@@ -15,8 +15,10 @@ Python やライブラリのインストールなしで遊べる版です。
 
 ## 画面と物理（Rust）
 
-画面は `game/lib/alpedia_view.cp312-win_amd64.pyd`（Rust・wgpu。音も Rust）、物理の重い部分は `game/lib/alpedia_core*.pyd`（Rust）です。
-開発版の `alpedia\dev\native\build_windows.bat` をダブルクリックすると、両方を作ってパッケージ版用（cp312）も作ります
+画面は `game/lib/alpedia_view.pyd`（Rust・wgpu。音も Rust）、物理の重い部分は `game/lib/alpedia_core.pyd`（Rust）です。
+どちらも開発版と同じ abi3 の物で、同梱の Python の `python3.dll` で読みます。
+開発版の `alpedia\dev\native\build_windows.bat` をダブルクリックすると両方を `dev/lib` に作り、`パッケージを作る.bat` がそれを入れます
+（名前に `cp312` などの版が付いた古い物は入れず、残っていれば消します。それが先に読まれて起動で落ちたため。A-32）
 （最初に Rust を入れる必要があります。`dev/native/README.md`）。
 どちらも無いとパッケージを作れません。ストーリーのムービーは PyAV（`av`）で読み解きます。
 
