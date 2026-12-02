@@ -155,15 +155,19 @@ impl Viewer {
         let carve = Self::ga_carve(slf)?;
         carve.call_method1("update", (&npl, &ppos, origin))?;
         let patch = Self::ga_patch(slf)?;
-        // 地表の詳細の距離（設定画面で変えたらすぐ作り直す。A-33）
+        // 細かい地形の範囲（設定画面で変えたらすぐ作り直す。A-33・A-34）：掘れる地表の半幅と、その先の遠景の細かい区画の範囲
         let want: i64 = py.import_bound("builtins")?.getattr("int")?.call1((get(&g, "terrain_patch_cells", 48)?,))?.extract()?;
         if want > 0 && !patch.getattr("cells")?.eq(want)? {
             patch.setattr("cells", want)?;
             patch.setattr("anchor", py.None())?;
         }
+        let split = crate::game::render::planet_lod::detail_split(want.max(1));
         patch.call_method1("update", (&npl, &ppos, origin, &carve))?;
         for pv in Self::ga_planet_views(slf)?.iter()? {
             let pv = pv?;
+            if let Ok(v) = pv.downcast::<crate::game::render::planet_view::PlanetView>() {
+                crate::game::render::planet_view::PlanetView::set_split(v, split);
+            }
             pv.call_method1("update", (origin, &ppos, patch.call_method1("frame_for", (ga(&pv, "p")?,))?))?;
         }
         scene_prof(4, &mut pt);

@@ -1624,13 +1624,15 @@ impl MainMenu {
             &setter(py, &g, "load_distance")?, 0.0)?;
         Self::_slider(slf, &lab("機能処理の距離"), yy(7), &menu_mod(py)?.getattr("PROCESS_STEPS")?, &getdist(&ph, "process_distance")?, &dist,
             &setter(py, &ph, "process_distance")?, 0.0)?;
-        // 地表の詳細の距離（A-33）：掘れる・細かい地表（1 m 格子）をプレイヤーからどこまで描くか。その先は遠景の粗い地表
+        // 細かい地形の範囲（A-33・A-34）：掘れる地表（1 m 格子）の半幅と、その先の遠景の細かい区画（約 60 m 四方）の範囲。
+        // 構築物の簡略化（描画距離・読み込み距離）とは別
         let pstep: f64 = g.dget2("terrain_patch_step", 1.0)?.extract().unwrap_or(1.0);
-        Self::_stepper(slf, &lab("地表の詳細の距離（遠いほど重い）"), yy(8), PyList::new_bound(py, [32, 48, 64, 96, 128, 192]).as_any(),
+        Self::_stepper(slf, &lab("細かい地形の範囲（遠いほど重い）"), yy(8), PyList::new_bound(py, [32, 48, 64, 96, 128, 192]).as_any(),
             &geti(&g, "terrain_patch_cells", 48)?,
             &clos(py, move |v| {
                 let n: i64 = v.extract()?;
-                Ok(format!("{} m", (n as f64 * pstep).round() as i64))
+                let far = crate::game::render::planet_lod::detail_split(n) * 150.0;
+                Ok(format!("{} m・遠景 {} m", (n as f64 * pstep).round() as i64, ((far / 50.0).round() * 50.0) as i64))
             })?, &setter(py, &g, "terrain_patch_cells")?, 0.0)?;
         Self::_stepper(slf, &lab("マウス感度"), yy(9), PyList::new_bound(py, (10..210).step_by(10).collect::<Vec<i64>>()).as_any(), &geti(&c, "mouse_sensitivity", 60)?,
             &pf("")?, &ms, 0.0)?;

@@ -454,8 +454,8 @@ pub(crate) fn rprof(i: usize, t: &mut std::time::Instant) {
 mod layers;
 mod construct_view;
 mod decal;
-mod planet_view;
-mod planet_lod;
+pub(crate) mod planet_view;
+pub(crate) mod planet_lod;
 mod vegetation;
 mod waterfall;
 mod carve;

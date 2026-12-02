@@ -134,6 +134,12 @@ impl PlanetView {
         *p = [0.0; 10];
         out
     }
+    /// 遠景の細かさの範囲（区画の大きさ × k より近ければ分ける。基準は planet_lod::SPLIT_K。A-34）
+    pub(crate) fn set_split(slf: &Bound<'_, Self>, k: f64) {
+        if let Some(l) = slf.borrow_mut().lod.as_mut() {
+            l.split_k = k.clamp(1.0, 12.0);
+        }
+    }
     /// patch_frame：この惑星の詳細な地表の範囲 (上, 接線1, 接線2, 半径, 半幅) か None
     #[pyo3(signature = (origin, player_pos=None, patch_frame=None))]
     pub(crate) fn update(slf: &Bound<'_, Self>, origin: &B<'_>, player_pos: Option<&B<'_>>, patch_frame: Option<&B<'_>>) -> R<()> {

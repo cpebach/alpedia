@@ -18,8 +18,8 @@ use super::*;
 
 /// 区画の格子の数
 const G: usize = 16;
-/// 区画の大きさ × この距離より近ければ分ける
-const SPLIT_K: f64 = 2.4;
+/// 区画の大きさ × この距離より近ければ分ける（ふつうの値。設定の「細かい地形の範囲」で変わる。A-34）
+pub const SPLIT_K: f64 = 2.4;
 /// いちばん細かい区画の大きさの目安（m）
 const LEAF_M: f64 = 64.0;
 /// 1 フレームに作る区画の数（まとめて 1 回で地形を計算する）
@@ -30,6 +30,12 @@ const REASSEMBLE_EVERY: u32 = 12;
 const REGION_PAD: f64 = 60.0;
 /// 詳細な地表がこれだけ動いたら内側の範囲の中心を動かす（m）
 const MOVE: f64 = 40.0;
+
+/// 設定の「細かい地形の範囲」（掘れる地表の半幅のマス数。ふつう 48）→ 遠景の区画を分ける距離の倍率。
+/// マス数の平方根で広げる（遠景の区画の数は距離の 2 乗で増えるので）。48 で SPLIT_K、192 で 2 倍
+pub fn detail_split(cells: i64) -> f64 {
+    SPLIT_K * (cells.max(1) as f64 / 48.0).sqrt()
+}
 
 type Mesh = (Vec<f32>, Vec<i64>);
 type Frame = ([f64; 3], [f64; 3], [f64; 3], f64, f64);
@@ -74,6 +80,8 @@ pub struct Lod {
     anchor: Option<([f64; 3], f64)>,
     job: Option<Job>,
     since: u32,
+    /// 区画の大きさ × この距離より近ければ分ける（SPLIT_K が基準。大きいほど遠くまで細かい）
+    pub split_k: f64,
 }
 
 /// 面 f の (a, b)（-1〜1）の向き（tan で角度を均等に）
@@ -101,7 +109,7 @@ impl Lod {
         while ml < 14 && face / (1u32 << ml) as f64 > LEAF_M {
             ml += 1;
         }
-        Lod { radius, max_level: ml, ..Default::default() }
+        Lod { radius, max_level: ml, split_k: SPLIT_K, ..Default::default() }
     }
 
     /// 区画のメッシュを作る（高さと色は惑星の far_samples。法線は 1 マス外まで取って隣の区画とつながるように）
@@ -236,7 +244,7 @@ impl Lod {
             let cp = [cd[0] * self.radius, cd[1] * self.radius, cd[2] * self.radius];
             let size = s * std::f64::consts::FRAC_PI_4 * self.radius * 1.2;
             let d = norm(sub(cam, cp));
-            if k.1 < self.max_level && d < size * SPLIT_K {
+            if k.1 < self.max_level && d < size * self.split_k {
                 let kids: Vec<Key> = (0..4u32).map(|c| (k.0, k.1 + 1, k.2 * 2 + c / 2, k.3 * 2 + c % 2)).collect();
                 let lack: Vec<Key> = kids.iter().copied().filter(|c| !self.chunks.contains_key(c)).collect();
                 if lack.is_empty() {
