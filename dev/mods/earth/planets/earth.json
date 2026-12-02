@@ -2,6 +2,8 @@
  {
   "id": "earth",
   "extends": "gaia",
+  "relief": 1.0,
+  "hill_height": 32.0,
   "name": "アース",
   "features": [
    {

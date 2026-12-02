@@ -379,6 +379,7 @@ impl PlanetShape {
                     range_h: match d.get_item("range_h")? { Some(v) => v.extract()?, None => 0.0 },
                     features: parse_features(d)?,
                     rivers: match d.get_item("rivers")? { Some(v) => v.extract()?, None => 0.0 },
+                    relief: match d.get_item("relief")? { Some(v) => v.extract()?, None => 0.0 },
                 })
             }
         };

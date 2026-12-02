@@ -115,6 +115,8 @@ pub struct Earth {
     pub features: Vec<crate::features::Feature>,
     /// 川（0 で無し、1 がふつう。川の幅の倍率）
     pub rivers: f64,
+    /// 起伏（A-33。0 で無し、1 がふつう）：陸の丘陵・丘・谷と、山の多さ
+    pub relief: f64,
 }
 
 /// 気候の軸（北極の向き）。出現地点（+Y）が温帯になるように傾けてある
@@ -527,6 +529,32 @@ impl Shape {
         (carve, water)
     }
 
+    /// 起伏（A-33。Space Engineers の惑星のような、どこも平らでない陸）：h に足した高さ。
+    /// - 丘陵（波長 2.6 km、ふつう 70 m 持ち上げ・低い所 20 m・高い所 200 m 近く）：土地全体のうねり
+    /// - 丘（波長 800 m、±25 m）
+    /// - 谷（波長 4.5 km のノイズの等高線に沿った幅 300 m ほどの U 字、深さ 80 m）
+    /// 海岸から離れるほど強く（海岸はなだらかなまま）、谷は海面 + 3 m より下にはしない（内陸に海ができない）
+    fn relief_h(&self, e: &Earth, d: [f64; 3], cont: f64, h: f64) -> f64 {
+        let sd = self.seed;
+        let inland = smoothstep(0.15, 1.0, cont) * e.relief;
+        if inland <= 0.0 {
+            return h;
+        }
+        let n = |w: f64, off: f64, s: i64, oct: i64| (fbm(self.pm(d, w, off), sd + s, oct) - 0.5) / 0.1;
+        // 丘陵はほぼ持ち上げるだけ（低い所 20 m ほど・ふつう 70 m・高い所 200 m 近く。下げると海面で切れて平らな所ばかりになる）
+        let x = n(2600.0, 61.0, 51, 4) * 1.4 + 0.8;
+        let roll = 60.0 * (if x > 20.0 { x } else { x.exp().ln_1p() });
+        let mid = n(800.0, 67.0, 52, 3) * 25.0;
+        let lo = h.min(e.sea + 3.0);
+        let up = h + (roll + mid) * inland;
+        // 谷：深さはその場所の高さ（海面 + 3 m から）を超えない（なめらかに浅くなる）
+        let vn = (fbm(self.pm(d, 4500.0, 71.0), sd + 53, 3) - 0.5).abs();
+        let valley = (1.0 - smoothstep(0.0, 0.022, vn)).powf(1.3) * 80.0 * inland;
+        let room = (up - lo).max(0.0);
+        let cut = if valley > 0.0 { valley * room / (room + valley) } else { 0.0 };
+        (up - cut).max(lo)
+    }
+
     /// 地表の高さと、川の水面（無ければ -1e9）
     pub fn height_full(&self, e: &Earth, d: [f64; 3]) -> (f64, f64) {
         let sd = self.seed;
@@ -545,7 +573,9 @@ impl Shape {
         // 山脈（尾根の波長 7 km、山の帯 18 km）
         let ridge = ridged(self.pm(d, 7000.0, 3.0), sd + 2, 5);
         let rough = ridged(self.pm(d, 1500.0, 7.0), sd + 4, 3) * 0.6 + ridged(self.pm(d, 400.0, 1.0), sd + 5, 2) * 0.4;
-        let mask = smoothstep(0.5, 0.66, fbm(self.pm(d, 18000.0, 40.0), sd + 3, 3)) * smoothstep(0.2, 1.2, cont);
+        // 起伏があると山の帯が広い（ふもとの丘陵も山になる）
+        let (m0, m1) = (0.5 - 0.07 * e.relief.min(1.5), 0.66 - 0.05 * e.relief.min(1.5));
+        let mask = smoothstep(m0, m1, fbm(self.pm(d, 18000.0, 40.0), sd + 3, 3)) * smoothstep(0.2, 1.2, cont);
         let shape = (ridge * 0.55 + 0.45) * (0.65 + 0.35 * rough);
         let mut mtn_h = mask * shape * e.mountain_h * 1.1;
         if e.range_w > 0.0 {
@@ -559,6 +589,9 @@ impl Shape {
         // 砂丘（砂漠だけ。波長 140 m、高さ 8 m）
         let dune = ridged(self.pm(d, 140.0, 9.0), sd + 7, 2) * 8.0 * smoothstep(0.5, 0.9, arid) * land;
         let mut h = base + hills + mtn_h + mesa + dune;
+        if e.relief > 0.0 {
+            h = self.relief_h(e, d, cont, h);
+        }
         for f in &e.features {
             h = f.height(d, self.radius, h);
         }

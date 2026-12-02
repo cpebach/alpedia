@@ -155,6 +155,12 @@ impl Viewer {
         let carve = Self::ga_carve(slf)?;
         carve.call_method1("update", (&npl, &ppos, origin))?;
         let patch = Self::ga_patch(slf)?;
+        // 地表の詳細の距離（設定画面で変えたらすぐ作り直す。A-33）
+        let want: i64 = py.import_bound("builtins")?.getattr("int")?.call1((get(&g, "terrain_patch_cells", 48)?,))?.extract()?;
+        if want > 0 && !patch.getattr("cells")?.eq(want)? {
+            patch.setattr("cells", want)?;
+            patch.setattr("anchor", py.None())?;
+        }
         patch.call_method1("update", (&npl, &ppos, origin, &carve))?;
         for pv in Self::ga_planet_views(slf)?.iter()? {
             let pv = pv?;

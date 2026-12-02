@@ -810,6 +810,8 @@ struct Earth {
     feat: Vec<f64>,
     /// 川（定義の "rivers"。0 で無し）
     rivers: f64,
+    /// 起伏（定義の "relief"。0 で無し。A-33）
+    relief: f64,
 }
 
 const CELL: f64 = 8.0;
@@ -827,6 +829,7 @@ fn earth_params<'py>(py: Python<'py>, e: &Earth, empty: bool) -> R<Bound<'py, Py
     d.set_item("range_h", e.range_h)?;
     d.set_item("feat_kind", e.feat_kind.clone())?;
     d.set_item("rivers", e.rivers)?;
+    d.set_item("relief", e.relief)?;
     d.set_item("feat", e.feat.clone())?;
     d.set_item("cell", CELL)?;
     let f1 = |v: Vec<f64>| -> R<Bound<'py, PyAny>> { let n = v.len(); arr(py, v, &[n]) };
@@ -1092,6 +1095,8 @@ pub struct EarthPlanet {
     feat: Vec<f64>,
     #[pyo3(get)]
     rivers: f64,
+    #[pyo3(get)]
+    relief: f64,
 }
 
 fn sup<'py>(s: &Bound<'py, EarthPlanet>) -> Bound<'py, Planet> {
@@ -1112,7 +1117,7 @@ impl EarthPlanet {
             ponds: (0..pd.len()).map(|i| (pd[i], pr[i], pdp[i], pl[i])).collect(),
             cave_a: v3s(b.cave_a.bind(py))?, cave_b: v3s(b.cave_b.bind(py))?, cave_ra: g(&b.cave_ra)?, cave_rb: g(&b.cave_rb)?,
             cave_id: gi(&b.cave_id)?, ck: gi(&b.ck)?, cstart: gi(&b.cstart)?, cend: gi(&b.cend)?, ccap: gi(&b.ccap)?,
-            range_dist: b.range_dist, range_w: b.range_w, range_h: b.range_h, feat_kind: b.feat_kind.clone(), feat: b.feat.clone(), rivers: b.rivers,
+            range_dist: b.range_dist, range_w: b.range_w, range_h: b.range_h, feat_kind: b.feat_kind.clone(), feat: b.feat.clone(), rivers: b.rivers, relief: b.relief,
         })
     }
     fn sample_v(slf: &Bound<'_, Self>, dirs: &[V3]) -> R<Vec<[f64; 2]>> {
@@ -1207,6 +1212,7 @@ impl EarthPlanet {
             flat_r: g("spawn_flat_radius", 38.0)?, spawn_h: g("spawn_height", 3.0)?, n_caves: gi("caves", 220)?, n_ponds: gi("ponds", 260)?,
             ponds: vec![], cave_a: vec![], cave_b: vec![], cave_ra: vec![], cave_rb: vec![], cave_id: vec![],
             ck: vec![], cstart: vec![], cend: vec![], ccap: vec![], range_dist: 0.0, range_w: 0.0, range_h: 0.0, feat_kind: vec![], feat: vec![], rivers: d.dget2("rivers", 0.0)?.extract()?,
+            relief: d.dget2("relief", 0.0)?.extract()?,
         };
         if let Ok(sr) = d.dget1("spawn_range") {
             if !sr.is_none() {
@@ -1270,7 +1276,7 @@ impl EarthPlanet {
             cave_a: rows3(py, &e.cave_a)?.unbind(), cave_b: rows3(py, &e.cave_b)?.unbind(),
             cave_ra: f1(e.cave_ra.clone())?, cave_rb: f1(e.cave_rb.clone())?, cave_id: i1(&e.cave_id)?,
             ck: i1(&e.ck)?, cstart: i1(&e.cstart)?, cend: i1(&e.cend)?, ccap: i1(&e.ccap)?, bare: py.None(),
-            range_dist: e.range_dist, range_w: e.range_w, range_h: e.range_h, feat_kind: e.feat_kind.clone(), feat: e.feat.clone(), rivers: e.rivers,
+            range_dist: e.range_dist, range_w: e.range_w, range_h: e.range_h, feat_kind: e.feat_kind.clone(), feat: e.feat.clone(), rivers: e.rivers, relief: e.relief,
         };
         Ok(PyClassInitializer::from(base).add_subclass(me))
     }
