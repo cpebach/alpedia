@@ -85,6 +85,25 @@ def _probe(pl, dirs, Rs):
     return g.max(1) - g.min(1), wet.mean(1), g[:, 0] - pl.radius
 
 
+COAST_BONUS = {"tokyo": 50.0, "newyork": 70.0, "industrial": 90.0}     # 海沿い・川沿いの場所の点数の差し引き（起伏 m と同じ単位）
+
+
+def _coast(pl, dirs, Rk):
+    """候補地ごとに、縁の外（半径 Rk+150・Rk+400 m の輪）に水がある度合い（0〜1）"""
+    if not getattr(pl, "has_water", True):
+        return np.zeros(len(dirs))
+    pts = []
+    for d in dirs:
+        F = frame(d)
+        for rr in (Rk + 150.0, Rk + 400.0):
+            for a in np.linspace(0, 2 * np.pi, 16, endpoint=False):
+                pts.append(along(d, F, np.cos(a) * rr, np.sin(a) * rr, pl.radius))
+    g, w = ground(pl, np.array(pts))
+    wet = (w > g + 0.2).reshape(len(dirs), 2, 16).mean(2)
+    # 水に面する向きが広いほど（湾・海岸・川の合流）。輪の 4 分の 1 が水なら満点に近い
+    return np.minimum(1.0, (wet[:, 0] > 0) * 0.4 + wet[:, 0] * 1.6 + wet[:, 1] * 0.8)
+
+
 def choose_sites(pl, seed, avoid=()):
     """[{id, kind, name, d, F, R}]。avoid：[(向き, 半径 m)]（ほかの MOD の街など）"""
     r = rng("mega-sites", *seed)
@@ -110,8 +129,11 @@ def choose_sites(pl, seed, avoid=()):
             ok &= np.arccos(np.clip(cand @ s["d"], -1, 1)) * R >= Rk + s["R"] + SEP
         for ad, ar in avoid:
             ok &= np.arccos(np.clip(cand @ np.asarray(ad, float), -1, 1)) * R >= Rk + ar + 300.0
-        for i in np.nonzero(ok)[0]:
-            score = rel[i] + 300.0 * wet[i] + 0.004 * dist[i]
+        # 海沿い・川沿い（場所の縁の外 400 m 以内に水）を好む（実際の大都市・臨海工業地帯のように。A-35）
+        idx = np.nonzero(ok)[0]
+        coast = _coast(pl, cand[idx], Rk) if len(idx) else np.zeros(0)
+        for k, i in enumerate(idx):
+            score = rel[i] + 300.0 * wet[i] + 0.004 * dist[i] - COAST_BONUS[kind] * coast[k]
             if best is None or score < best[0]:
                 best = (score, i)
         if best is None:

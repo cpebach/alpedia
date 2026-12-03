@@ -377,8 +377,12 @@ def generate(manager, pl, pi, seed, spawn, used_names, ground_fn, rng_fn, City):
             rr = (c.radius + 260.0) / pl.radius
             v = dc + (f[0] * np.cos(a) + f[2] * np.sin(a)) * rr
             cand.append((v / np.linalg.norm(v), True))
-    order = rng.permutation(len(cand))
     H, REL, WA, WM, T, M = _probe(pl, np.array([c_[0] for c_ in cand]), ground_fn)
+    # 調べる順：水（海・湖・川）が 450 m 以内にある平らな候補を先に（村・畑・港・住宅地は水のそばにできる。A-35）。
+    # 起伏の大きい所（鉱山になる）と残りは乱数の順（鉱山は山の中のまま）
+    from .cities import water_near
+    near_w = (water_near(pl, np.array([c_[0] for c_ in cand]), (300.0, 450.0), n=8).max(1) > 0.0) & (REL <= 22)
+    order = np.argsort(rng.random(len(cand)) - near_w * 0.8, kind="stable")
     for oi in order:
         if all(count[k] >= limit[k] for k in count):
             break                                         # 全部の種類が数に達した（残りの候補の資源を調べない。A-27）

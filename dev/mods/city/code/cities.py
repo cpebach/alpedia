@@ -37,6 +37,35 @@ def _ground(pl, dirs):
     return v[:, 0], v[:, 1]
 
 
+def water_near(pl, dirs, rings, n=12):
+    """向き dirs (k, 3) のそれぞれについて、半径 rings（m）の輪に水（海・湖・川）がある割合 (k, len(rings))。
+    水の無い惑星は 0。町を海沿い・川沿いに置くのに使う（A-35）"""
+    dirs = np.atleast_2d(np.asarray(dirs, float))
+    if not getattr(pl, "has_water", True) or len(dirs) == 0:
+        return np.zeros((len(dirs), len(rings)))
+    a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    pts = []
+    for d in dirs:
+        f = _frame(d)
+        for rr in rings:
+            pts.append(d[None] + (f[0][None] * np.cos(a)[:, None] + f[2][None] * np.sin(a)[:, None]) * (rr / pl.radius))
+    P = np.concatenate(pts)
+    P /= np.linalg.norm(P, axis=1)[:, None]
+    r, w = _ground(pl, P)
+    return (w > r + 0.2).reshape(len(dirs), len(rings), n).mean(2)
+
+
+def site_score(pl, d, radius, wet=None):
+    """街の場所のよさ（小さいほどよい。A-35）：実際の街のように、海沿い・川沿い（水が近いが真ん中は陸）、
+    低く平らな所を好む。wet：water_near(d, (半径+120, 半径+350)) の 1 行（無ければ計算する）"""
+    if wet is None:
+        wet = water_near(pl, d, (radius + 120.0, radius + 350.0))[0]
+    r, _ = _ground(pl, np.asarray(d, float)[None])
+    h = float(r[0]) - pl.radius
+    coast = 1.0 if wet[0] > 0.0 else (0.6 if wet[1] > 0.0 else 0.0)
+    return -60.0 * coast + 0.12 * max(h, 0.0)
+
+
 def _rng(*keys):
     h = hashlib.sha256("|".join(str(k) for k in keys).encode()).digest()
     return np.random.default_rng(int.from_bytes(h[:8], "little"))
@@ -619,20 +648,24 @@ class CityManager:
                 r_city = 14.0 if rad is None else float(srng.uniform(*rad))
                 min_sep = (spacing or 0) * 0.62
                 found = None
-                for attempt in range(10):
-                    if attempt == 0:
-                        d = d0.copy()
-                    else:
-                        f = _frame(d0)
-                        a = srng.uniform(0, 2 * np.pi)
-                        off = srng.uniform(0.1, 0.35) * (spacing or 0) / pl.radius
-                        d = d0 + (f[0] * np.cos(a) + f[2] * np.sin(a)) * off
-                        d /= np.linalg.norm(d)
-                    if any(np.arccos(np.clip(d @ q, -1, 1)) * pl.radius < min_sep for q in placed):
-                        continue
-                    if self._site_ok(pl, d, spawn, r_city):
-                        found = d
-                        break
+                # まわりの候補（真ん中と 14 か所）のうち、作れる場所でいちばんよい所（海沿い・川沿い・低く平ら。A-35）。
+                # 空気の無い月などの前哨基地は、今までどおり最初に作れた所
+                cands = [d0.copy()]
+                f = _frame(d0)
+                for attempt in range(14):
+                    a = srng.uniform(0, 2 * np.pi)
+                    off = srng.uniform(0.1, 0.42) * (spacing or 0) / pl.radius
+                    d = d0 + (f[0] * np.cos(a) + f[2] * np.sin(a)) * off
+                    cands.append(d / np.linalg.norm(d))
+                good = [d for d in cands
+                        if not any(np.arccos(np.clip(d @ q, -1, 1)) * pl.radius < min_sep for q in placed)
+                        and self._site_ok(pl, d, spawn, r_city)]
+                if good and rad is not None and pl.has_water:
+                    wet = water_near(pl, np.array(good), (r_city + 120.0, r_city + 350.0))
+                    sc = [site_score(pl, d, r_city, wet[k]) + srng.uniform(0, 8.0) for k, d in enumerate(good)]
+                    found = good[int(np.argmin(sc))]
+                elif good:
+                    found = good[0]
                 if found is None:
                     continue
                 placed.append(found)

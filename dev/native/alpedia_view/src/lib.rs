@@ -1241,6 +1241,13 @@ impl View {
         Ok(())
     }
 
+    /// 地形の描き方（A-35）：頂点の不透明さの所が高さ（m）。急な所に地層の縞を描き、テクスチャを高さに沿って貼る
+    fn mesh_terrain(&mut self, m: usize, on: bool) -> PyResult<()> {
+        self.check_mesh(m)?;
+        self.meshes[m].extra[0] = if on { -1.0 } else { 0.0 };
+        Ok(())
+    }
+
     /// 絵を流す速さ（1 秒に絵の何枚分、下へ。滝の水）
     fn mesh_flow(&mut self, m: usize, speed: f32) -> PyResult<()> {
         self.check_mesh(m)?;

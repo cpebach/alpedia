@@ -13,7 +13,7 @@ struct Model {
     model: mat4x4<f32>,
     tint: vec4<f32>,      // 色を掛ける（ノードの色）
     flags: vec4<f32>,     // x：2枚目のテクスチャを使う、y：テクスチャを使う、z：不透明さがこれ未満は描かない、w：この距離より遠いと不透明に（ガラス）
-    extra: vec4<f32>,     // x：立体映像（ホログラム）の描き方、y：時刻、z：風で揺らす強さ（m。草木）、w：絵を流す速さ（滝）
+    extra: vec4<f32>,     // x：立体映像（ホログラム）の描き方（-1 で地形：頂点の不透明さが高さ m）、y：時刻、z：風で揺らす強さ（m。草木）、w：絵を流す速さ（滝）
 };
 @group(1) @binding(0) var<uniform> mdl: Model;
 
@@ -58,8 +58,74 @@ fn vs_main(v: VIn) -> VOut {
     return o;
 }
 
+fn hash1(n: f32) -> f32 {
+    return fract(sin(n * 12.9898) * 43758.5453);
+}
+
+// 崖の地層（A-35）：(明るさの倍率, 錆び色の割合)。h：高さ（m）、j：地表に沿った横の位置（m）
+fn strata(h: f32, j: f32) -> vec2<f32> {
+    // 層の面は少しうねる
+    let y = h + sin(j * 0.13) * 0.6 + sin(j * 0.031 + 1.7) * 2.0;
+    // 層の厚さは 2〜5 m ほどで変わる
+    let t = y / 3.2 + sin(y * 0.071) * 1.1;
+    let k = floor(t);
+    let f = t - k;
+    let tone = 0.88 + 0.18 * hash1(k);
+    let rust = step(0.78, hash1(k + 31.0));
+    // 何枚かの層のまとまり（20 m ほど）ごとの色の違い
+    let g = 0.9 + 0.16 * hash1(floor(y / 23.0) + 5.0);
+    // 層の境の筋（濃さは層ごとに違う）
+    let sd = 0.1 + 0.25 * hash1(k + 3.0);
+    let seam = 1.0 - sd * (1.0 - smoothstep(0.0, 0.05, f));
+    // 縦の割れ目（節理）：25 m ほどの高さのまとまりを通して続く長い筋。間隔 9〜17 m
+    let gi = floor(y / 25.0);
+    let jj = j / (9.0 + 8.0 * hash1(gi + 7.0)) + hash1(gi + 13.0) * 10.0;
+    let crack = 1.0 - 0.22 * smoothstep(0.475, 0.5, abs(fract(jj) - 0.5));
+    return vec2<f32>(tone * g * seam * crack, rust);
+}
+
+fn fog_of(c: vec4<f32>, wpos: vec3<f32>) -> vec4<f32> {
+    if (cam.fog.a > 0.0) {
+        let d = length(wpos - cam.eye.xyz);
+        let f = 1.0 - exp(-d * cam.fog.a);
+        return vec4<f32>(mix(c.rgb, cam.fog.rgb, clamp(f, 0.0, 0.85)), c.a);
+    }
+    return c;
+}
+
 @fragment
 fn fs_main(i: VOut) -> @location(0) vec4<f32> {
+    if (mdl.extra.x < -0.5) {
+        // 地形（A-35）：急な所（崖）は高さに沿ってテクスチャを貼り（縦に引き伸ばさない）、地層の縞を描く。
+        // 地表の格子は高さの格子なので、崖は 1 マスが縦に長い。頂点の色・テクスチャの座標をそのまま使うと伸びる
+        let h = i.raw.a;
+        let a = dpdx(i.wpos);
+        let b = dpdy(i.wpos);
+        let hx = dpdx(h);
+        let hy = dpdy(h);
+        let aa = dot(a, a);
+        let bb = dot(b, b);
+        let ab = dot(a, b);
+        let det = max(aa * bb - ab * ab, 1e-12);
+        let ga = (hx * bb - hy * ab) / det;
+        let gb = (hy * aa - hx * ab) / det;
+        let sl = clamp(length(ga * a + gb * b), 0.0, 1.0);          // 面の傾きの sin（高さの勾配の大きさ）
+        let steep = smoothstep(0.72, 0.9, sl);
+        let j = (i.uv.x + i.uv.y) * 4.0;
+        var tex = vec3<f32>(1.0);
+        if (mdl.flags.y > 0.5) {
+            let flat = textureSample(tex0, samp, i.uv).rgb;
+            // 崖：横は地表に沿って、縦は高さに沿って大きめに貼り、薄く混ぜる（地面の模様がレンガのように見えないように）
+            let cliff = mix(vec3<f32>(1.0), textureSample(tex0, samp, vec2<f32>((i.uv.x + i.uv.y) * 0.37, h * 0.071)).rgb, 0.45);
+            tex = mix(flat, cliff, steep);
+        }
+        var rgb = i.col.rgb * tex;
+        let s = strata(h, j);
+        let lum = dot(rgb, vec3<f32>(0.3, 0.59, 0.11));
+        let rock = mix(vec3<f32>(1.06, 0.97, 0.85), vec3<f32>(1.2, 0.85, 0.64), s.y * 0.7) * lum * 1.08 * s.x;
+        rgb = mix(rgb, rock, steep * 0.9);
+        return fog_of(vec4<f32>(rgb, 1.0), i.wpos);
+    }
     var t0 = vec4<f32>(1.0);
     if (mdl.flags.y > 0.5) {
         t0 = textureSample(tex0, samp, i.uv);
@@ -91,11 +157,6 @@ fn fs_main(i: VOut) -> @location(0) vec4<f32> {
     if (c.a < max(mdl.flags.z, 0.01)) {
         discard;
     }
-    if (cam.fog.a > 0.0) {
-        // 空気遠近：遠い物ほど空の色に（大気の濃さはカメラの所の空気で決める）
-        let d = length(i.wpos - cam.eye.xyz);
-        let f = 1.0 - exp(-d * cam.fog.a);
-        c = vec4<f32>(mix(c.rgb, cam.fog.rgb, clamp(f, 0.0, 0.85)), c.a);
-    }
-    return c;
+    // 空気遠近：遠い物ほど空の色に（大気の濃さはカメラの所の空気で決める）
+    return fog_of(c, i.wpos);
 }

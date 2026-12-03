@@ -165,10 +165,14 @@ impl Lod {
         let cell = s * std::f64::consts::FRAC_PI_4 * self.radius / G as f64;
         let skirt = (cell * 2.0).max(3.0);
         let mut verts: Vec<f32> = Vec::with_capacity((n1 * n1 + 4 * n1) * 12);
+        // 不透明さの所に高さ（m）、テクスチャの座標の所に地表に沿った横の位置（m ÷ 4）：崖の地層の縞（A-35。シェーダーの地形の描き方）
+        let rad = self.radius;
         let push = |verts: &mut Vec<f32>, pos: [f64; 3], nrm: [f64; 3], c: [f64; 3]| {
             let sh = shade_rs(s_, amb, nrm, c);
+            let h = (pos[0] * pos[0] + pos[1] * pos[1] + pos[2] * pos[2]).sqrt() + 0.6 - rad;
+            let j = (pos[0] + pos[1] + pos[2]) * 0.25;
             verts.extend_from_slice(&[pos[0] as f32, pos[1] as f32, pos[2] as f32, nrm[0] as f32, nrm[1] as f32, nrm[2] as f32,
-                                      sh[0] as f32, sh[1] as f32, sh[2] as f32, 1.0, 0.0, 0.0]);
+                                      sh[0] as f32, sh[1] as f32, sh[2] as f32, h as f32, j as f32, 0.0]);
         };
         let mut nrms = vec![[0.0; 3]; n1 * n1];
         for i in 0..n1 {

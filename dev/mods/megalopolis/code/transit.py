@@ -2,7 +2,9 @@
 ほかの大陸とは港どうしをフェリーで結ぶ。惑星と seed から毎回同じ結果になる（セーブには入れない）。
 
 - 計画の格子：惑星の表面にほぼ等間隔（GRID m）の点を並べ、となり合う点を結ぶ（本体の pairs_within）。
-- 陸の道筋：格子の上で、坂・水・ほかの街の中を高くつけた一番安い道（A*）を探し、なめらかにして STEP m ごとの点にする（カーブ）。
+- 陸の道筋：格子の上で、建設費の一番安い道（A*）を探し、なめらかにして STEP m ごとの点にする（カーブ）。
+  建設費：長さ・上り下り・水（橋）・ほかの街の中に加えて、格子の辺の途中の地面を調べた盛り土・切り土の量（尾根を越える・谷を
+  渡ると高い）と標高（低い所ほど安い）。実際の鉄道のように、谷・川沿い・海沿いの低く平らな所を通る（A-35）。
   高さは地形をならして坂の上限で抑え、区間ごとに 地面・高架・橋（水の上）・切り通し・トンネル に分ける。
   切り通し・トンネルは地形をくり抜く（PlanetShape.set_bores）。
 - 大陸：陸の点だけでつながったまとまり。違う大陸の間は線路を引かず、港どうしをフェリーでつなぐ（港の無い大陸は、
@@ -24,6 +26,9 @@ CLIMB_COST = 22.0          # 1 m 上り下りするごとに足す長さ（m）
 WATER_COST = 6.0           # 水の上を渡る道の重み（橋）
 SMOOTH_ITERS = 80          # 道をなめらかにする回数（多いほどカーブがゆるい）
 MAX_DEPTH = 260.0          # これより深い所を通るトンネルは作らない（線を引かない）
+EDGE_SAMPLES = (0.5,)      # 格子の辺の途中で地面を調べる所（A-35。真ん中だけ：尾根越え・谷渡りは分かる。点を増やすと読み込みが遅い）
+EARTH_SCALE = 14.0         # 辺の真ん中の地面が、両端を結ぶ線からこれだけ（m）ずれると、その辺の長さの重みが 2 倍（盛り土・切り土・高架・トンネル）
+ALT_COST = 1.0 / 500.0     # 標高 1 m ごとに足す長さの割合（低い所ほど安い：谷・海沿いを通る）
 
 # 区間の種類
 GROUND, VIADUCT, BRIDGE, CUT, TUNNEL = "ground", "viaduct", "bridge", "cut", "tunnel"
@@ -72,9 +77,34 @@ class Grid:
         self.start_l = self.start.tolist()
         self.nb_l = self.nb_b.tolist()
         self.len_l = self.length.tolist()
+        # 辺の途中の地面（A-35）：両端を結ぶ線からのずれの平均（m）、途中に水（川・湖）があるか、途中のいちばん浅い水深（m。陸は 0）
+        self.earth_l, self.wet_mid_l, self.depth_mid_l = self._edge_terrain(pl)
         self.h_l = self.h.tolist()
         self.water_l = self.water.tolist()
         self.depth_l = self.depth.tolist()
+
+    def _edge_terrain(self, pl):
+        a, b = self.nb_a, self.nb_b
+        half = a < b                                        # 向きの違う 2 本は同じなので片方だけ調べる
+        ua, ub = a[half], b[half]
+        ts = np.array(EDGE_SAMPLES)
+        D = P.unit(self.D[ua][:, None, :] * (1.0 - ts)[None, :, None] + self.D[ub][:, None, :] * ts[None, :, None]).reshape(-1, 3)
+        g, w = P.ground(pl, D)
+        G = (g - self.R).reshape(-1, len(ts))
+        line = self.h[ua][:, None] * (1.0 - ts)[None] + self.h[ub][:, None] * ts[None]
+        dev = np.abs(G - line).mean(1)
+        if getattr(pl, "has_water", True):
+            wet = (w > g + 0.2).reshape(-1, len(ts)).any(1)
+            dep = np.maximum(w - g, 0.0).reshape(-1, len(ts)).min(1)
+        else:
+            wet = np.zeros(len(ua), bool)
+            dep = np.zeros(len(ua))
+        # 向きのある辺の並び（nb_a, nb_b）へ戻す
+        key = np.minimum(a, b) * len(self.D) + np.maximum(a, b)
+        ukey = ua * len(self.D) + ub
+        order = np.argsort(ukey)
+        pos = order[np.searchsorted(ukey[order], key)]
+        return dev[pos].tolist(), wet[pos].tolist(), dep[pos].tolist()
 
     def neighbors(self, i):
         s, e = self.start[i], self.start[i + 1]
@@ -131,7 +161,7 @@ class Grid:
                 j = nbl[e]
                 if ok is not None and j != t and not ok(j):
                     continue
-                c = di + cost_fn(i, j, lnl[e])
+                c = di + cost_fn(i, j, lnl[e], e)
                 if c < dist.get(j, inf):
                     dist[j] = c
                     prev[j] = i
@@ -436,15 +466,17 @@ def network(pl, grid, nodes, seed):
         in_town |= grid.D @ n["d"] > np.cos((n["r"] + 60.0) / R)
     in_town_l = in_town.tolist()
     hl, wl_ = grid.h_l, grid.water_l
+    earth_l, wm_ = grid.earth_l, grid.wet_mid_l
 
     def leg(p0, p1, g0=None, g1=None):
         """駅の点 p0 → p1 の道（向きの並び）。g0・g1 は駅の向きの道しるべ"""
         s, t = grid.nearest(p0), grid.nearest(p1)
         own = {s, t}
 
-        def cost(i, j, L):
-            c = L + CLIMB_COST * abs(hl[j] - hl[i])
-            if wl_[j] or wl_[i]:
+        def cost(i, j, L, e):
+            # 建設費（A-35）：長さ × (1 + 盛り土・切り土 + 標高) ＋ 上り下り ＋ 水（橋）＋ ほかの街の中
+            c = L * (1.0 + earth_l[e] / EARTH_SCALE + ALT_COST * max(0.5 * (hl[i] + hl[j]), 0.0)) + CLIMB_COST * abs(hl[j] - hl[i])
+            if wl_[j] or wl_[i] or wm_[e]:
                 c += L * WATER_COST
             if in_town_l[j] and j not in own:
                 c += L * TOWN_COST
@@ -778,14 +810,17 @@ def ferries(pl, grid, port_list):
 
     def tip(p):
         return P.unit(p["d"] * R + p["out"] * PIER_LEN)
-    best = {}
+    # 大陸の組ごとの港の組（近い順）。いちばん近い組で航路が引けなければ（浅瀬を越えないと外海へ出られない入り江など）次の組（A-35）
+    pairs = {}
     for a in port_list:
         for b in port_list:
             if a["cont"] < b["cont"]:
                 dd = float(np.arccos(np.clip(a["d"] @ b["d"], -1, 1))) * R
-                key = (a["cont"], b["cont"])
-                if key not in best or dd < best[key][0]:
-                    best[key] = (dd, a, b)
+                pairs.setdefault((a["cont"], b["cont"]), []).append((dd, a["id"], a, b))
+    for v in pairs.values():
+        v.sort(key=lambda x: (x[0], x[1]))
+        del v[6:]                              # 試すのは近い 6 組まで（届かない道探しは重い）
+    best = {k: (v[0][0], v[0][2], v[0][3]) for k, v in pairs.items()}
     inside = {conts[0]}
     routes = []
     tried = set()
@@ -795,13 +830,19 @@ def ferries(pl, grid, port_list):
         if not cand:
             break
         _, key = cand[0]
-        tried.add(key)
         _, a, b = best[key]
+        pairs[key].pop(0)
+        if pairs[key]:
+            best[key] = (pairs[key][0][0], pairs[key][0][2], pairs[key][0][3])     # 次に試す組（つながったら使わない）
+        else:
+            tried.add(key)
         s, t = a["deep"], b["deep"]
 
-        dl = grid.depth_l
+        dl, dm = grid.depth_l, grid.depth_mid_l
 
-        def cost(i, j, L):
+        def cost(i, j, L, e):
+            if dm[e] <= FERRY_DEPTH:
+                return float("inf")             # 格子の点の間が浅瀬・陸（A-35）
             return L * (1.0 + 2.0 / max(dl[j], 1.0))
         sea_l = sea.tolist()
         path = grid.astar(s, t, cost, ok=lambda j: sea_l[j])
@@ -809,7 +850,9 @@ def ferries(pl, grid, port_list):
             continue
         dirs = [tip(a)] + [grid.D[k] for k in path] + [tip(b)]
         D = smooth_path(dirs, R, SEA_STEP, iters=20)
-        _, w = P.ground(pl, D)
+        g, w = P.ground(pl, D)
+        if len(D) > 10 and float((w - g)[5:-5].min()) <= 1.0:
+            continue                            # 桟橋のそば（両端 5 点）のほかに浅瀬・陸を横切る：次の港の組を試す（A-35）
         Pm = D * w[:, None]
         routes.append({"id": f"F{len(routes)}", "a": a["id"], "b": b["id"], "name": f"{a['name']}・{b['name']}フェリー",
                        "P": Pm, "U": D})

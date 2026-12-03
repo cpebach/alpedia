@@ -60,8 +60,11 @@ impl PlanetView {
         let root = parent.call_method1("attachNewNode", (format!("planet_{}", planet.getattr("id")?.str()?),))?;
         Self::sa_root(slf, &root)?;
         let mesh = dmesh(py, &root, "far")?;
+        terrain_mode(py, &mesh)?;
         Self::sa_mesh(slf, &mesh)?;
-        slf.borrow_mut().lod_inner = Some(dmesh(py, &root, "far_in")?.unbind());
+        let inner = dmesh(py, &root, "far_in")?;
+        terrain_mode(py, &inner)?;
+        slf.borrow_mut().lod_inner = Some(inner.unbind());
         Self::sa_frame_key(slf, py.None())?;
         let radius = f64of(&planet.getattr("radius")?)?;
         slf.borrow_mut().lod = Some(Box::new(super::planet_lod::Lod::new(radius)));
@@ -200,6 +203,14 @@ impl PlanetView {
     }
 }
 
+/// 地形の描き方にする（頂点の不透明さが高さ m。急な所に地層の縞。A-35）。前の画面（関数が無い）では何もしない
+fn terrain_mode(py: Python<'_>, m: &B<'_>) -> R<()> {
+    if let Ok(mid) = m.getattr("mid") {
+        let _ = crate::game::gfx::view(py)?.call_method1("mesh_terrain", (mid, true));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- TerrainPatch
 /// プレイヤー周辺の詳細な地表（掘削跡も反映）と水面
 #[pyclass(module = "main.client.render", subclass, dict)]
@@ -244,7 +255,9 @@ impl TerrainPatch {
         let py = slf.py();
         let root = parent.call_method1("attachNewNode", ("terrain_patch",))?;
         Self::sa_root(slf, &root)?;
-        Self::sa_mesh(slf, dmesh(py, &root, "patch")?)?;
+        let pm = dmesh(py, &root, "patch")?;
+        terrain_mode(py, &pm)?;
+        Self::sa_mesh(slf, pm)?;
         let w = dmesh(py, &root, "water")?;
         let n = w.getattr("np")?;
         n.call_method1("setTransparency", (true,))?;
@@ -453,6 +466,7 @@ impl TerrainPatch {
         }
         let s_ = sun(py)?;
         let amb = ambient(py)?;
+        let prad = f64of(&pl.getattr("radius")?)?;
         let mut v = vec![0f32; nv * 12];
         for a in 0..m {
             for b in 0..m {
@@ -465,7 +479,7 @@ impl TerrainPatch {
                     rr[3 + k] = nn[k] as f32;
                     rr[6 + k] = sh[k] as f32;
                 }
-                rr[9] = 1.0;
+                rr[9] = (r[i] - prad) as f32;                    // 地形の描き方：不透明さの所に高さ（崖の地層。A-35）
                 rr[10] = (g[a] / 4.0) as f32;
                 rr[11] = (g[b] / 4.0) as f32;
             }
