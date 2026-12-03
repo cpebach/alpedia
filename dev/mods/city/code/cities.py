@@ -57,13 +57,21 @@ def water_near(pl, dirs, rings, n=12):
 
 def site_score(pl, d, radius, wet=None):
     """街の場所のよさ（小さいほどよい。A-35）：実際の街のように、海沿い・川沿い（水が近いが真ん中は陸）、
-    低く平らな所を好む。wet：water_near(d, (半径+120, 半径+350)) の 1 行（無ければ計算する）"""
+    低い所を好む。水に面していれば斜面も好む（坂の町。A-36）。wet：water_near(d, (半径+120, 半径+350)) の 1 行（無ければ計算する）"""
     if wet is None:
         wet = water_near(pl, d, (radius + 120.0, radius + 350.0))[0]
-    r, _ = _ground(pl, np.asarray(d, float)[None])
+    d = np.asarray(d, float)
+    f = _frame(d)
+    a = np.linspace(0, 2 * np.pi, 8, endpoint=False)
+    pts = np.vstack([d[None], d[None] + (f[0][None] * np.cos(a)[:, None] + f[2][None] * np.sin(a)[:, None]) * (radius * 0.9 / pl.radius)])
+    pts /= np.linalg.norm(pts, axis=1)[:, None]
+    r, wr = _ground(pl, pts)
     h = float(r[0]) - pl.radius
     coast = 1.0 if wet[0] > 0.0 else (0.6 if wet[1] > 0.0 else 0.0)
-    return -60.0 * coast + 0.12 * max(h, 0.0)
+    # 水に面した斜面は、小樽や尾道のような坂の町になるので少し好む（A-36）
+    land = r > wr
+    rel = float(r[land].max() - r[land].min()) if land.any() else 0.0
+    return -60.0 * coast + 0.12 * max(h, 0.0) - 0.9 * min(rel, 50.0) * coast
 
 
 def _rng(*keys):
@@ -750,7 +758,9 @@ class CityManager:
         if pl.has_water and float((wr - r)[~land].max(initial=0.0)) > PIER_DEPTH * 1.5:
             return False                       # 深い海に面しすぎ
         rl = r[land]
-        if float(rl.max() - rl.min()) > max(18.0, radius * 0.75):
+        # 海・湖に面した斜面は、小樽や尾道のような坂の町にする（少し急でもよい。A-36）
+        steep_ok = 1.05 if (~land).any() else 0.75
+        if float(rl.max() - rl.min()) > max(18.0, radius * steep_ok):
             return False                       # 急すぎる山腹
         return True
 

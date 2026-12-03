@@ -168,7 +168,7 @@ class TestSettlements(CoreCase):
 
 
 class TestEarthMod(CoreCase):
-    """地球の名所（Earth MOD）：10 の地形が読み込まれ、それぞれの形になっている"""
+    """地球の名所（Earth MOD）：11 の地形が読み込まれ、それぞれの形になっている"""
 
     def test_landmarks(self):
         from main.world import default_bodies
@@ -178,7 +178,7 @@ class TestEarthMod(CoreCase):
         w = self.world(planets=default_bodies("earth", False, False))
         pl = w.planets[0]
         fs = {f["kind"]: f for f in pl.defn["features"]}
-        self.assertEqual(len(fs), 10)
+        self.assertEqual(len(fs), 11)
 
         def at(kind, dx=0.0, dz=0.0, n=0, spread=0.0):
             f = fs[kind]
@@ -209,6 +209,9 @@ class TestEarthMod(CoreCase):
         self.assertGreater((wv > h).mean(), 0.05, "石灰棚の水たまり")
         h, wv, _ = at("cascade_lakes", n=300, spread=400)
         self.assertGreater((wv > h).mean(), 0.05, "段々の湖")
+        h, wv, _ = at("monolith")
+        h2, _, _ = at("monolith", dz=600)
+        self.assertGreater(h[0] - h2[0], 250, "平原から立つ一枚岩")
 
     def test_waterfalls_at_cliffs_and_lake_steps(self):
         from main.world import default_bodies

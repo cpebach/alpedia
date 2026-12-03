@@ -241,6 +241,92 @@ pub struct TerrainPatch {
     pub a_version: Option<PyObject>,
     /// water（入れていなければ None。そのとき Python からは属性が無いのと同じ）
     pub a_water: Option<PyObject>,
+    /// 動いて作り直すときの下ごしらえ（何フレームかに分けて高さと色を計算する。A-36）
+    pub job: Option<Box<PatchJob>>,
+    /// 前のフレームのプレイヤーの位置（惑星ローカル）と、動く向き・1 フレームに動く距離（なめらかにしたもの）
+    last: Option<[f64; 3]>,
+    vdir: [f64; 3],
+    vstep: f64,
+}
+
+/// 地表の作り直しの下ごしらえ（A-36）：新しい格子の高さ（_tile_values）と色（surface_color）を、1 フレームに少しずつ計算する。
+/// 前は動くたびに全部を 1 フレームで計算していて、詳細の範囲が 192 m だと 48 m ごとに 0.3 秒ほど止まった
+pub struct PatchJob {
+    planet: PyObject,
+    /// 始めたときのプレイヤーの位置（惑星ローカル）。新しい格子の真ん中
+    pos: [f64; 3],
+    n: i64,
+    d: Vec<f64>,
+    sm: Vec<f64>,
+    nrm: Vec<f64>,
+    col: Vec<f64>,
+}
+
+/// 1 回に計算する点の数（高さ・色）。どちらも 1 回 5 ms ほど
+const JOB_CHUNK_S: usize = 8192;
+const JOB_CHUNK_C: usize = 3000;
+/// 1 フレームにジョブに使う時間（秒）
+const JOB_BUDGET: f64 = 0.004;
+/// 速く動いていて間に合いそうにないとき、1 フレームに使ってよい時間の上限（秒）
+const JOB_MAX: f64 = 0.012;
+/// 半幅のこの割合だけ動いたら下ごしらえを始める・終わっていなくても仕上げる
+const JOB_START: f64 = 0.1;
+const JOB_FORCE: f64 = 0.45;
+
+/// 格子の向き（単位ベクトル (m×m, 3)）
+fn grid_dirs(up: [f64; 3], r0: f64, t1: [f64; 3], t2: [f64; 3], n: i64, step: f64) -> Vec<f64> {
+    let m = (2 * n + 1) as usize;
+    let g: Vec<f64> = (-n..=n).map(|k| k as f64 * step).collect();
+    let mut d = vec![0.0f64; m * m * 3];
+    for a in 0..m {
+        for b in 0..m {
+            let i = a * m + b;
+            let mut v = [0.0; 3];
+            for k in 0..3 {
+                v[k] = up[k] * r0 + t1[k] * g[a] + t2[k] * g[b];
+            }
+            let nn = rnorm(&v);
+            for k in 0..3 {
+                d[i * 3 + k] = v[k] / nn;
+            }
+        }
+    }
+    d
+}
+
+/// 格子の点の法線（位置 d×r の格子の勾配。np.gradient と同じく中は中心差分、端は片側差分）。外向きにそろえる
+fn grid_normals(d: &[f64], r: &[f64], m: usize) -> Vec<f64> {
+    let at = |a: usize, b: usize, k: usize| { let i = a * m + b; d[i * 3 + k] * r[i] };
+    let grad = |a: usize, b: usize, k: usize, axis: usize| -> f64 {
+        let i = if axis == 0 { a } else { b };
+        let f = |j: usize| if axis == 0 { at(j, b, k) } else { at(a, j, k) };
+        if m < 2 {
+            0.0
+        } else if i == 0 {
+            f(1) - f(0)
+        } else if i == m - 1 {
+            f(m - 1) - f(m - 2)
+        } else {
+            (f(i + 1) - f(i - 1)) / 2.0
+        }
+    };
+    let mut nrm = vec![0.0f64; m * m * 3];
+    for a in 0..m {
+        for b in 0..m {
+            let ex = [grad(a, b, 0, 0), grad(a, b, 1, 0), grad(a, b, 2, 0)];
+            let ey = [grad(a, b, 0, 1), grad(a, b, 1, 1), grad(a, b, 2, 1)];
+            let mut c = cross(ex, ey);
+            let nn = rnorm(&c).max(1e-9);
+            c = [c[0] / nn, c[1] / nn, c[2] / nn];
+            let i = a * m + b;
+            let sdot = c[0] * d[i * 3] + c[1] * d[i * 3 + 1] + c[2] * d[i * 3 + 2];
+            let sg = if sdot > 0.0 { 1.0 } else if sdot < 0.0 { -1.0 } else { 0.0 };
+            for k in 0..3 {
+                nrm[i * 3 + k] = c[k] * sg;
+            }
+        }
+    }
+    nrm
 }
 
 #[pymethods]
@@ -248,7 +334,7 @@ impl TerrainPatch {
     #[new]
     #[pyo3(signature = (*_a, **_k))]
     pub(crate) fn new(_a: &Bound<'_, PyTuple>, _k: Option<&Bound<'_, PyDict>>) -> Self {
-        TerrainPatch { a_anchor: None, a_carve_version: None, a_cells: None, a_center: None, a_frame: None, a_loader: None, a_mesh: None, a_planet: None, a_root: None, a_shown: None, a_step: None, a_version: None, a_water: None }
+        TerrainPatch { a_anchor: None, a_carve_version: None, a_cells: None, a_center: None, a_frame: None, a_loader: None, a_mesh: None, a_planet: None, a_root: None, a_shown: None, a_step: None, a_version: None, a_water: None, job: None, last: None, vdir: [0.0; 3], vstep: 0.0 }
     }
     #[pyo3(signature = (parent, loader, cells=48, step=1.0))]
     pub(crate) fn __init__(slf: &Bound<'_, Self>, parent: &B<'_>, loader: &B<'_>, cells: i64, step: f64) -> R<()> {
@@ -303,18 +389,79 @@ impl TerrainPatch {
         let cv = match carve { Some(c) => c.getattr("version")?, None => tb(py, -1) };
         let anchor = Self::ga_anchor(slf)?;
         let need = !Self::ga_planet(slf)?.is(planet) || anchor.is_none() || !Self::ga_version(slf)?.eq(planet.getattr("version")?)?
-            || !cv.eq(Self::ga_carve_version(slf)?)? || {
-                // anchor・center は惑星ローカル（惑星が公転で動いても描き直さない。L-08）
-                let a = v3(&anchor)?;
-                let pc = v3(&planet.getattr("center")?)?;
-                npnorm(py, [pp[0] - pc[0] - a[0], pp[1] - pc[1] - a[1], pp[2] - pc[2] - a[2]])? > f64of(&Self::ga_step(slf)?)? * f64of(&Self::ga_cells(slf)?)? * 0.25
-            };
+            || !cv.eq(Self::ga_carve_version(slf)?)?;
+        let carve_o = carve.cloned().unwrap_or_else(|| none(py));
         if need {
+            // 惑星が変わった・掘った・最初：すぐ全部作り直す
+            slf.borrow_mut().job = None;
             let mut pt = std::time::Instant::now();
-            s.call_method1("_build", (planet, player_pos, carve.cloned().unwrap_or_else(|| none(py))))?;
+            s.call_method1("_build", (planet, player_pos, &carve_o))?;
             super::rprof(6, &mut pt);
             if let Ok(mut p) = super::RPROF.lock() {
                 p[7] += 1.0;
+            }
+        } else {
+            // 動いた：何フレームかに分けて下ごしらえし、できたら入れ替える（A-36）
+            // anchor・center は惑星ローカル（惑星が公転で動いても描き直さない。L-08）
+            let a = v3(&anchor)?;
+            let pc = v3(&planet.getattr("center")?)?;
+            let pl_local = [pp[0] - pc[0], pp[1] - pc[1], pp[2] - pc[2]];
+            let hw = f64of(&Self::ga_step(slf)?)? * f64of(&Self::ga_cells(slf)?)?;
+            let rel = [pl_local[0] - a[0], pl_local[1] - a[1], pl_local[2] - a[2]];
+            let moved = npnorm(py, rel)?;
+            let n: i64 = Self::ga_cells(slf)?.extract()?;
+            // 動く向きと速さ（1 フレームあたり。なめらかに）
+            {
+                let mut me = slf.borrow_mut();
+                if let Some(l) = me.last {
+                    let st = [pl_local[0] - l[0], pl_local[1] - l[1], pl_local[2] - l[2]];
+                    let sl = rnorm(&st);
+                    if sl < hw * 0.5 {
+                        let k = 0.1;
+                        me.vstep = me.vstep * (1.0 - k) + sl * k;
+                        let v = [me.vdir[0] * (1.0 - k) + st[0] * k, me.vdir[1] * (1.0 - k) + st[1] * k, me.vdir[2] * (1.0 - k) + st[2] * k];
+                        me.vdir = v;
+                    }
+                }
+                me.last = Some(pl_local);
+            }
+            let (vdir, vstep) = {
+                let me = slf.borrow();
+                let vn = rnorm(&me.vdir);
+                (if vn > 1e-9 { [me.vdir[0] / vn, me.vdir[1] / vn, me.vdir[2] / vn] } else { [0.0; 3] }, me.vstep)
+            };
+            // 動く向きに、格子の真ん中からどれだけ先にいるか
+            let ahead = rel[0] * vdir[0] + rel[1] * vdir[1] + rel[2] * vdir[2];
+            let stale = match slf.borrow().job.as_ref() {
+                Some(j) => j.n != n || !j.planet.bind(py).is(planet)
+                    || ((j.pos[0] - pl_local[0]).powi(2) + (j.pos[1] - pl_local[1]).powi(2) + (j.pos[2] - pl_local[2]).powi(2)).sqrt() > hw * 0.6,
+                None => false,
+            };
+            if stale {
+                slf.borrow_mut().job = None;
+            }
+            if slf.borrow().job.is_none() && (ahead > hw * JOB_START || moved > hw * JOB_FORCE) {
+                // 新しい格子の真ん中は、できあがる頃にいそうな所（動く向きに、下ごしらえの 80 フレームほど先。半幅の 3 割まで）
+                let lead = (vstep * 80.0).min(hw * 0.3);
+                let pos = [pl_local[0] + vdir[0] * lead, pl_local[1] + vdir[1] * lead, pl_local[2] + vdir[2] * lead];
+                let wp = np3(py, [pos[0] + pc[0], pos[1] + pc[1], pos[2] + pc[2]]);
+                let job = Self::job_new(slf, planet, &wp, pos, n)?;
+                slf.borrow_mut().job = Some(Box::new(job));
+            }
+            if slf.borrow().job.is_some() {
+                let mut pt = std::time::Instant::now();
+                let budget = if moved > hw * JOB_FORCE { f64::INFINITY } else { JOB_BUDGET };
+                // 仕上げる所（半幅の JOB_FORCE）までに終わるよう、動いた割合より遅れていたら多めに進める
+                let target = ((ahead.max(0.0) - hw * JOB_START) / (hw * (JOB_FORCE - JOB_START))).clamp(0.0, 1.0);
+                if Self::job_step(slf, planet, budget, target)? {
+                    let job = slf.borrow_mut().job.take().unwrap();
+                    let wp = np3(py, [job.pos[0] + pc[0], job.pos[1] + pc[1], job.pos[2] + pc[2]]);
+                    Self::build_impl(slf, planet, &wp, carve, Some(&job))?;
+                    if let Ok(mut p) = super::RPROF.lock() {
+                        p[7] += 1.0;
+                    }
+                }
+                super::rprof(6, &mut pt);
             }
         }
         let cl = v3(&Self::ga_center(slf)?)?;
@@ -326,6 +473,78 @@ impl TerrainPatch {
     }
     #[pyo3(signature = (pl, player_pos, carve=None))]
     pub(crate) fn _build(slf: &Bound<'_, Self>, pl: &B<'_>, player_pos: &B<'_>, carve: Option<&B<'_>>) -> R<()> {
+        Self::build_impl(slf, pl, player_pos, carve, None)
+    }
+}
+
+impl TerrainPatch {
+    /// 格子の向きの元：プレイヤーの所の上向き・地表の半径・接線 2 本
+    fn frame_of(pl: &B<'_>, player_pos: &B<'_>) -> R<([f64; 3], f64, [f64; 3], [f64; 3])> {
+        let py = pl.py();
+        let up_o = Planet::up(pla(&pl)?, &IntoPy::<PyObject>::into_py(player_pos, pl.py()).into_bound(pl.py())).map(|v| IntoPy::<PyObject>::into_py(v, pl.py()).into_bound(pl.py()))?;
+        let up = v3(&up_o)?;
+        let r0 = f64of(&Planet::surface_radius(pla(&pl)?, &IntoPy::<PyObject>::into_py(up_o.get_item(py.None())?, pl.py()).into_bound(pl.py())).map(|v| IntoPy::<PyObject>::into_py(v, pl.py()).into_bound(pl.py()))?.get_item(0)?)?;
+        // 格子をスナップしてちらつきを防ぐ
+        let rf = if up[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+        let mut t1 = cross(up, rf);
+        let n1 = rnorm(&t1).max(1e-12);
+        t1 = [t1[0] / n1, t1[1] / n1, t1[2] / n1];
+        let t2 = cross(up, t1);
+        Ok((up, r0, t1, t2))
+    }
+
+    fn job_new(slf: &Bound<'_, Self>, pl: &B<'_>, player_pos: &B<'_>, pos: [f64; 3], n: i64) -> R<PatchJob> {
+        let step = f64of(&Self::ga_step(slf)?)?;
+        let (up, r0, t1, t2) = Self::frame_of(pl, player_pos)?;
+        let d = grid_dirs(up, r0, t1, t2, n, step);
+        Ok(PatchJob { planet: pl.clone().unbind(), pos, n, d, sm: vec![], nrm: vec![], col: vec![] })
+    }
+
+    /// 下ごしらえを budget 秒まで進める（できた割合が target より遅れていれば JOB_MAX 秒まで）。全部できたら true
+    fn job_step(slf: &Bound<'_, Self>, pl: &B<'_>, budget: f64, target: f64) -> R<bool> {
+        let py = slf.py();
+        let t0 = std::time::Instant::now();
+        let mut job = match slf.borrow_mut().job.take() { Some(j) => j, None => return Ok(false) };
+        let m = (2 * job.n + 1) as usize;
+        let nv = m * m;
+        let res = (|| -> R<bool> {
+            loop {
+                let ns = job.sm.len() / 2;
+                let nc = job.col.len() / 3;
+                if ns < nv {
+                    let e = (ns + JOB_CHUNK_S).min(nv);
+                    let mut pt = std::time::Instant::now();
+                    let v = a2(&pl.call_method1("_tile_values", (f64_2(py, job.d[ns * 3..e * 3].to_vec(), 3)?,))?, 2)?;
+                    super::rprof(8, &mut pt);
+                    job.sm.extend_from_slice(&v.d);
+                } else if job.nrm.is_empty() {
+                    let r: Vec<f64> = (0..nv).map(|i| job.sm[i * 2]).collect();
+                    job.nrm = grid_normals(&job.d, &r, m);
+                } else if nc < nv {
+                    let e = (nc + JOB_CHUNK_C).min(nv);
+                    let r: Vec<f64> = (nc..e).map(|i| job.sm[i * 2]).collect();
+                    let mut pt = std::time::Instant::now();
+                    let v = a2(&pl.call_method1("surface_color", (f64_2(py, job.d[nc * 3..e * 3].to_vec(), 3)?, f64_1(py, r),
+                                                                     f64_2(py, job.nrm[nc * 3..e * 3].to_vec(), 3)?))?, 3)?;
+                    super::rprof(9, &mut pt);
+                    job.col.extend_from_slice(&v.d);
+                } else {
+                    return Ok(true);
+                }
+                let el = t0.elapsed().as_secs_f64();
+                // できた割合（色の方が 4 倍ほど重い）
+                let frac = 0.2 * (job.sm.len() / 2) as f64 / nv as f64 + 0.8 * (job.col.len() / 3) as f64 / nv as f64;
+                if el > budget && (frac >= target || el > JOB_MAX.max(budget)) {
+                    return Ok(false);
+                }
+            }
+        })();
+        slf.borrow_mut().job = Some(job);
+        res
+    }
+
+    /// 地表を作る。pre：下ごしらえ（高さと色。格子の真ん中は player_pos）
+    fn build_impl(slf: &Bound<'_, Self>, pl: &B<'_>, player_pos: &B<'_>, carve: Option<&B<'_>>, pre: Option<&PatchJob>) -> R<()> {
         let py = slf.py();
         let npm = np(py)?;
         let carve = carve.filter(|c| !c.is_none());
@@ -333,41 +552,26 @@ impl TerrainPatch {
         Self::sa_version(slf, pl.getattr("version")?)?;
         Self::sa_carve_version(slf, match carve { Some(c) => c.getattr("version")?, None => tb(py, -1) })?;
         let use_carve = match carve { Some(c) => c.getattr("enabled")?.is_truthy()?, None => false };
-        let up_o = Planet::up(pla(&pl)?, &IntoPy::<PyObject>::into_py(player_pos, pl.py()).into_bound(pl.py())).map(|v| IntoPy::<PyObject>::into_py(v, pl.py()).into_bound(pl.py()))?;
-        let up = v3(&up_o)?;
-        let r0 = f64of(&Planet::surface_radius(pla(&pl)?, &IntoPy::<PyObject>::into_py(up_o.get_item(py.None())?, pl.py()).into_bound(pl.py())).map(|v| IntoPy::<PyObject>::into_py(v, pl.py()).into_bound(pl.py()))?.get_item(0)?)?;
-        // 格子をスナップしてちらつきを防ぐ
-        let rf = if up[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
-        let mut t1 = cross(up, rf);
-        let n1 = npnorm(py, t1)?;
-        t1 = [t1[0] / n1, t1[1] / n1, t1[2] / n1];
-        let t2 = cross(up, t1);
+        let (up, r0, t1, t2) = Self::frame_of(pl, player_pos)?;
         let n: i64 = Self::ga_cells(slf)?.extract()?;
         let step = f64of(&Self::ga_step(slf)?)?;
         Self::sa_frame(slf, (np3(py, up), np3(py, t1), np3(py, t2), r0, n as f64 * step))?;
         let m = (2 * n + 1) as usize;
         let g: Vec<f64> = (-n..=n).map(|k| k as f64 * step).collect();
         let nv = m * m;
-        let mut d = vec![0.0f64; nv * 3];
-        for a in 0..m {
-            for b in 0..m {
-                let (gx, gy) = (g[a], g[b]);
-                let i = a * m + b;
-                let mut v = [0.0; 3];
-                for k in 0..3 {
-                    v[k] = up[k] * r0 + t1[k] * gx + t2[k] * gy;
-                }
-                let nn = rnorm(&v);
-                for k in 0..3 {
-                    d[i * 3 + k] = v[k] / nn;
-                }
-            }
-        }
+        let pre = pre.filter(|j| j.n == n && j.d.len() == nv * 3 && j.sm.len() == nv * 2 && j.col.len() == nv * 3);
+        let d = match pre { Some(j) => j.d.clone(), None => grid_dirs(up, r0, t1, t2, n, step) };
         let d_o = f64_2(py, d.clone(), 3)?;
-        let mut pt = std::time::Instant::now();
         // 高さは地形から直接（当たり判定用の細かいタイル（0.25 m）を作らない。値はタイルと同じ。高速移動で止まらないように）
-        let sm = a2(&pl.call_method1("_tile_values", (&d_o,))?, 2)?;
-        super::rprof(8, &mut pt);
+        let sm = match pre {
+            Some(j) => A2 { d: j.sm.clone(), n: nv, m: 2 },
+            None => {
+                let mut pt = std::time::Instant::now();
+                let v = a2(&pl.call_method1("_tile_values", (&d_o,))?, 2)?;
+                super::rprof(8, &mut pt);
+                v
+            }
+        };
         let mut r: Vec<f64> = (0..nv).map(|i| sm.d[i * 2]).collect();
         let wr: Vec<f64> = (0..nv).map(|i| sm.d[i * 2 + 1]).collect();
         let r_nat = r.clone();
@@ -419,41 +623,18 @@ impl TerrainPatch {
         let cen = [center[0] + up[0] * r0, center[1] + up[1] * r0, center[2] + up[2] * r0];
         Self::sa_center(slf, np3(py, [cen[0] - center[0], cen[1] - center[1], cen[2] - center[2]]))?;
         let rel: Vec<f64> = (0..nv * 3).map(|j| pos[j] - cen[j % 3]).collect();
-        // np.gradient（中は中心差分、端は片側差分）
-        let at = |a: usize, b: usize, k: usize| rel[(a * m + b) * 3 + k];
-        let grad = |a: usize, b: usize, k: usize, axis: usize| -> f64 {
-            let (i, len) = if axis == 0 { (a, m) } else { (b, m) };
-            let f = |j: usize| if axis == 0 { at(j, b, k) } else { at(a, j, k) };
-            if len < 2 {
-                0.0
-            } else if i == 0 {
-                f(1) - f(0)
-            } else if i == len - 1 {
-                f(len - 1) - f(len - 2)
-            } else {
-                (f(i + 1) - f(i - 1)) / 2.0
+        let nrm = grid_normals(&d, &r, m);
+        let mut col = match pre {
+            // 下ごしらえの色（法線は掘る前の地面から。掘った所は下で土の色にする）
+            Some(j) => A2 { d: j.col.clone(), n: nv, m: 3 },
+            None => {
+                let nrm_o = f64_2(py, nrm.clone(), 3)?;
+                let mut pt = std::time::Instant::now();
+                let v = a2(&pl.call_method1("surface_color", (&d_o, f64_1(py, r_nat.clone()), &nrm_o,))?, 3)?;
+                super::rprof(9, &mut pt);
+                v
             }
         };
-        let mut nrm = vec![0.0f64; nv * 3];
-        for a in 0..m {
-            for b in 0..m {
-                let ex = [grad(a, b, 0, 0), grad(a, b, 1, 0), grad(a, b, 2, 0)];
-                let ey = [grad(a, b, 0, 1), grad(a, b, 1, 1), grad(a, b, 2, 1)];
-                let mut c = cross(ex, ey);
-                let nn = rnorm(&c).max(1e-9);
-                c = [c[0] / nn, c[1] / nn, c[2] / nn];
-                let i = a * m + b;
-                let sdot = c[0] * d[i * 3] + c[1] * d[i * 3 + 1] + c[2] * d[i * 3 + 2];
-                let sg = if sdot > 0.0 { 1.0 } else if sdot < 0.0 { -1.0 } else { 0.0 };
-                for k in 0..3 {
-                    nrm[i * 3 + k] = c[k] * sg;
-                }
-            }
-        }
-        let nrm_o = f64_2(py, nrm.clone(), 3)?;
-        let mut pt = std::time::Instant::now();
-        let mut col = a2(&pl.call_method1("surface_color", (&d_o, f64_1(py, r_nat.clone()), &nrm_o,))?, 3)?;
-        super::rprof(9, &mut pt);
         // 掘った所は土の色に
         if has_craters && !use_carve {
             let dirt = [0.45, 0.33, 0.22];

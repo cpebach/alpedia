@@ -122,7 +122,10 @@ fn fs_main(i: VOut) -> @location(0) vec4<f32> {
         var rgb = i.col.rgb * tex;
         let s = strata(h, j);
         let lum = dot(rgb, vec3<f32>(0.3, 0.59, 0.11));
-        let rock = mix(vec3<f32>(1.06, 0.97, 0.85), vec3<f32>(1.2, 0.85, 0.64), s.y * 0.7) * lum * 1.08 * s.x;
+        // 岩の色：赤・橙の岩（ウルル・峡谷・テプイの砂岩）は色を残し、緑などは灰色がかった岩の色に（A-36）
+        let warm = clamp((rgb.r - rgb.g) * 5.0, 0.0, 1.0);
+        let base = mix(vec3<f32>(1.06, 0.97, 0.85) * lum, rgb, warm * 0.85);
+        let rock = base * mix(vec3<f32>(1.0), vec3<f32>(1.13, 0.88, 0.75), s.y * 0.7) * 1.08 * s.x;
         rgb = mix(rgb, rock, steep * 0.9);
         return fog_of(vec4<f32>(rgb, 1.0), i.wpos);
     }

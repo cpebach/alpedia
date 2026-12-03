@@ -1,6 +1,7 @@
 //! 地形の名所（Earth MOD など。惑星の定義の "features"）：決まった場所の地形を、その種類の形に置き換える。
 //!
-//! どれも惑星の表面の局所の座標 (x, z)（m。中心から、向き e1・e2）で形を決め、縁（半径の 0.8〜1）でまわりの地形となめらかにつなぐ。
+//! どれも惑星の表面の局所の座標 (x, z)（m。中心から、向き e1・e2）で形を決め、縁でまわりの地形となめらかにつなぐ。
+//! 縁は円ではなく、フラクタルなノイズで入り組んだ形（半径の 0.45〜1 倍。A-36）。
 //! 高さのほかに、水面（湖・入り江）・気候（気温・湿り気）・地表の色・草木（生やさない・生やす種類）も決める。
 //! 地形の高さ・水は planet.rs の height0・tile_values から使うので、当たり判定・近くと遠くの描画・草木がそろう。
 //!
@@ -10,6 +11,7 @@
 //!   dune_lagoons   白い砂丘の間の湖（レンソイス）             cascade_lakes 段々に続く湖（プリトヴィツェ）
 //!   star_dunes     赤い大砂丘（ナミブ砂海）                   karst_sea     海から立つ石灰岩の塔（ハロン湾）
 //!   high_mountains 雪の高い山脈（ヒマラヤ）                   canyon        地層の縞の大峡谷（グランドキャニオン）
+//!   monolith       赤い平原に 1 つだけ立つ一枚岩（ウルル）
 
 use crate::planet::{fbm_pub as fbm, ridged_pub as ridged};
 
@@ -25,6 +27,7 @@ pub enum Kind {
     KarstSea,
     HighMountains,
     Canyon,
+    Monolith,
 }
 
 impl Kind {
@@ -40,6 +43,7 @@ impl Kind {
             "karst_sea" => Kind::KarstSea,
             "high_mountains" => Kind::HighMountains,
             "canyon" => Kind::Canyon,
+            "monolith" => Kind::Monolith,
             _ => return None,
         })
     }
@@ -48,7 +52,7 @@ impl Kind {
     }
     pub fn from_index(i: i64) -> Option<Kind> {
         use Kind::*;
-        [Tepui, Pillars, Travertine, Basalt, DuneLagoons, CascadeLakes, StarDunes, KarstSea, HighMountains, Canyon]
+        [Tepui, Pillars, Travertine, Basalt, DuneLagoons, CascadeLakes, StarDunes, KarstSea, HighMountains, Canyon, Monolith]
             .get(i as usize)
             .copied()
     }
@@ -77,6 +81,8 @@ pub struct Paint {
     pub bare: f64,
     /// 生やす木の種類（vegetation.rs の絵の番号。-1 は気候のまま）
     pub tree: i64,
+    /// 木の数を増やす割合（0 は気候のまま、1 で 2 倍、-0.5 で半分。A-36）
+    pub lush: f64,
 }
 
 #[inline]
@@ -162,7 +168,25 @@ impl Feature {
         if u >= 1.0 {
             return None;
         }
+        // 縁の形（A-36）：円のままだとまわりの地形から浮くので、半径をフラクタルなノイズで 0.45〜1 倍に縮めて
+        // 入り組んだ形にする（海岸線のように、大きな出っ張り・入り江から細かいぎざぎざまで）
+        let u = u / self.edge(x, z);
+        if u >= 1.0 {
+            return None;
+        }
         Some((x, z, u))
+    }
+
+    /// 向き (x, z) の縁の半径（半径の何倍か。0.45〜1）：ずらした座標（domain warping）の 6 オクターブのノイズ
+    #[inline]
+    fn edge(&self, x: f64, z: f64) -> f64 {
+        let r = self.radius;
+        let s = self.seed + 77;
+        let wx = x + (n2(x, z, r * 0.6, s + 1, 3) - 0.5) * r * 0.9;
+        let wz = z + (n2(x, z, r * 0.6, s + 2, 3) - 0.5) * r * 0.9;
+        let big = (n2(wx, wz, r * 0.55, s, 6) - 0.5) / 0.12;
+        let fine = (n2(x, z, r * 0.07, s + 3, 4) - 0.5) / 0.12;
+        (0.8 + big * 0.11 + fine * 0.03).clamp(0.45, 1.0)
     }
 
     /// 点 d がこの名所の地形になっている度合い（0〜1）
@@ -170,10 +194,10 @@ impl Feature {
         match self.local(d, r_planet) { Some((_, _, u)) => Self::blend(u), None => 0.0 }
     }
 
-    /// まわりの地形となめらかにつなぐ重み（中心 1、半径の 0.8〜1 で 0 へ）
+    /// まわりの地形となめらかにつなぐ重み（中心 1、縁の半径の 0.75〜1 で 0 へ）
     #[inline]
     fn blend(u: f64) -> f64 {
-        1.0 - ss(0.8, 1.0, u)
+        1.0 - ss(0.75, 1.0, u)
     }
 
     /// 地形の高さ（m。基準の半径から）。h：まわりの地形の高さ
@@ -278,6 +302,15 @@ impl Feature {
                 let cut = steps(depth_f.powf(0.8) * hh, 38.0, 0.35);
                 450.0 + (n2(x, z, 900.0, s, 3) - 0.5) * 30.0 - cut
             }
+            Kind::Monolith => {
+                let (q, plain) = self.monolith(x, z);
+                // 側面は急な崖（すそは少し広がる）、上は丸い背。上から縦の溝が刻まれる
+                let groove = (1.0 - r2(x, z, 70.0, s + 6, 2)) * 0.06;
+                let top = hh * (1.0 - 0.3 * q * q) * (1.0 - groove * ss(0.6, 1.0, q)) + (n2(x, z, 45.0, s + 7, 2) - 0.5) * 8.0;
+                let side = ss(1.0, 0.93, q);
+                let skirt = ss(1.25, 1.0, q) * 10.0;
+                plain + (top * side).max(skirt)
+            }
         };
         h * (1.0 - w) + fh * w
     }
@@ -325,7 +358,8 @@ impl Feature {
             Kind::StarDunes => (0.9, 0.02),
             Kind::KarstSea => (0.78, 0.88),
             Kind::HighMountains => return None,           // 高さで決まる（寒くなって雪）
-            Kind::Canyon => (0.75, 0.12),
+            Kind::Canyon => (0.85, 0.12),
+            Kind::Monolith => (0.85, 0.2),
         };
         Some((t, m, w))
     }
@@ -342,7 +376,9 @@ impl Feature {
                 // 崖は黒っぽい赤茶の砂岩、上は草と低木
                 p.rgb = [0.42, 0.32, 0.27];
                 p.w = steep * w;
-                p.tree = 9;
+                let top = ss(25.0 + self.height * 0.6, 25.0 + self.height * 0.8, h);
+                p.tree = if top > 0.5 { 10 } else { -1 };
+                p.lush = w * (1.0 - top * 1.6);
             }
             Kind::Pillars => {
                 p.rgb = [0.63, 0.58, 0.5];
@@ -377,7 +413,7 @@ impl Feature {
             Kind::KarstSea => {
                 p.rgb = [0.58, 0.58, 0.54];
                 p.w = steep * w;
-                p.tree = 9;
+                p.lush = w * 0.6;
             }
             Kind::HighMountains => {
                 p.rgb = [0.42, 0.4, 0.4];
@@ -393,8 +429,31 @@ impl Feature {
                 p.w = w;
                 p.bare = w * (1.0 - top * 0.6);
             }
+            Kind::Monolith => {
+                // 赤い砂の平原（草と低木がまばら）と、赤橙の一枚岩（草木なし）
+                let (q, _) = self.monolith(x, z);
+                let rock = ss(1.05, 0.98, q).max(steep);
+                let k = n2(x, z, 120.0, s + 8, 2);
+                let sand = [0.72 + 0.06 * k, 0.4 + 0.05 * k, 0.24];
+                let rk = [0.7, 0.33, 0.18];
+                p.rgb = [mix(sand[0], rk[0], rock), mix(sand[1], rk[1], rock), mix(sand[2], rk[2], rock)];
+                p.w = w * (0.75 + 0.25 * rock);
+                p.bare = w * (0.35 + 0.65 * rock);
+            }
         }
         p
+    }
+
+    /// 一枚岩の形：(岩の中心からの楕円の距離（1 が崖のすそ）, まわりの平原の高さ)
+    #[inline]
+    fn monolith(&self, x: f64, z: f64) -> (f64, f64) {
+        let s = self.seed;
+        let (a, b) = (self.radius * 0.3, self.radius * 0.14);
+        // 縁を少しでこぼこに（大きな出っ張りと、崖の割れ目の細かいぎざぎざ）
+        let q = ((x / a).powi(2) + (z / b).powi(2)).sqrt();
+        let q = q * (1.0 + (n2(x, z, 400.0, s + 1, 3) - 0.5) * 0.5 + (n2(x, z, 40.0, s + 2, 2) - 0.5) * 0.12);
+        let plain = 12.0 + (n2(x, z, 900.0, s + 3, 3) - 0.5) * 10.0 + r2(x * 0.7, z * 1.4, 160.0, s + 4, 2) * 2.5;
+        (q, plain)
     }
 }
 

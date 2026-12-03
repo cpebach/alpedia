@@ -1,7 +1,8 @@
 //! 描画：草・木（A-02）。立体のモデルではなく、絵（sauce/textures/plants.png）を貼った板を十字に 2 枚組み合わせる。
 //!
 //! 置き場所は惑星ローカルの決まった格子（キューブの面ごとに、角度で等間隔）の中の乱数（格子の番号から作るので、いつも同じ所）。
-//! 気候（気温・湿り気）で種類と数を決める。水の中・浜・掘った穴の中には生えない。
+//! 気候（気温・湿り気）で種類と数を決める（A-36：密林は背の高い木がぎっしり、砂漠はサボテン・枯れ木・アカシアがまばら、
+//! 暖かい海辺はヤシ）。水の中・浜・掘った穴の中には生えない。
 //! 草はプレイヤーのまわり GRASS_R m、木は TREE_R m。プレイヤーが動いたら作り直す（草は 6 m、木は 25 m ごと）。
 //! 作り直しは別のスレッドで（高速移動で止まらないように）。できるまでは前のメッシュを描く。
 
@@ -154,17 +155,20 @@ impl Veg {
             return Some((7, 0.25 * m));                                       // 雪の針葉樹（まばら）
         }
         if arid > 0.6 {
-            return Some((if m < 0.12 { 5 } else { 6 }, 0.12));                // 砂漠：サボテン・枯れた低木
+            // 砂漠：サボテン・枯れた低木・ねじれたアカシア（砂丘の真ん中のように湿り気がほとんど無い所はごくまばら）
+            let sp = if var < 0.35 { 5 } else if var < 0.65 { 6 } else if var < 0.85 { 14 } else { 5 };
+            return Some((sp, if m < 0.06 { 0.025 } else { 0.12 }));
         }
         if t < 0.35 {                                                         // 寒い：針葉樹とシラカバ
             return Some((if m > 0.4 && var < 0.3 { 8 } else { 3 }, 0.15 + 0.6 * m));
         }
-        if t > 0.7 && m > 0.6 {                                               // 暑くて湿った：密林
-            let sp = if var < 0.45 { 9 } else if var < 0.8 { 4 } else { 10 };
-            return Some((sp, 0.55 * m));
+        if t > 0.7 && m > 0.6 {                                               // 暑くて湿った：密林（背の高い木がぎっしり）
+            let sp = if var < 0.55 { 9 } else if var < 0.72 { 2 } else if var < 0.86 { 4 } else { 10 };
+            return Some((sp, 0.45 + 0.45 * m));
         }
-        if arid > 0.3 {                                                       // サバンナ：アカシア・低木
-            return Some((if var < 0.65 { 14 } else { 6 }, 0.07));
+        if arid > 0.3 {                                                       // サバンナ：アカシア・低木（暑い所はサボテンも）
+            let sp = if var < 0.55 { 14 } else if var < 0.85 || t < 0.65 { 6 } else { 5 };
+            return Some((sp, 0.09));
         }
         // 温かい：森（湿り気で増える）。広葉樹・シラカバ・カエデ・針葉樹・シダ
         let sp = if t < 0.5 && m > 0.5 && var < 0.3 { 3 } else if var < 0.55 { 2 } else if var < 0.7 { 8 }
@@ -196,7 +200,7 @@ impl Veg {
         let craters = &cx.craters;
         let sea = cx.sea;
         let dirs: Vec<[f64; 3]> = cs.iter().map(|c| c.0).collect();
-        let samp: Vec<([f64; 2], (f64, f64), f64, f64, i64)> = {
+        let samp: Vec<([f64; 2], (f64, f64), f64, f64, i64, f64)> = {
             use rayon::prelude::*;
             dirs.par_chunks(64).flat_map_iter(|ch| {
                 let tv = shape.tile_values(ch);
@@ -212,7 +216,7 @@ impl Veg {
                     // 舗装した所（MOD の街・道）にも生やさない
                     let pv = shape.pave(*d).1;
                     let vr = shape.volcano_paint(*d)[1];                // 火山の黒い岩（A-13）
-                    (v, cl, sd, if pv > 0.05 { 1.0 } else { fp.bare.max(vr) }, fp.tree)
+                    (v, cl, sd, if pv > 0.05 { 1.0 } else { fp.bare.max(vr) }, fp.tree, fp.lush)
                 }).collect::<Vec<_>>()
             }).collect()
         };
@@ -236,15 +240,26 @@ impl Veg {
             if bare > 0.0 && (rot * 13.7).fract() < bare {
                 continue;
             }
-            let (mut sp, p) = match Self::pick(tt, mm, grass, var) { Some(x) => x, None => continue };
-            if !grass && hint >= 0 && var < 0.7 {
-                sp = hint as usize;
+            let (mut sp, mut p) = match Self::pick(tt, mm, grass, var) { Some(x) => x, None => continue };
+            if !grass {
+                // 暖かい海辺（海から 8 m の高さまで）はヤシ
+                let arid = ss(0.45, 0.75, tt) * ss(0.5, 0.2, mm);
+                if tt > 0.55 && arid < 0.6 && h[i] < sea + 8.0 && var < 0.6 {
+                    sp = 4;
+                    p = p.max(0.22);
+                }
+                if hint >= 0 && var < 0.7 {
+                    sp = hint as usize;
+                }
+                // 名所の木の多さ（テプイのふもとの密林など）
+                p *= 1.0 + samp[i].5;
             }
             if h3 > p {
                 continue;
             }
             let (w0, h0) = SPRITES[sp];
-            let k = 0.7 + 0.6 * h4;
+            // 大きさ：密林の大木は高くそろう
+            let k = if sp == 9 { 0.95 + 0.5 * h4 } else { 0.7 + 0.6 * h4 };
             let (w, hh) = (w0 * k, h0 * k);
             // 板の向き：上 = d、横 = 接線（乱数で回す）
             let (t1, t2) = {

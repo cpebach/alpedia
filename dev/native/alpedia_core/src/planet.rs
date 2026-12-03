@@ -420,8 +420,9 @@ impl Shape {
         let mut temp = temp;
         for f in &e.features {
             if let Some((ft, fm, w)) = f.climate(d, self.radius) {
-                // 名所の気候（高さで下がる分は残す）
-                let lapse_part = -(h - e.sea).max(0.0) / lapse;
+                // 名所の気候（高さで下がる分は 2 割だけ残す。全部残すと峡谷の台地（450 m）やテプイの上が寒くなり、
+                // 乾いた峡谷に針葉樹が生えていた。A-36）
+                let lapse_part = -(h - e.sea).max(0.0) / lapse * 0.2;
                 temp = temp * (1.0 - w) + (ft + lapse_part) * w;
                 moist = moist * (1.0 - w) + fm * w;
             }
@@ -471,11 +472,13 @@ impl Shape {
         if let Some(e) = &self.earth {
             for f in &e.features {
                 let p = f.paint(d, self.radius, h, slope);
+                let lush = if p.lush.abs() > best.lush.abs() { p.lush } else { best.lush };
                 if p.w > best.w || (p.w == best.w && p.bare > best.bare) {
                     let tree = if p.tree >= 0 { p.tree } else { best.tree };
-                    best = crate::features::Paint { tree, bare: p.bare.max(best.bare), ..p };
+                    best = crate::features::Paint { tree, lush, bare: p.bare.max(best.bare), ..p };
                 } else {
                     best.bare = best.bare.max(p.bare);
+                    best.lush = lush;
                     if best.tree < 0 {
                         best.tree = p.tree;
                     }
@@ -555,6 +558,44 @@ impl Shape {
         (up - cut).max(lo)
     }
 
+    /// 海岸の地形（A-36。起伏のある惑星だけ）：h に足した高さ。海岸線を波長 9 km の地域に分けて、
+    /// - 断崖の海岸（約 2 割）：海岸線のすぐ内側が 25〜70 m の台地になり、海へ崖で落ちる（ところどころ入り江の浜で切れる）
+    /// - 海に迫る山（約 2 割。日本の海岸のように）：海岸線から 70 m ほどの細い平地のすぐ後ろが、高さ 120〜500 m の尾根の山になる
+    /// - ほかはなだらかな浜のまま
+    /// cont は大陸のノイズ（0 が海岸線、陸で正。1 が内陸へ 2 km ほど）
+    fn coast_h(&self, e: &Earth, d: [f64; 3], cont: f64, h: f64) -> f64 {
+        if e.relief <= 0.0 || !(-0.05..2.0).contains(&cont) {
+            return h;
+        }
+        let sd = self.seed;
+        let k = e.relief.min(1.5);
+        let z = fbm(self.pm(d, 9000.0, 83.0), sd + 60, 3);
+        let cliffy = smoothstep(0.53, 0.6, z) * k;
+        let cmtn = smoothstep(0.47, 0.4, z) * k;
+        if cliffy <= 0.0 && cmtn <= 0.0 {
+            return h;
+        }
+        // 海岸線を細かく入り組ませる（崖の線・山すその線がまっすぐにならないように）
+        let cc = cont + (fbm(self.pm(d, 350.0, 87.0), sd + 61, 3) - 0.5) * 0.12;
+        let mut h = h;
+        if cliffy > 0.0 {
+            let ch = 25.0 + 45.0 * smoothstep(0.35, 0.65, fbm(self.pm(d, 2200.0, 89.0), sd + 62, 2));
+            let cove = smoothstep(0.6, 0.66, fbm(self.pm(d, 1200.0, 91.0), sd + 63, 2));
+            let lift = ch * smoothstep(0.0, 0.014, cc) * (1.0 - cove) * (1.0 - smoothstep(0.6, 1.6, cont));
+            // 崖の下の海は少し深い
+            let deep = if cont < 0.0 { 5.0 * smoothstep(0.0, -0.03, cc) * (1.0 - cove) } else { 0.0 };
+            h += (lift - deep) * cliffy;
+        }
+        if cmtn > 0.0 && cc > 0.0 {
+            let ridge = ridged(self.pm(d, 2400.0, 93.0), sd + 64, 4);
+            let rough = ridged(self.pm(d, 600.0, 95.0), sd + 65, 2);
+            let rise = smoothstep(0.03, 0.35, cc) * (1.0 - smoothstep(1.2, 2.0, cont));
+            let mh = (120.0 + 380.0 * ridge) * (0.7 + 0.3 * rough);
+            h += mh * rise * cmtn;
+        }
+        h
+    }
+
     /// 地表の高さと、川の水面（無ければ -1e9）
     pub fn height_full(&self, e: &Earth, d: [f64; 3]) -> (f64, f64) {
         let sd = self.seed;
@@ -591,6 +632,7 @@ impl Shape {
         let mut h = base + hills + mtn_h + mesa + dune;
         if e.relief > 0.0 {
             h = self.relief_h(e, d, cont, h);
+            h = self.coast_h(e, d, cont, h);
         }
         for f in &e.features {
             h = f.height(d, self.radius, h);
