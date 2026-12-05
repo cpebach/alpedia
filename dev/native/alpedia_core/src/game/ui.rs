@@ -494,8 +494,6 @@ pub struct UI {
     stack: Py<PyList>,
     #[pyo3(get, set)]
     mouse: (f64, f64),
-    /// focused（入れていなければ None。そのとき Python からは属性が無いのと同じ）
-    pub a_focused: Option<PyObject>,
     /// layer（入れていなければ None。そのとき Python からは属性が無いのと同じ）
     pub a_layer: Option<PyObject>,
 }
@@ -504,7 +502,7 @@ pub struct UI {
 impl UI {
     #[new]
     fn new(py: Python<'_>, view: PyObject) -> Self {
-        UI { a_focused: None, a_layer: None, view, stack: PyList::empty_bound(py).unbind(), mouse: (0.0, 0.0) }
+        UI { a_layer: None, view, stack: PyList::empty_bound(py).unbind(), mouse: (0.0, 0.0) }
     }
     #[getter]
     fn top(&self, py: Python<'_>) -> R<PyObject> {
@@ -558,7 +556,7 @@ impl UI {
         }
         if let Some(k) = kind.strip_prefix("key:") {
             if a.is_truthy()? {
-                let f = Self::ga_focused(slf)?;
+                let f = s.getattr("focused")?;           // 前の画面の入力欄（UI 自身の欄ではない）
                 let used = !f.is_none() && (f.call_method1("key", (k,))?.is_truthy()? || k.chars().count() == 1 || k == "space");
                 if !used {
                     s.call_method1("on_key", (k,))?;
@@ -567,7 +565,7 @@ impl UI {
             return Ok(true);
         }
         if let Some(t) = kind.strip_prefix("text:") {
-            let f = Self::ga_focused(slf)?;
+            let f = s.getattr("focused")?;
             if !f.is_none() {
                 f.call_method1("type", (t,))?;
             } else {
@@ -617,5 +615,5 @@ macro_rules! ui_attr_fields {
     };
 }
 ui_attr_fields!(
-    ga_focused sa_focused pga_focused psa_focused a_focused "focused", ga_layer sa_layer pga_layer psa_layer a_layer "layer"
+    ga_layer sa_layer pga_layer psa_layer a_layer "layer"
 );

@@ -99,7 +99,7 @@ impl Pause {
         let client = has_net && net.getattr("role")?.eq("client")?;
         let g = v.getattr("game")?;
         let leave = g.getattr("_leave")?;
-        let mut items: Vec<(&str, PyObject)> = vec![("続ける（Esc）", s.getattr("close")?.unbind())];
+        let mut items: Vec<(&str, PyObject)> = vec![("続ける", s.getattr("close")?.unbind())];
         if client {        // マルチプレイに参加中（保存はホストがする）
             items.push(("ワールドから抜けてメニューへ", partial(&leave, vec!["menu".into_py(py)], None)?));
             items.push(("ワールドから抜けて終了", partial(&leave, vec!["quit".into_py(py)], None)?));
@@ -237,11 +237,8 @@ impl Pause {
         Ok(())
     }
     pub(crate) fn on_key(slf: &Bound<'_, Self>, key: &str) -> R<bool> {
-        if key == "escape" {
-            Self::close(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
-            return Ok(true);
-        }
-        Ok(false)
+        // Esc をもう一度押しても何もしない（戻るのは「続ける」だけ）
+        Ok(key == "escape")
     }
     pub(crate) fn close(slf: &Bound<'_, Self>) -> R<()> {
         Screen::close(slf.downcast::<Screen>()?)?;

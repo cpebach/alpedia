@@ -91,6 +91,34 @@ class TestImports(CoreCase):
         self.assertEqual(loaded, [])
 
 
+class TestUIKeys(unittest.TestCase):
+    def test_key_on_screen_without_field(self):
+        """画面を開いているときのキー（入力欄の無い画面で落ちていた。A-42）"""
+        import alpedia_core
+
+        class View:
+            def size(self):
+                return (800, 600)
+
+        class Scr:
+            focused = None
+
+            def __init__(self, ui):
+                self.keys = []
+
+            def build(self):
+                pass
+
+            def on_key(self, k):
+                self.keys.append(k)
+
+        ui = alpedia_core.UI(View())
+        s = ui.open(Scr)
+        self.assertTrue(ui.event("key:escape", True, None, None))
+        self.assertTrue(ui.event("key:a", True, None, None))
+        self.assertEqual(s.keys, ["escape", "a"])
+
+
 class TestPhysics(CoreCase):
     def test_block_falls_and_rests(self):
         w = self.world()
