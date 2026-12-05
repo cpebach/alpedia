@@ -2016,6 +2016,92 @@ fn pairs_within<'py>(py: Python<'py>, pts: RoF<'py>, r: f64) -> PyResult<(Bound<
     Ok((PyArray1::from_vec_bound(py, a), PyArray1::from_vec_bound(py, b)))
 }
 
+/// 坂の上限を守る道（A-39。大都市圏 MOD の線路が、山の上の町から斜面・崖に沿って少しずつ下る）。
+/// 格子 (nu, nv)（間隔 sp m）の高さ h・通る重みの倍率 extra（水・ほかの街。1 ならふつう）の上で、s → t の一番安い道（点の番号）を A* で探す。
+/// 1 歩（16 方向）の重み：長さ × extra ＋ climb × 上り下り ＋ steep × （上り下り − grade × 長さ）（正の所だけ）。
+/// 見込み：greed × (max(まっすぐの長さ, 残りの高さ ÷ grade) ＋ climb × 残りの高さ)。届かなければ空
+#[pyfunction]
+#[pyo3(signature = (h, extra, nu, nv, sp, s, t, climb, steep, grade, greed))]
+#[allow(clippy::too_many_arguments)]
+fn grade_path<'py>(py: Python<'py>, h: RoF<'py>, extra: RoF<'py>, nu: usize, nv: usize, sp: f64, s: usize, t: usize,
+                   climb: f64, steep: f64, grade: f64, greed: f64) -> PyResult<Vec<i64>> {
+    let hh = ro(&h, "h")?;
+    let ex = ro(&extra, "extra")?;
+    let n = nu * nv;
+    if hh.len() != n || ex.len() != n || s >= n || t >= n {
+        return Err(PyValueError::new_err("grade_path: 数が違います"));
+    }
+    Ok(py.allow_threads(|| {
+        use std::cmp::Ordering;
+        use std::collections::BinaryHeap;
+        #[derive(PartialEq)]
+        struct Q(f64, usize);
+        impl Eq for Q {}
+        impl PartialOrd for Q {
+            fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) }
+        }
+        impl Ord for Q {
+            fn cmp(&self, o: &Self) -> Ordering { o.0.partial_cmp(&self.0).unwrap_or(Ordering::Equal) }
+        }
+        const MV: [(i64, i64); 16] = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1),
+            (2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1), (-1, -2), (1, -2), (2, -1)];
+        let (ti, tj) = ((t / nv) as f64, (t % nv) as f64);
+        let ht = hh[t];
+        let est = |k: usize| {
+            let (i, j) = ((k / nv) as f64, (k % nv) as f64);
+            let dz = (hh[k] - ht).abs();
+            greed * ((sp * ((i - ti).powi(2) + (j - tj).powi(2)).sqrt()).max(dz / grade) + climb * dz)
+        };
+        let mut dist = vec![f64::INFINITY; n];
+        let mut prev = vec![usize::MAX; n];
+        let mut done = vec![false; n];
+        dist[s] = 0.0;
+        let mut heap = BinaryHeap::new();
+        heap.push(Q(est(s), s));
+        while let Some(Q(_, k)) = heap.pop() {
+            if k == t {
+                break;
+            }
+            if done[k] {
+                continue;
+            }
+            done[k] = true;
+            let (i, j) = ((k / nv) as i64, (k % nv) as i64);
+            for (di, dj) in MV {
+                let (a, b) = (i + di, j + dj);
+                if a < 0 || b < 0 || a >= nu as i64 || b >= nv as i64 {
+                    continue;
+                }
+                let q = a as usize * nv + b as usize;
+                let l = sp * ((di * di + dj * dj) as f64).sqrt();
+                let dh = (hh[q] - hh[k]).abs();
+                let mut c = l * ex[q] + climb * dh;
+                let over = dh - grade * l;
+                if over > 0.0 {
+                    c += steep * over;
+                }
+                let nd = dist[k] + c;
+                if nd < dist[q] {
+                    dist[q] = nd;
+                    prev[q] = k;
+                    heap.push(Q(nd + est(q), q));
+                }
+            }
+        }
+        if s != t && prev[t] == usize::MAX {
+            return vec![];
+        }
+        let mut out = vec![t as i64];
+        let mut k = t;
+        while k != s {
+            k = prev[k];
+            out.push(k as i64);
+        }
+        out.reverse();
+        out
+    }))
+}
+
 /// 2つの点の集合の間で、距離 r 以内の組 (A の番号, B の番号)。
 #[pyfunction]
 fn pairs_between<'py>(py: Python<'py>, a: RoF<'py>, b: RoF<'py>, r: f64) -> PyResult<(Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<i64>>)> {
@@ -2201,6 +2287,7 @@ fn alpedia_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(art_write, m)?)?;
     m.add_function(wrap_pyfunction!(gravity, m)?)?;
     m.add_function(wrap_pyfunction!(pairs_within, m)?)?;
+    m.add_function(wrap_pyfunction!(grade_path, m)?)?;
     m.add_function(wrap_pyfunction!(pairs_between, m)?)?;
     m.add_class::<PlanetShape>()?;
     m.add_class::<Body>()?;

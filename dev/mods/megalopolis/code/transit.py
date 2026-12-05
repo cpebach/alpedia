@@ -203,6 +203,58 @@ def _relax(Dd, iters):
     return Dd
 
 
+FINE = 30.0                # 細かい道探しの格子の間隔の下限（m。A-39）
+FINE_MAX = 60000           # 細かい道探しの格子の点の数の上限（多ければ間隔を広げる）
+FINE_GREED = 1.2           # 見込みに掛ける倍率（1 より大きいと探す点が減る。道は少しだけ最短から外れる）
+FINE_MARGIN = 1500.0       # 細かい道探しの範囲：2 つの駅を結ぶ向きの前後の余り（m）
+FINE_SIDE = 2500.0         # 細かい道探しの範囲：横の半幅の下限（m）
+FINE_STEEP = 400.0         # 坂の上限を越える上り下り 1 m ごとに足す長さ（m）
+FINE_GRADE = 0.85          # 坂の上限のこの割合までは高くしない（あとでならす分を残す）
+FINE_RELAX = 12            # 細かい道をならす回数（多いと斜面に沿う曲がりが消えて、また崖から離れる）
+
+
+def fine_path(pl, p0, p1, avoid=()):
+    """p0 → p1 の、坂の上限（3.5%）を守って地面に沿う道（向きの並び）。山の上の町と谷の町の間などで、
+    遠回りでも斜面・崖に沿って少しずつ上り下りする（A-39：まっすぐ下りて高さ 400 m の高架になっていた）。
+    道探しは本体（grade_path）。avoid：[(向き, 半径 m)]（ほかの街。中を通ると高い）。届かなければ None"""
+    R = pl.radius
+    m = P.unit(p0 + p1)
+    e1 = p1 - p0
+    e1 = P.unit(e1 - m * (e1 @ m))
+    e2 = np.cross(m, e1)
+    L = float(np.arccos(np.clip(p0 @ p1, -1, 1))) * R
+    U = L / 2 + FINE_MARGIN
+    W = max(FINE_SIDE, 0.6 * L)
+    sp = max(FINE, float(np.sqrt(4 * U * W / FINE_MAX)))
+    nu, nv = int(2 * U / sp) + 1, int(2 * W / sp) + 1
+    uu = -U + np.arange(nu) * sp
+    vv = -W + np.arange(nv) * sp
+    Dg = P.unit(m[None, None] * R + e1[None, None] * uu[:, None, None] + e2[None, None] * vv[None, :, None]).reshape(-1, 3)
+    g, w = P.ground(pl, Dg)
+    extra = np.ones(len(Dg))
+    if getattr(pl, "has_water", True):
+        extra += (w > g + 0.2) * WATER_COST
+    town = np.zeros(len(Dg), bool)
+    for d_, r_ in avoid:
+        town |= Dg @ d_ > np.cos(r_ / R)
+
+    def idx(p):
+        q = p * R - m * R * (p @ m)
+        i = int(round((float(q @ e1) + U) / sp))
+        j = int(round((float(q @ e2) + W) / sp))
+        return min(max(i, 0), nu - 1) * nv + min(max(j, 0), nv - 1)
+    s0, t0 = idx(p0), idx(p1)
+    town[[s0, t0]] = False
+    extra += town * TOWN_COST
+    path = _core().grade_path(np.ascontiguousarray(g - R), extra, nu, nv, float(sp), s0, t0,
+                              CLIMB_COST, FINE_STEEP, P.GRADE * FINE_GRADE, FINE_GREED)
+    if not len(path):
+        return None
+    D = np.vstack([p0[None], Dg[path[1:-1]], p1[None]]) if len(path) > 2 else np.vstack([p0[None], p1[None]])
+    D = _relax(_resample(_densify(D, R, P.STEP), R, P.STEP), FINE_RELAX)
+    return _densify(_resample(D, R, P.STEP), R, P.STEP)
+
+
 def _densify(D, R, step):
     """折れ線の区間を step m 以下の間隔に分ける（まとめて計算）"""
     D = np.asarray(D, float)
@@ -362,7 +414,6 @@ def _endpoint(node, toward, R, extra=0.0):
     return P.unit(d * R + t * off)
 
 
-FOOT_STEPS = (350.0, 800.0, 1400.0, 2200.0)
 RETRY_TRIES = 3            # 線が来なかった所を、ほかの所とつなぎ直す数
 PLATFORM_GAP = 45.0        # 同じ町のほかの路線の駅とこれより近ければ横へずらす（m）   # 山の上の町へ線路が届かないとき、駅を相手の方へ離す長さ（m）を順に試す
 
@@ -500,8 +551,17 @@ def network(pl, grid, nodes, seed):
             return None
         return [p0] + ([g0] if g0 is not None else []) + [grid.D[k] for k in path[1:-1]] + ([g1] if g1 is not None else []) + [p1]
 
+    avoid_towns = [(n["d"], n["r"] + 60.0) for n in nodes]
+    fine_memo = {}                 # 細かい道（同じ区間を、分ける・つなぐ試しでまた探さない）
+
+    def fine_leg(a_, b_, own):
+        key = (tuple(np.round(a_, 7)), tuple(np.round(b_, 7)), tuple(sorted(own)))
+        if key not in fine_memo:
+            fine_memo[key] = fine_path(pl, a_, b_, [x for k, x in enumerate(avoid_towns) if k not in own])
+        return fine_memo[key]
+
     def build_route(seq, pts, tans, rename=None, bend_at=None):
-        raw = []
+        raw, parts, fine_any = [], [], False
         for i in range(len(seq) - 1):
             g0 = P.unit(pts[i] * R + tans[i] * STATION_GUIDE) if tans[i] is not None else None
             g1 = P.unit(pts[i + 1] * R - tans[i + 1] * STATION_GUIDE) if tans[i + 1] is not None else None
@@ -509,8 +569,26 @@ def network(pl, grid, nodes, seed):
             if d_ is None:
                 return None
             raw += d_ if i == 0 else d_[1:]
-        # 路線全体をまとめてなめらかにする（区間ごとだと途中の駅で向きがそろわない）
-        D = smooth_path(raw, R, P.STEP)
+            # 粗い道で下りきれない区間（山の上の町と谷の町の間）は、細かい格子で斜面・崖に沿って少しずつ下る道にする（A-39）
+            sm_ = smooth_path(d_, R, P.STEP)
+            if profile(pl, sm_) is None:
+                a_, b_ = (g0 if g0 is not None else pts[i]), (g1 if g1 is not None else pts[i + 1])
+                own = {seq[i], seq[i + 1]}
+                fp = fine_leg(a_, b_, own)
+                if fp is None:
+                    return None
+                head = [pts[i]] if g0 is not None else []
+                tail = [pts[i + 1]] if g1 is not None else []
+                sm_ = _densify(np.vstack([np.array(head).reshape(-1, 3), fp, np.array(tail).reshape(-1, 3)]), R, P.STEP)
+                fine_any = True
+            parts.append(sm_)
+        if fine_any:
+            # 細かい道はならし直さない（斜面に沿う曲がりが消える）。区間をつなぐだけ
+            D = np.vstack([parts[0]] + [q[1:] for q in parts[1:]])
+            D = _densify(_resample(D, R, P.STEP), R, P.STEP)
+        else:
+            # 路線全体をまとめてなめらかにする（区間ごとだと途中の駅で向きがそろわない）
+            D = smooth_path(raw, R, P.STEP)
         res = profile(pl, D)
         if res is None:
             return None
@@ -594,27 +672,6 @@ def network(pl, grid, nodes, seed):
                 pts.append(apart(ni, p_, t_))
                 tans.append(t_)
         return pts, tans
-
-    def foot_route(seq):
-        """2 つの所の線が引けない（山の上の町で、勾配の限り・トンネルの深さを越える）とき：高い方の町の駅を
-        相手の方（ふもと）へ離して引き直す。駅の名前は「〇〇口」（A-29：山の中の町に線路が届かなかった）"""
-        a, b = nodes[seq[0]], nodes[seq[1]]
-        ga, gb = (float(x) for x in P.ground(pl, np.array([a["d"], b["d"]]))[0])
-        k = 0 if ga >= gb else 1
-        if nodes[seq[k]]["mega"]:
-            return None
-        hi, lo = nodes[seq[k]], nodes[seq[1 - k]]
-        gap = float(np.arccos(np.clip(hi["d"] @ lo["d"], -1, 1))) * R
-        for extra in FOOT_STEPS:
-            if extra > gap - hi["r"] - lo["r"] - 2 * TOWN_GAP - 400.0:
-                break
-            pts = [None, None]
-            pts[k] = _endpoint(hi, lo["d"], R, extra)
-            pts[1 - k] = _endpoint(lo, hi["d"], R)
-            r = build_route(seq, pts, [None, None], rename={k: hi["name"] + "口"})
-            if isinstance(r, dict):
-                return r
-        return None
 
     retried = set()
 
@@ -709,8 +766,6 @@ def network(pl, grid, nodes, seed):
             k_ = r[1]
             todo = [seq[:k_ + 1], seq[k_:]] + todo
             continue
-        if r is None and len(seq) == 2:
-            r = foot_route(seq)
         if r is not None and len(seq) == 2 and seq[0] in retried:
             todo = [x for x in todo if x[0] != seq[0]]     # つながったら残りの相手は試さない
         if r is None:
