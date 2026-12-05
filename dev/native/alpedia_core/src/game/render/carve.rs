@@ -129,6 +129,13 @@ impl CarveView {
                 boxes.push(([a[0].min(b[0]) - rr, a[1].min(b[1]) - rr, a[2].min(b[2]) - rr], [a[0].max(b[0]) + rr, a[1].max(b[1]) + rr, a[2].max(b[2]) + rr]));
             }
         }
+        // 大空洞（A-40）
+        if pl.hasattr("deco_boxes")? {
+            for bx in pl.call_method1("deco_boxes", (np3(py, local), rng))?.iter()? {
+                let bx = bx?;
+                boxes.push((v3(&bx.get_item(0)?)?, v3(&bx.get_item(1)?)?));
+            }
+        }
         for c in pl.getattr("craters")?.iter()? {
             let c = c?;
             let cc = [f64of(&c.get_item(0)?)?, f64of(&c.get_item(1)?)?, f64of(&c.get_item(2)?)?];
@@ -205,18 +212,26 @@ impl CarveView {
         };
         let mn = sv.iter().cloned().fold(f64::INFINITY, f64::min);
         let mx = sv.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        // 地底湖の水面（A-40）：このチャンクの中で、くり抜きの中にある所
+        let (lv, lw, lf) = lake_quads(pl, o, ch)?;
+        fn lake_only<'a>(py: Python<'a>, lv: &[f64], lw: &[f32], lf: &[i64]) -> R<B<'a>> {
+            if lf.is_empty() {
+                return Ok(none(py));
+            }
+            Ok(PyTuple::new_bound(py, [f64_2(py, lv.to_vec(), 3)?, f32_2(py, lw.to_vec(), 12)?, i64_2(py, lf.to_vec(), 3)?]).into_any())
+        }
         if mn > 0.0 || mx < 0.0 {
-            return Ok(none(py));
+            return lake_only(py, &lv, &lw, &lf);
         }
         let vol = numpy::PyArrayMethods::reshape(&numpy::PyArray1::from_vec_bound(py, sv.iter().map(|x| *x as f32).collect::<Vec<f32>>()), [n, n, n])?;
         let mc = match shape.call_method("marching_cubes", (vol, 0.0), Some(&[("spacing", (res, res, res))].into_py_dict_bound(py))) {
             Ok(r) => r,
-            Err(e) if is_exc(py, &e) => return Ok(none(py)),
+            Err(e) if is_exc(py, &e) => return lake_only(py, &lv, &lw, &lf),
             Err(e) => return Err(e),
         };
         let (verts_o, faces_o) = (mc.get_item(0)?, mc.get_item(1)?);
         if faces_o.len()? == 0 {
-            return Ok(none(py));
+            return lake_only(py, &lv, &lw, &lf);
         }
         let vr = a2(&verts_o, 3)?;
         let nv = vr.n;
@@ -271,7 +286,17 @@ impl CarveView {
             rr[11] = (w / 4.0) as f32;
         }
         let faces = npm.call_method1("ascontiguousarray", (faces_o, npm.getattr("int64")?))?;
-        Ok(PyTuple::new_bound(py, [f64_2(py, verts, 3)?, f32_2(py, v, 12)?, faces]).into_any())
+        if lf.is_empty() {
+            return Ok(PyTuple::new_bound(py, [f64_2(py, verts, 3)?, f32_2(py, v, 12)?, faces]).into_any());
+        }
+        let (mut fv_, _) = i2(&faces, 3)?;
+        let nv0 = (verts.len() / 3) as i64;
+        let mut verts = verts;
+        let mut v = v;
+        verts.extend_from_slice(&lv);
+        v.extend_from_slice(&lw);
+        fv_.extend(lf.iter().map(|x| x + nv0));
+        Ok(PyTuple::new_bound(py, [f64_2(py, verts, 3)?, f32_2(py, v, 12)?, i64_2(py, fv_, 3)?]).into_any())
     }
     pub(crate) fn update(slf: &Bound<'_, Self>, pl: &B<'_>, player_pos: &B<'_>, origin: &B<'_>) -> R<()> {
         let py = slf.py();
@@ -280,7 +305,8 @@ impl CarveView {
         let pp = v3(player_pos)?;
         let far = pl.is_none() || {
             let c = v3(&pl.getattr("center")?)?;
-            npnorm(py, [pp[0] - c[0], pp[1] - c[1], pp[2] - c[2]])? - f64of(&pl.getattr("radius")?)? > 300.0
+            // 山の中の洞窟も（前は半径 + 300 m で切っていて、高い山の洞窟が中から描かれなかった。A-40）
+            npnorm(py, [pp[0] - c[0], pp[1] - c[1], pp[2] - c[2]])? - f64of(&pl.getattr("bound")?)? > 300.0
         };
         if !Self::ga_enabled(slf)?.is_truthy()? || far {
             if Self::ga_active(slf)?.is_truthy()? {
@@ -430,6 +456,79 @@ impl CarveView {
         let _ = fmt_err;
         Ok(())
     }
+}
+
+/// チャンク（角 o、一辺 ch）の中の地底湖の水面：(頂点（惑星ローカル）, 頂点の値 12 個ずつ, 三角形)。両面を描く
+fn lake_quads(pl: &B<'_>, o: [f64; 3], ch: f64) -> R<(Vec<f64>, Vec<f32>, Vec<i64>)> {
+    let py = pl.py();
+    let (mut vs, mut ws, mut fs) = (vec![], vec![], vec![]);
+    if !pl.hasattr("cave_lakes")? {
+        return Ok((vs, ws, fs));
+    }
+    let lakes: Vec<[f64; 5]> = pl.getattr("cave_lakes")?.extract()?;
+    let c0 = v3(&pl.getattr("center")?)?;
+    let step = 0.5;
+    for lk in lakes {
+        let cl = (lk[0] * lk[0] + lk[1] * lk[1] + lk[2] * lk[2]).sqrt().max(1e-9);
+        let u = [lk[0] / cl, lk[1] / cl, lk[2] / cl];
+        let p0 = [u[0] * lk[4], u[1] * lk[4], u[2] * lk[4]];
+        let rr = lk[3];
+        if (0..3).any(|k| p0[k] + rr < o[k] || p0[k] - rr > o[k] + ch) {
+            continue;
+        }
+        let rf = if u[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+        let t1 = { let c = [u[1] * rf[2] - u[2] * rf[1], u[2] * rf[0] - u[0] * rf[2], u[0] * rf[1] - u[1] * rf[0]]; let l = rnorm(&c); [c[0] / l, c[1] / l, c[2] / l] };
+        let t2 = [u[1] * t1[2] - u[2] * t1[1], u[2] * t1[0] - u[0] * t1[2], u[0] * t1[1] - u[1] * t1[0]];
+        let at = |x: f64, z: f64| -> [f64; 3] { [p0[0] + t1[0] * x + t2[0] * z, p0[1] + t1[1] * x + t2[1] * z, p0[2] + t1[2] * x + t2[2] * z] };
+        let n = (rr / step).ceil() as i64;
+        let mut cells = vec![];
+        let mut probe = vec![];
+        for i in -n..n {
+            for j in -n..n {
+                let (x, z) = ((i as f64 + 0.5) * step, (j as f64 + 0.5) * step);
+                if x * x + z * z > rr * rr {
+                    continue;
+                }
+                let q = at(x, z);
+                if (0..3).any(|k| q[k] < o[k] || q[k] >= o[k] + ch) {
+                    continue;
+                }
+                cells.push((x, z));
+                probe.extend_from_slice(&[q[0] + u[0] * 0.05 + c0[0], q[1] + u[1] * 0.05 + c0[1], q[2] + u[2] * 0.05 + c0[2]]);
+            }
+        }
+        if cells.is_empty() {
+            continue;
+        }
+        let sd = a1(&pl.call_method1("sdf", (f64_2(py, probe, 3)?,))?)?;
+        for (k, (x, z)) in cells.into_iter().enumerate() {
+            if sd[k] <= 0.0 {
+                continue;       // 岩の中
+            }
+            let base = (vs.len() / 3) as i64;
+            let h = step * 0.5 + 0.02;
+            for (dx, dz) in [(-h, -h), (h, -h), (h, h), (-h, h)] {
+                let q = at(x + dx, z + dz);
+                vs.extend_from_slice(&q);
+                let mut rr12 = [0f32; 12];
+                for c in 0..3 {
+                    rr12[3 + c] = u[c] as f32;
+                }
+                // 暗い洞窟の中の水：青緑（天井の明かりが映ったように、少しまだら）
+                let gl = 0.9 + 0.1 * (((q[0] * 0.7).sin() + (q[2] * 0.6).cos()) * 0.5);
+                rr12[6] = (0.09 * gl) as f32;
+                rr12[7] = (0.30 * gl) as f32;
+                rr12[8] = (0.40 * gl) as f32;
+                rr12[9] = 1.0;
+                rr12[10] = (q[0] / 4.0) as f32;
+                rr12[11] = (q[2] / 4.0) as f32;
+                ws.extend_from_slice(&rr12);
+            }
+            fs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            fs.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
+    }
+    Ok((vs, ws, fs))
 }
 
 /// チャンクの近さ（並べ替えのキー）

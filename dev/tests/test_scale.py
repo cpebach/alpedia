@@ -252,5 +252,81 @@ class TestRivers(CoreCase):
         self.assertGreater(float(np.median(hs - h[i])), 1.0)
 
 
+
+class TestCaves(CoreCase):
+    """洞窟（A-40）：星鉱石はいちばん奥にだけ、鍾乳洞（鍾乳石・地底湖）、大空洞と地下都市"""
+
+    def test_star_ore_deep_dripstone_and_cavern(self):
+        w = self.world(planets=[{"def": "gaia", "position": [0, 0, 0], "craters": []}])
+        pl = w.planets[0]
+        pc = np.asarray(pl.center, float)
+        kind = np.asarray(pl.cave_kind)
+        n = len(kind)
+        self.assertEqual(kind[0], 0, "出現地点のそばの洞窟はふつう")
+        self.assertTrue(0.15 < (kind == 1).mean() < 0.35, "鍾乳洞は 25% くらい")
+        self.assertGreater((kind == 2).sum(), 10, "大空洞")
+        self.assertEqual(len(pl.cave_ores), n, "洞窟ごとに星鉱石のかたまりが 1 つ")
+        ca, cb, cid, cra = (np.asarray(pl.cave_a), np.asarray(pl.cave_b), np.asarray(pl.cave_id), np.asarray(pl.cave_ra))
+        # ふつうの洞窟：奥の壁は星鉱石、トンネルの途中の壁はふつうの鉱石
+        deep = mid = 0
+        for i in np.flatnonzero(kind == 0)[1:15]:
+            js = np.flatnonzero(cid == i)
+            c, rr = ca[js[-1]], cra[js[-1]]
+            back = ca[js[-2]] - c
+            u = c / np.linalg.norm(c)
+            back -= u * (back @ u)
+            back /= np.linalg.norm(back)
+            deep += pl.resource_at(pc + c - back * (rr + 0.3)) == "rich_ore"
+            j = js[len(js) // 2]
+            m = (ca[j] + cb[j]) / 2
+            mid += pl.resource_at(pc + m + m / np.linalg.norm(m) * (cra[j] + 0.6)) == "rich_ore"
+        self.assertGreaterEqual(deep, 12)
+        self.assertEqual(mid, 0)
+        # 鍾乳石は岩（洞窟の距離が正）、地底湖は泳げる水
+        dr = np.asarray(pl.cave_drips)
+        self.assertGreater(len(dr), 1000)
+        q = (dr[:50, :3] * 0.6 + dr[:50, 3:6] * 0.4)
+        self.assertTrue((np.asarray(pl.cave_dist(q)) > 0).mean() > 0.9, "鍾乳石の中は岩")
+        lk = np.asarray(pl.cave_lakes)
+        self.assertGreater(len(lk), 0.5 * (kind == 1).sum())
+        p = lk[:, :3] / np.linalg.norm(lk[:, :3], axis=1)[:, None] * (lk[:, 4:5] - 0.5)
+        self.assertTrue((np.asarray(pl.water_depth(pc + p)) > 0.3).all(), "地底湖の水面の下は水")
+        # 大空洞：平らな床の上は空洞、床の下は岩、上に岩が残る
+        cv = np.asarray(pl.caverns)
+        c = cv[:, :3]
+        u = c / np.linalg.norm(c, axis=1)[:, None]
+        fl = c - u * cv[:, 5:6]
+        self.assertTrue((np.asarray(pl.cave_dist(fl + u * 1.0)) < 0).all())
+        self.assertTrue((np.asarray(pl.cave_dist(fl - u * 1.0)) > 0).all())
+        top = np.linalg.norm(c, axis=1) + cv[:, 4]
+        surf = np.asarray(pl._tile_values(u))[:, 0]
+        self.assertTrue((surf - top > 5.0).all(), "大空洞の上に岩が残る")
+
+    def test_underground_city_in_caverns(self):
+        import sys
+        sys.path.insert(0, str(paths.MODS))
+        from city.code.cities import CityManager
+        from city.code.blockify import Streamer
+        from main.world import default_bodies
+        w = self.world(planets=default_bodies("gaia", True, False))
+        m = CityManager(w)
+        pl = w.planets[0]
+        us = [c for c in m.cities if getattr(c, "stype", "") == "under"]
+        self.assertGreaterEqual(len(us), 3)
+        self.assertTrue(all(c.kind == "under" for c in us))
+        c = us[0]
+        # 街の床は大空洞の床（床の上は空洞、下は岩）
+        pc = np.asarray(pl.center, float)
+        up = (c.x - pc) / np.linalg.norm(c.x - pc)
+        self.assertLess(float(np.asarray(pl.cave_dist((c.x - pc + up * 1.0)[None]))[0]), 0.0)
+        st = Streamer(w, m)
+        w.player.pos[:] = c.x + up * 3.0
+        for _ in range(12):
+            st.update(2.0)
+        mine = [cid for cid in w.constructs if cid.startswith(f"blk-{c.id}-")]
+        self.assertGreaterEqual(len(mine), 2)
+        self.assertTrue(all(w.constructs[cid].anchored for cid in mine))
+
+
 if __name__ == "__main__":
     unittest.main()

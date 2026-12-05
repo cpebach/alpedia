@@ -402,6 +402,12 @@ impl Planet {
                                                       vd.dget2("crater", 0.16)?.extract::<f64>()?, vd.dget2("depth", 0.22)?.extract::<f64>()?))?;
                 }
             }
+            // 洞窟の飾り（A-40。地球型だけ）
+            if let Ok(dc) = slf.getattr("_cave_deco") {
+                if !dc.is_none() {
+                    s.call_method1("set_cave_deco", (dc.get_item(0)?, dc.get_item(1)?, dc.get_item(2)?))?;
+                }
+            }
             let mut b = slf.borrow_mut();
             b.nat = Some(s.unbind());
             b.nat_ncr = -1;
@@ -812,6 +818,102 @@ struct Earth {
     rivers: f64,
     /// 起伏（定義の "relief"。0 で無し。A-33）
     relief: f64,
+    /// 洞窟の飾り（A-40）
+    deco: Deco,
+}
+
+/// 洞窟の飾り（A-40）：洞窟ごとの種類（0 ふつう・1 鍾乳洞・2 大空洞）と、大空洞・鍾乳石・地底湖・星鉱石のかたまり
+#[derive(Default, Clone)]
+struct Deco {
+    /// 鍾乳洞・大空洞にする洞窟の割合（定義の "dripstone_caves"・"cavern_caves"）
+    drip_share: f64,
+    cavern_share: f64,
+    kind: Vec<i64>,
+    /// 大空洞のくり抜き [中心 3, 横の半径, 縦の半径, 床の深さ]（planet.rs の CaveDeco）
+    halls: Vec<[f64; 6]>,
+    /// 岩の円錐 [端 a 3, 端 b 3, 半径 a, 半径 b]
+    drips: Vec<[f64; 8]>,
+    /// 地底湖 [中心 3, 半径, 水面の半径]
+    lakes: Vec<[f64; 5]>,
+    /// 星鉱石のかたまり（洞窟のいちばん奥）[中心 3, 半径]
+    ores: Vec<[f64; 4]>,
+    /// 鍾乳洞の範囲（壁を石灰岩の色に）[中心 3, 半径]
+    lime: Vec<[f64; 4]>,
+    /// 大空洞（地下都市の場所）[中心 3, 横の半径, 縦の半径, 床の深さ, 入口（トンネルの終わり）3, トンネルの半径]
+    caverns: Vec<[f64; 10]>,
+}
+
+/// 洞窟の飾りの乱数（numpy を呼ばない小さな乱数。splitmix64）
+struct Sm(u64);
+impl Sm {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn f(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn u(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * self.f()
+    }
+    fn n(&mut self, a: i64, b: i64) -> i64 {
+        a + (self.f() * (b - a + 1) as f64) as i64
+    }
+}
+
+fn add3(a: V3, b: V3, s: f64) -> V3 {
+    [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]
+}
+
+/// m から dir の向きに、カプセルの列（segs）のくり抜きの外へ出るまでの距離
+fn void_extent(m: V3, dir: V3, segs: &[(V3, V3, f64, f64)]) -> f64 {
+    let mut t = 0.0;
+    while t < 9.0 {
+        let q = add3(m, dir, t);
+        if !segs.iter().any(|s| seg_dist(q, s.0, s.1, s.2, s.3).0 < 0.0) {
+            return t;
+        }
+        t += 0.12;
+    }
+    t
+}
+
+/// 天井から下がるつらら石・床から伸びる石筍・天井と床をつなぐ石柱（m：くり抜きの中の点、hu・hd：天井・床までの距離）
+fn push_drip(dc: &mut Deco, sm: &mut Sm, m: V3, u: V3, hu: f64, hd: f64, what: i32) {
+    match what {
+        0 => {
+            let l = sm.u(1.2, 2.5).min((hu + hd - 2.2).max(0.6)).min(hu + hd - 0.3);
+            let a = add3(m, u, hu + 0.45);
+            let b = add3(m, u, hu - l);
+            dc.drips.push([a[0], a[1], a[2], b[0], b[1], b[2], sm.u(0.6, 0.9), 0.06]);
+        }
+        1 => {
+            let l = sm.u(0.9, 1.9).min(hu + hd - 0.6);
+            let a = add3(m, u, -(hd + 0.45));
+            let b = add3(m, u, -(hd - l));
+            dc.drips.push([a[0], a[1], a[2], b[0], b[1], b[2], sm.u(0.6, 0.9), 0.1]);
+        }
+        _ => {
+            let a = add3(m, u, -(hd + 0.45));
+            let c = add3(m, u, hu + 0.45);
+            let mid = add3(m, u, (hu - hd) * 0.5 + sm.u(-0.3, 0.3));
+            let (rw, rn) = (sm.u(0.75, 1.0), sm.u(0.4, 0.55));
+            dc.drips.push([a[0], a[1], a[2], mid[0], mid[1], mid[2], rw, rn]);
+            dc.drips.push([mid[0], mid[1], mid[2], c[0], c[1], c[2], rn, rw * 0.9]);
+        }
+    }
+}
+
+/// 球の並び（[中心 3, 半径]）のうち、点の箱 lo..hi に触れる物
+fn spheres_in(list: &[[f64; 4]], lo: V3, hi: V3, pad: f64) -> Vec<[f64; 4]> {
+    list.iter().filter(|s| (0..3).all(|k| s[k] + s[3] + pad >= lo[k] && s[k] - s[3] - pad <= hi[k])).copied().collect()
+}
+/// 星鉱石のかたまりの中ほど 1、縁で 0（A-40：洞窟のいちばん奥にだけある）
+fn ore_w(ores: &[[f64; 4]], q: V3) -> f64 {
+    ores.iter().map(|o| 1.0 - ss(o[3] - 1.5, o[3], norm(sub(q, [o[0], o[1], o[2]])))).fold(0.0, f64::max)
 }
 
 const CELL: f64 = 8.0;
@@ -929,6 +1031,13 @@ fn make_caves(py: Python<'_>, e: &mut Earth, bare: &Bare<'_>, radius: f64, seed:
     let mut starts = vec![dir_at(radius, 30.0, -48.0)];         // 出現地点のそばの洞窟
     starts.extend(cand.into_iter().take(e.n_caves.max(0) as usize));
     let k = starts.len();
+    // 洞窟の種類（A-40）：0 ふつう・1 鍾乳洞・2 大空洞（出現地点のそばの洞窟はふつう）
+    let mut sm = Sm((seed as u64).wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0xA40);
+    let (dsh, csh) = (e.deco.drip_share, e.deco.cavern_share);
+    let mut kind: Vec<i64> = (0..k).map(|i| {
+        let r = sm.f();
+        if i == 0 { 0 } else if r < csh { 2 } else if r < csh + dsh { 1 } else { 0 }
+    }).collect();
     let fvec = |o: Bound<'_, PyAny>| -> R<Vec<f64>> { fv(&o) };
     let tau = 2.0 * std::f64::consts::PI;
     let mut yaw = fvec(rs.call_method1("uniform", (0, tau, k))?)?;
@@ -939,6 +1048,24 @@ fn make_caves(py: Python<'_>, e: &mut Earth, bare: &Bare<'_>, radius: f64, seed:
     depth_goal[0] = 9.0;
     let mut rad = fvec(rs.call_method1("uniform", (1.8, 2.6, k))?)?;
     rad[0] = 2.3;
+    for i in 0..k {
+        match kind[i] {
+            2 => {
+                // 大空洞：深く（地下都市が入るように、地表から 25 m 以上）
+                steps[i] = sm.n(46, 60);
+                depth_goal[i] = sm.u(27.0, 33.0);
+                rad[i] = sm.u(2.2, 2.7);
+            }
+            1 => {
+                // 鍾乳洞：太め（鍾乳石が下がっても通れる）
+                depth_goal[i] = sm.u(10.0, 18.0);
+                rad[i] = sm.u(2.6, 3.1);
+            }
+            _ => {}
+        }
+    }
+    let base0 = e.cave_a.len();
+    let mut last_dir: Vec<V3> = vec![[0.0, 0.0, 0.0]; k];
     let h0 = bare.h0(&starts)?;
     let mut pos: Vec<V3> = starts.iter().zip(&h0).map(|(s, h)| { let m = radius + h + 0.6; [s[0] * m, s[1] * m, s[2] * m] }).collect();
     let mut r_prev = rad.clone();
@@ -972,7 +1099,8 @@ fn make_caves(py: Python<'_>, e: &mut Earth, bare: &Bare<'_>, radius: f64, seed:
             let fwd = [cy * t1[0] + sy * t2[0], cy * t1[1] + sy * t2[1], cy * t1[2] + sy * t2[2]];
             let (cp, sp) = (pitch.cos(), pitch.sin());
             let dv = [fwd[0] * cp + up[i][0] * sp, fwd[1] * cp + up[i][1] * sp, fwd[2] * cp + up[i][2] * sp];
-            r_new[i] = (r_prev[i] * rn[i].exp()).clamp(1.5, 3.4);
+            let (rlo, rhi) = if kind[i] == 1 { (2.4, 3.6) } else { (1.5, 3.4) };
+            r_new[i] = (r_prev[i] * rn[i].exp()).clamp(rlo, rhi);
             let st = 2.2 + r_new[i] * 0.3;
             new[i] = [pos[i][0] + dv[0] * st, pos[i][1] + dv[1] * st, pos[i][2] + dv[2] * st];
         }
@@ -987,23 +1115,172 @@ fn make_caves(py: Python<'_>, e: &mut Earth, bare: &Bare<'_>, radius: f64, seed:
         }
         for i in 0..k {
             if alive[i] {
+                last_dir[i] = sub(new[i], pos[i]);
                 pos[i] = new[i];
                 r_prev[i] = r_new[i];
             }
         }
     }
-    // 終点は広間に
+    // 洞窟ごとのカプセル
+    let mut by_cave: Vec<Vec<usize>> = vec![vec![]; k];
+    for j in base0..e.cave_a.len() {
+        by_cave[e.cave_id[j] as usize].push(j);
+    }
+    // 大空洞（A-40）：トンネルの終わりの先に、平らな床の横に広い空洞。上に岩が 6 m 以上残る大きさにする（無理ならふつうの広間）
     for i in 0..k {
-        let r: f64 = rs.call_method0("random")?.extract()?;
-        if r < 0.5 || i == 0 {
-            let rr: f64 = rs.call_method1("uniform", (3.2, 4.8))?.extract()?;
-            e.cave_a.push(pos[i]);
-            e.cave_b.push([pos[i][0] + 0.01, pos[i][1] + 0.01, pos[i][2] + 0.01]);
-            e.cave_ra.push(rr);
-            e.cave_rb.push(rr);
-            e.cave_id.push(i as i64);
+        if kind[i] != 2 {
+            continue;
+        }
+        let p = pos[i];
+        let u = unit(p);
+        let fh = sub(last_dir[i], [u[0] * dot(last_dir[i], u), u[1] * dot(last_dir[i], u), u[2] * dot(last_dir[i], u)]);
+        let fwd = if norm(fh) > 1e-6 { unit(fh) } else { tangent(u).0 };
+        let rt = r_prev[i];
+        let mut done = false;
+        for sc in [1.0, 0.8, 0.62] {
+            let (a, b) = (sm.u(19.0, 25.0) * sc, sm.u(8.5, 10.5) * sc);
+            let fo = b * 0.5;
+            let cr = norm(p) - rt + 0.3 + fo;
+            let cdir = unit(add3(p, fwd, a * 0.6));
+            let c = [cdir[0] * cr, cdir[1] * cr, cdir[2] * cr];
+            let (t1, t2) = tangent(cdir);
+            let mut ring = vec![cdir];
+            for m in 0..10 {
+                let an = m as f64 * std::f64::consts::TAU / 10.0;
+                let o = [t1[0] * an.cos() + t2[0] * an.sin(), t1[1] * an.cos() + t2[1] * an.sin(), t1[2] * an.cos() + t2[2] * an.sin()];
+                ring.push(unit(add3(c, o, a * 1.15)));
+            }
+            let hh = bare.h0(&ring)?;
+            if hh.iter().all(|h| radius + h - (cr + b) > 6.0) {
+                e.deco.halls.push([c[0], c[1], c[2], a, b, fo]);
+                e.deco.caverns.push([c[0], c[1], c[2], a, b, fo, p[0], p[1], p[2], rt]);
+                // 星鉱石：入口と反対側の奥の壁（床から 1.5 m）
+                let y = -fo + 1.5;
+                let hl = a * (1.0 - (y / b).powi(2)).max(0.0).sqrt();
+                let oc = add3(add3(c, fwd, hl), cdir, y);
+                e.deco.ores.push([oc[0], oc[1], oc[2], 7.0]);
+                done = true;
+                break;
+            }
+        }
+        if !done {
+            kind[i] = 0;
         }
     }
+    // 終点は広間に（行き止まりのいちばん奥。星鉱石の結晶がかたまっている。A-40）
+    for i in 0..k {
+        if kind[i] == 2 {
+            continue;
+        }
+        let p = pos[i];
+        let u = unit(p);
+        let rr = if kind[i] == 1 { sm.u(5.2, 6.6) } else { sm.u(3.4, 4.8) };
+        e.cave_a.push(p);
+        e.cave_b.push([p[0] + 0.01, p[1] + 0.01, p[2] + 0.01]);
+        e.cave_ra.push(rr);
+        e.cave_rb.push(rr);
+        e.cave_id.push(i as i64);
+        let back = if norm(last_dir[i]) > 1e-9 { unit([-last_dir[i][0], -last_dir[i][1], -last_dir[i][2]]) } else { [0.0; 3] };
+        // 星鉱石は入ってきた口と反対側の、いちばん奥の壁にかたまる
+        let deep = add3(p, back, -rr * 0.55);
+        e.deco.ores.push([deep[0], deep[1], deep[2], rr * 0.85 + 1.0]);
+        let (t1, t2) = tangent(u);
+        let lake = kind[i] == 1 && sm.f() < 0.8;
+        // 星鉱石の結晶：広間の壁から内へ突き出す（入ってきたトンネルの口と、湖の中は避ける）
+        let nc = sm.n(8, 12);
+        let mut tries = 0;
+        let mut made = 0;
+        while made < nc && tries < 60 {
+            tries += 1;
+            let y = sm.u(if lake { -0.1 } else { -0.4 }, 0.95);
+            let an = sm.u(0.0, std::f64::consts::TAU);
+            let hr = (1.0 - y * y).max(0.0).sqrt();
+            let d = [t1[0] * hr * an.cos() + t2[0] * hr * an.sin() + u[0] * y, t1[1] * hr * an.cos() + t2[1] * hr * an.sin() + u[1] * y,
+                     t1[2] * hr * an.cos() + t2[2] * hr * an.sin() + u[2] * y];
+            if dot(d, back) > -0.25 {
+                continue;           // 奥の側だけ
+            }
+            let l = sm.u(1.0, 1.9);
+            let a = add3(p, d, rr + 0.6);
+            let b = add3(p, d, rr - l);
+            e.deco.drips.push([a[0], a[1], a[2], b[0], b[1], b[2], sm.u(0.42, 0.62), 0.05]);
+            made += 1;
+        }
+        if kind[i] != 1 {
+            continue;
+        }
+        // 鍾乳洞の広間：地底湖・つらら石・湖から伸びる石筍・石柱
+        if lake {
+            e.deco.lakes.push([p[0], p[1], p[2], rr + 0.6, norm(p) - rr * 0.45]);
+        }
+        let off = |sm: &mut Sm, lo: f64, hi: f64| -> (V3, f64) {
+            let x = sm.u(lo, hi) * rr;
+            let an = sm.u(0.0, std::f64::consts::TAU);
+            ([t1[0] * x * an.cos() + t2[0] * x * an.sin(), t1[1] * x * an.cos() + t2[1] * x * an.sin(), t1[2] * x * an.cos() + t2[2] * x * an.sin()], x)
+        };
+        for _ in 0..sm.n(9, 14) {
+            let (o, x) = off(&mut sm, 0.0, 0.82);
+            let h = (rr * rr - x * x).sqrt();
+            let a = add3(add3(p, o, 1.0), u, h + 0.5);
+            let b = add3(add3(p, o, 1.0), u, h - sm.u(1.3, (h * 0.75).clamp(1.4, 3.4)));
+            e.deco.drips.push([a[0], a[1], a[2], b[0], b[1], b[2], sm.u(0.5, 0.85), 0.06]);
+        }
+        for _ in 0..sm.n(4, 7) {
+            let (o, x) = off(&mut sm, 0.3, 0.85);
+            let h = (rr * rr - x * x).sqrt();
+            let a = add3(add3(p, o, 1.0), u, -(h + 0.5));
+            let b = add3(add3(p, o, 1.0), u, -(h - sm.u(1.4, 2.8)));
+            e.deco.drips.push([a[0], a[1], a[2], b[0], b[1], b[2], sm.u(0.6, 0.95), 0.12]);
+        }
+        for _ in 0..sm.n(1, 3) {
+            let (o, x) = off(&mut sm, 0.45, 0.8);
+            let h = (rr * rr - x * x).sqrt();
+            let m = add3(p, o, 1.0);
+            push_drip(&mut e.deco, &mut sm, m, u, h, h, 2);
+        }
+    }
+    // 鍾乳洞のトンネル：カプセルごとに、つらら石・石筍・ときどき石柱
+    for i in 0..k {
+        if kind[i] != 1 {
+            continue;
+        }
+        let js = &by_cave[i];
+        for (n, &j) in js.iter().enumerate() {
+            let (a, b, ra, rb) = (e.cave_a[j], e.cave_b[j], e.cave_ra[j], e.cave_rb[j]);
+            let mid = add3(a, sub(b, a), 0.5);
+            e.deco.lime.push([mid[0], mid[1], mid[2], norm(sub(b, a)) * 0.5 + ra.max(rb) + 2.0]);
+            if n < 5 {
+                continue;           // 入口の近くは明るいふつうの洞窟
+            }
+            let lo = n.saturating_sub(3);
+            let hi = (n + 4).min(js.len());
+            let segs: Vec<(V3, V3, f64, f64)> = js[lo..hi].iter().map(|&q| (e.cave_a[q], e.cave_b[q], e.cave_ra[q], e.cave_rb[q])).collect();
+            let sd = sub(b, a);
+            if norm(sd) < 1e-6 {
+                continue;
+            }
+            for _ in 0..3 {
+                let r = sm.f();
+                let what = if r < 0.55 { 0 } else if r < 0.88 { 1 } else { 2 };
+                let t = sm.u(0.15, 0.85);
+                let m = add3(a, sd, t);
+                let rj = ra + (rb - ra) * t;
+                let u = unit(m);
+                let side = unit(cross(u, sd));
+                let x = sm.u(-0.6, 0.6) * rj;
+                if (what == 1 && x.abs() < 0.3 * rj) || (what == 2 && (x.abs() < 0.4 * rj || rj < 2.6)) {
+                    continue;          // 真ん中は通れるように空けておく
+                }
+                let mm = add3(m, side, x);
+                let (hu, hd) = (void_extent(mm, u, &segs), void_extent(mm, [-u[0], -u[1], -u[2]], &segs));
+                if hu + hd < 2.6 {
+                    continue;
+                }
+                push_drip(&mut e.deco, &mut sm, mm, u, hu, hd, what);
+            }
+        }
+    }
+    e.deco.kind = kind;
     index_caves(e);
     Ok(())
 }
@@ -1097,6 +1374,23 @@ pub struct EarthPlanet {
     rivers: f64,
     #[pyo3(get)]
     relief: f64,
+    /// 洞窟ごとの種類（0 ふつう・1 鍾乳洞・2 大空洞。A-40）
+    #[pyo3(get)]
+    cave_kind: Vec<i64>,
+    /// 鍾乳石（岩の円錐）[端 a 3, 端 b 3, 半径 a, 半径 b]
+    #[pyo3(get)]
+    cave_drips: Vec<[f64; 8]>,
+    /// 地底湖 [中心 3, 半径, 水面の半径]
+    #[pyo3(get)]
+    cave_lakes: Vec<[f64; 5]>,
+    /// 星鉱石のかたまり（洞窟のいちばん奥）[中心 3, 半径]
+    #[pyo3(get)]
+    cave_ores: Vec<[f64; 4]>,
+    /// 大空洞 [中心 3, 横の半径, 縦の半径, 床の深さ, 入口 3, トンネルの半径]（地下都市の場所。街の MOD）
+    #[pyo3(get)]
+    caverns: Vec<[f64; 10]>,
+    cave_halls: Vec<[f64; 6]>,
+    cave_lime: Vec<[f64; 4]>,
 }
 
 fn sup<'py>(s: &Bound<'py, EarthPlanet>) -> Bound<'py, Planet> {
@@ -1118,6 +1412,7 @@ impl EarthPlanet {
             cave_a: v3s(b.cave_a.bind(py))?, cave_b: v3s(b.cave_b.bind(py))?, cave_ra: g(&b.cave_ra)?, cave_rb: g(&b.cave_rb)?,
             cave_id: gi(&b.cave_id)?, ck: gi(&b.ck)?, cstart: gi(&b.cstart)?, cend: gi(&b.cend)?, ccap: gi(&b.ccap)?,
             range_dist: b.range_dist, range_w: b.range_w, range_h: b.range_h, feat_kind: b.feat_kind.clone(), feat: b.feat.clone(), rivers: b.rivers, relief: b.relief,
+            deco: Deco::default(),
         })
     }
     fn sample_v(slf: &Bound<'_, Self>, dirs: &[V3]) -> R<Vec<[f64; 2]>> {
@@ -1213,6 +1508,7 @@ impl EarthPlanet {
             ponds: vec![], cave_a: vec![], cave_b: vec![], cave_ra: vec![], cave_rb: vec![], cave_id: vec![],
             ck: vec![], cstart: vec![], cend: vec![], ccap: vec![], range_dist: 0.0, range_w: 0.0, range_h: 0.0, feat_kind: vec![], feat: vec![], rivers: d.dget2("rivers", 0.0)?.extract()?,
             relief: d.dget2("relief", 0.0)?.extract()?,
+            deco: Deco { drip_share: g("dripstone_caves", 0.25)?, cavern_share: g("cavern_caves", 0.06)?, ..Default::default() },
         };
         if let Ok(sr) = d.dget1("spawn_range") {
             if !sr.is_none() {
@@ -1277,6 +1573,8 @@ impl EarthPlanet {
             cave_ra: f1(e.cave_ra.clone())?, cave_rb: f1(e.cave_rb.clone())?, cave_id: i1(&e.cave_id)?,
             ck: i1(&e.ck)?, cstart: i1(&e.cstart)?, cend: i1(&e.cend)?, ccap: i1(&e.ccap)?, bare: py.None(),
             range_dist: e.range_dist, range_w: e.range_w, range_h: e.range_h, feat_kind: e.feat_kind.clone(), feat: e.feat.clone(), rivers: e.rivers, relief: e.relief,
+            cave_kind: e.deco.kind.clone(), cave_drips: e.deco.drips.clone(), cave_lakes: e.deco.lakes.clone(), cave_ores: e.deco.ores.clone(),
+            caverns: e.deco.caverns.clone(), cave_halls: e.deco.halls.clone(), cave_lime: e.deco.lime.clone(),
         };
         Ok(PyClassInitializer::from(base).add_subclass(me))
     }
@@ -1360,6 +1658,13 @@ impl EarthPlanet {
                 v[k] = v[k].max(crate::flood_depth(&fl, [dd[0] * rr, dd[1] * rr, dd[2] * rr]));
             }
         }
+        // 地底湖（A-40）
+        let lakes = slf.borrow().cave_lakes.clone();
+        if !lakes.is_empty() {
+            for (k, (dd, rr)) in d.iter().zip(&r).enumerate() {
+                v[k] = v[k].max(crate::flood_depth(&lakes, [dd[0] * rr, dd[1] * rr, dd[2] * rr]));
+            }
+        }
         let n = v.len();
         arr(slf.py(), v, &[n])
     }
@@ -1390,12 +1695,26 @@ impl EarthPlanet {
     fn _cave_res<'py>(slf: &Bound<'py, Self>) -> R<Bound<'py, PyAny>> {
         Planet::defn(&sup(slf)).dget1("cave_resource")
     }
+    /// 地形の PlanetShape に渡す洞窟の飾り（A-40）：(大空洞, 岩の円錐, 地底湖) の平らな並び
+    #[getter]
+    fn _cave_deco(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        (self.cave_halls.iter().flatten().copied().collect(), self.cave_drips.iter().flatten().copied().collect(),
+         self.cave_lakes.iter().flatten().copied().collect())
+    }
+    /// 惑星ローカルの点から radius 以内の大空洞の箱 [(lo, hi)]（洞窟の描画で、細かく作る所）
+    fn deco_boxes(&self, center_local: [f64; 3], radius: f64) -> Vec<([f64; 3], [f64; 3])> {
+        self.cave_halls.iter().filter(|h| norm(sub([h[0], h[1], h[2]], center_local)) < radius + h[3] + 2.0).map(|h| {
+            let m = h[3].max(h[4]) + 1.5;
+            ([h[0] - m, h[1] - m, h[2] - m], [h[0] + m, h[1] + m, h[2] + m])
+        }).collect()
+    }
     pub(crate) fn resource_at<'py>(slf: &Bound<'py, Self>, world_point: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {
         let res = Self::_cave_res(slf)?;
         if res.is_truthy()? {
             let q = sub(v3(world_point)?, Planet::ctr(&sup(slf))?);
             let lim: f64 = Planet::defn(&sup(slf)).dget2("cave_resource_dist", 3.0)?.extract()?;
-            if Self::cave_d(slf, &[q])?[0] < lim {
+            let near_ore = ore_w(&slf.borrow().cave_ores, q) > 0.3;
+            if near_ore && Self::cave_d(slf, &[q])?[0] < lim {
                 return Ok(res);
             }
         }
@@ -1418,11 +1737,36 @@ impl EarthPlanet {
         let q: Vec<V3> = pts.iter().map(|p| [p[0] * 1.1 + 5.0, p[1] * 1.1 + 5.0, p[2] * 1.1 + 5.0]).collect();
         let nz = fv(&core(py)?.call_method1("noise", (rows3(py, &q)?, seed + 77, 2))?)?;
         let cl = v3s(col)?;
+        // 点の箱に触れる星鉱石のかたまり・鍾乳洞だけ調べる
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for p in &pts {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let (ores, lime) = {
+            let b = slf.borrow();
+            (spheres_in(&b.cave_ores, lo, hi, 0.5), spheres_in(&b.cave_lime, lo, hi, 0.5))
+        };
+        let limestone = [0.74, 0.69, 0.58];
         let out: Vec<V3> = (0..pts.len()).map(|i| {
-            let near = 1.0 - ss(lim - 0.5, lim, d[i]);
-            let spots = ss(0.55, 0.6, nz[i]);
-            let w = near * (0.25 + 0.65 * spots);
-            [cl[i][0] * (1.0 - w) + c[0] * w, cl[i][1] * (1.0 - w) + c[1] * w, cl[i][2] * (1.0 - w) + c[2] * w]
+            let mut o = cl[i];
+            // 鍾乳洞の壁は明るい石灰岩の色
+            if !lime.is_empty() {
+                let lw = lime.iter().map(|s| 1.0 - ss(s[3] - 2.0, s[3], norm(sub(pts[i], [s[0], s[1], s[2]])))).fold(0.0, f64::max);
+                let lw = lw * (1.0 - ss(lim - 0.5, lim + 1.0, d[i])) * 0.8;
+                o = [o[0] * (1.0 - lw) + limestone[0] * lw, o[1] * (1.0 - lw) + limestone[1] * lw, o[2] * (1.0 - lw) + limestone[2] * lw];
+            }
+            if ores.is_empty() {
+                return o;
+            }
+            // 星鉱石：洞窟のいちばん奥にだけ、びっしりと
+            let near = (1.0 - ss(lim - 0.5, lim, d[i])) * ore_w(&ores, pts[i]);
+            let spots = ss(0.45, 0.55, nz[i]);
+            let w = near * (0.55 + 0.4 * spots);
+            [o[0] * (1.0 - w) + c[0] * w, o[1] * (1.0 - w) + c[1] * w, o[2] * (1.0 - w) + c[2] * w]
         }).collect();
         rows3(py, &out)
     }

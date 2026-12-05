@@ -178,6 +178,134 @@ pub struct Shape {
     bores: RwLock<Arc<Bores>>,
     bores_n: std::sync::atomic::AtomicUsize,
     bores_ver: std::sync::atomic::AtomicU64,
+    /// 洞窟の飾り（A-40：大空洞・鍾乳石・地底湖）。地球型の惑星を作ったときに一度だけ入れる
+    pub cave_deco: std::sync::OnceLock<CaveDeco>,
+}
+
+/// 洞窟の飾り（A-40）。
+/// - 大空洞（halls）：平らな床の、横に広い楕円体のくり抜き [中心 3, 横の半径, 縦の半径, 床の深さ（中心から下へ）]
+/// - 鍾乳石（drips）：くり抜きの中に残す岩の円錐（つらら石・石筍・石柱・星鉱石の結晶）[端 a 3, 端 b 3, a の半径, b の半径]
+/// - 地底湖（lakes）：[中心 3, 半径, 水面の半径（惑星の中心から）]。その球の中で水面より低い所が水（掘削跡の水と同じ式）
+#[derive(Default)]
+pub struct CaveDeco {
+    pub halls: Vec<[f64; 6]>,
+    pub drips: Vec<[f64; 8]>,
+    pub lakes: Vec<[f64; 5]>,
+    hidx: HashMap<(i64, i64, i64), Vec<u32>>,
+    didx: HashMap<(i64, i64, i64), Vec<u32>>,
+}
+const DECO_CELL: f64 = 8.0;
+
+fn deco_index(lo: [f64; 3], hi: [f64; 3], k: usize, idx: &mut HashMap<(i64, i64, i64), Vec<u32>>) {
+    let c = |x: f64| (x / DECO_CELL).floor() as i64;
+    for x in c(lo[0])..=c(hi[0]) {
+        for y in c(lo[1])..=c(hi[1]) {
+            for z in c(lo[2])..=c(hi[2]) {
+                idx.entry((x, y, z)).or_default().push(k as u32);
+            }
+        }
+    }
+}
+
+impl CaveDeco {
+    pub fn new(halls: Vec<[f64; 6]>, drips: Vec<[f64; 8]>, lakes: Vec<[f64; 5]>) -> Self {
+        let mut s = CaveDeco { halls, drips, lakes, ..Default::default() };
+        for (k, h) in s.halls.iter().enumerate() {
+            let m = h[3].max(h[4]) + MARGIN_DECO;
+            deco_index([h[0] - m, h[1] - m, h[2] - m], [h[0] + m, h[1] + m, h[2] + m], k, &mut s.hidx);
+        }
+        for (k, d) in s.drips.iter().enumerate() {
+            let m = d[6].max(d[7]) + MARGIN_DECO;
+            let lo = [d[0].min(d[3]) - m, d[1].min(d[4]) - m, d[2].min(d[5]) - m];
+            let hi = [d[0].max(d[3]) + m, d[1].max(d[4]) + m, d[2].max(d[5]) + m];
+            deco_index(lo, hi, k, &mut s.didx);
+        }
+        s
+    }
+    fn key(q: [f64; 3]) -> (i64, i64, i64) {
+        ((q[0] / DECO_CELL).floor() as i64, (q[1] / DECO_CELL).floor() as i64, (q[2] / DECO_CELL).floor() as i64)
+    }
+    /// 大空洞までの距離（中が負）と外向き
+    pub fn hall_dist(h: &[f64; 6], q: [f64; 3]) -> (f64, [f64; 3]) {
+        let c = [h[0], h[1], h[2]];
+        let cl = dot(c, c).sqrt().max(1e-9);
+        let u = [c[0] / cl, c[1] / cl, c[2] / cl];
+        let v = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
+        let y = dot(v, u);
+        let hv = [v[0] - u[0] * y, v[1] - u[1] * y, v[2] - u[2] * y];
+        let hl = dot(hv, hv).sqrt();
+        let (a, b) = (h[3], h[4]);
+        let k0 = ((hl / a).powi(2) + (y / b).powi(2)).sqrt();
+        let k1 = ((hl / (a * a)).powi(2) + (y / (b * b)).powi(2)).sqrt().max(1e-12);
+        let de = k0 * (k0 - 1.0) / k1;
+        let df = -h[5] - y;          // 床（中心から h[5] 下の平らな面）より下は岩
+        if df > de {
+            return (df, [-u[0], -u[1], -u[2]]);
+        }
+        let g = [hv[0] / (a * a) + u[0] * y / (b * b), hv[1] / (a * a) + u[1] * y / (b * b), hv[2] / (a * a) + u[2] * y / (b * b)];
+        let gl = dot(g, g).sqrt();
+        if gl < 1e-12 {
+            return (de, u);
+        }
+        (de, [g[0] / gl, g[1] / gl, g[2] / gl])
+    }
+    /// 岩の円錐までの距離（中が負）と外向き
+    pub fn drip_dist(d: &[f64; 8], q: [f64; 3]) -> (f64, [f64; 3]) {
+        let (a, b) = ([d[0], d[1], d[2]], [d[3], d[4], d[5]]);
+        let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let t = (dot([q[0] - a[0], q[1] - a[1], q[2] - a[2]], ab) / dot(ab, ab).max(1e-12)).clamp(0.0, 1.0);
+        let c = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+        let v = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
+        let l = dot(v, v).sqrt();
+        let li = l.max(1e-9);
+        (l - (d[6] + (d[7] - d[6]) * t), [v[0] / li, v[1] / li, v[2] / li])
+    }
+    /// 洞窟のくり抜きの距離 best に、大空洞を足し、鍾乳石の岩を残す
+    pub fn apply(&self, q: [f64; 3], mut best: (f64, [f64; 3])) -> (f64, [f64; 3]) {
+        let key = Self::key(q);
+        if let Some(ks) = self.hidx.get(&key) {
+            for &k in ks {
+                let h = Self::hall_dist(&self.halls[k as usize], q);
+                if h.0 < best.0 {
+                    best = h;
+                }
+            }
+        }
+        if best.0 < MARGIN_DECO {
+            if let Some(ks) = self.didx.get(&key) {
+                for &k in ks {
+                    let (s, g) = Self::drip_dist(&self.drips[k as usize], q);
+                    if -s > best.0 {
+                        best = (-s, [-g[0], -g[1], -g[2]]);
+                    }
+                }
+            }
+        }
+        best
+    }
+    /// 地底湖の水深（水の外は -1e9）
+    pub fn lake_depth(&self, q: [f64; 3]) -> f64 {
+        if self.lakes.is_empty() {
+            return -1e9;
+        }
+        crate::flood_depth(&self.lakes, q)
+    }
+}
+const MARGIN_DECO: f64 = 3.0;
+
+#[pyo3::pymethods]
+impl crate::PlanetShape {
+    /// 洞窟の飾りを入れる（A-40。平らな並び：大空洞 6 個ずつ・鍾乳石 8 個ずつ・地底湖 5 個ずつ）。2 回目からは何もしない
+    fn set_cave_deco(&self, halls: Vec<f64>, drips: Vec<f64>, lakes: Vec<f64>) -> bool {
+        let h = halls.chunks_exact(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
+        let d = drips.chunks_exact(8).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]).collect();
+        let l = lakes.chunks_exact(5).map(|c| [c[0], c[1], c[2], c[3], c[4]]).collect();
+        self.shape.cave_deco.set(CaveDeco::new(h, d, l)).is_ok()
+    }
+    /// 惑星ローカルの点の、地底湖の水深（水の外は -1e9）
+    fn cave_lake_depth(&self, q: Vec<[f64; 3]>) -> Vec<f64> {
+        q.into_iter().map(|x| self.shape.lake_depth(x)).collect()
+    }
 }
 
 /// くり抜きのカプセル（両端 a・b、半径 r）と、空間の格子（BORE_CELL m の升目 → カプセルの番号）
@@ -262,7 +390,15 @@ impl Shape {
                 paving: RwLock::new(crate::pave::PaveSet::default()), volcanoes: std::sync::OnceLock::new(),
                 uid: SHAPE_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 bores: RwLock::new(Arc::new(Bores::default())), bores_n: std::sync::atomic::AtomicUsize::new(0),
-                bores_ver: std::sync::atomic::AtomicU64::new(0) }
+                bores_ver: std::sync::atomic::AtomicU64::new(0), cave_deco: std::sync::OnceLock::new() }
+    }
+
+    /// 地底湖の水深（惑星ローカル。水の外は -1e9。A-40）
+    pub fn lake_depth(&self, q: [f64; 3]) -> f64 {
+        match self.cave_deco.get() {
+            Some(d) => d.lake_depth(q),
+            None => -1e9,
+        }
     }
 
     fn ang(&self, d: [f64; 3], r: [f64; 3]) -> f64 {
@@ -979,6 +1115,9 @@ impl Shape {
                     best = (d, [v[0] / li, v[1] / li, v[2] / li]);
                 }
             }
+        }
+        if let Some(dc) = self.cave_deco.get() {
+            best = dc.apply(q, best);
         }
         best
     }

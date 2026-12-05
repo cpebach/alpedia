@@ -132,6 +132,14 @@ def plan(city, rng_seed):
             V, org, rot, s, name = r
             out.append((cid, bl["bld"], V, city.x + R @ org, R @ rot, s, name))
             continue
+        if "under" in bl:             # 地下都市の家並み（A-40）
+            from . import undercity
+            r = undercity.realize(city, bl)
+            if r is None:
+                continue
+            V, org, rot, s, name = r
+            out.append((cid, bl["bld"], V, city.x + R @ org, R @ rot, s, name))
+            continue
         if "voxels" in bl:            # Kit で作った建物
             org = city.x + R @ np.asarray(bl["origin"], float)
             out.append((cid, bl["bld"], bl["voxels"], org, R @ np.asarray(bl["rot"], float), bl["size"], bl.get("name", "建物")))

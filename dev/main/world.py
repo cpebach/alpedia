@@ -27,7 +27,7 @@ DEFAULT_SETTINGS = {
     "full_rigid": True,
 }
 
-# 新しいワールドの天体：選んだ惑星＋月（ルナ）＋小惑星3つ。月・小惑星・洞窟のまわりでは星鉱石が採れる
+# 新しいワールドの天体：選んだ惑星＋月（ルナ）＋小惑星3つ。月・小惑星・洞窟のいちばん奥では星鉱石が採れる
 MOON = {"def": "luna", "position": [0, 0, 60000], "craters": []}
 ASTEROIDS = [
     {"def": "asteroid", "position": [78000, 22500, -45000], "craters": [], "override": {"name": "小惑星A", "seed": 21}},

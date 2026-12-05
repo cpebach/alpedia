@@ -692,6 +692,9 @@ class CityManager:
             # 崖の町（サントリーニ・クエンカのような。A-38）
             from . import cliffside
             self.cities += cliffside.generate(self, pl, pi, seed, spawn, used_names, _ground, _rng, City)
+            # 地下都市（洞窟の大空洞。A-40）
+            from . import undercity
+            self.cities += undercity.generate(self, pl, pi, seed, used_names, _rng, City)
             # 軌道上
             for oi in range(n_orbit):
                 orng = _rng("station", *seed, oi)

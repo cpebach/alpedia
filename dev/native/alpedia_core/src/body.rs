@@ -73,6 +73,7 @@ impl PlanetCtx {
         let ri = r.max(1e-9);
         let s = self.shape.sample([q[0] / ri, q[1] / ri, q[2] / ri]);
         let base = if s[1] > s[0] { s[1] - r } else { -1e9 };
+        let base = base.max(self.shape.lake_depth(q));       // 地底湖（A-40）
         if self.floods.is_empty() {
             base
         } else {
