@@ -51,7 +51,7 @@ class CityAddon(Addon):
     # マップ（A-27）：街・軌道都市・村などの集落。大都市圏の場所の街（metro・works）は大都市圏 MOD が出す
     # ------------------------------------------------------------------
     STYPE_KIND = {"village": "village", "farm": "farm", "port": "port", "mine": "mine", "industrial": "industrial",
-                  "residential": "residential"}
+                  "residential": "residential", "cliff": "village"}
 
     def map_places(self, world):
         if not self.cities.enabled:

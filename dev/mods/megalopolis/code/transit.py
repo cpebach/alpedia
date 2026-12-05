@@ -452,6 +452,10 @@ def _through(node, prev_d, next_d, R):
     t = next_d - prev_d
     t = P.unit(t - d * (t @ d))
     side = P.unit(np.cross(d, t))
+    # 駅は前後の町のある側に（反対側だと線路が町をぐるりと回る。A-38）
+    u = P.unit(prev_d - d * (prev_d @ d)) + P.unit(next_d - d * (next_d @ d))
+    if float(side @ u) < 0.0:
+        side = -side
     off = P.STATION_OFF if node["mega"] else node["r"] + TOWN_GAP
     return P.unit(d * R + side * off), t
 
@@ -486,7 +490,7 @@ def network(pl, grid, nodes, seed):
             return None
         return [p0] + ([g0] if g0 is not None else []) + [grid.D[k] for k in path[1:-1]] + ([g1] if g1 is not None else []) + [p1]
 
-    def build_route(seq, pts, tans, rename=None):
+    def build_route(seq, pts, tans, rename=None, bend_at=None):
         raw = []
         for i in range(len(seq) - 1):
             g0 = P.unit(pts[i] * R + tans[i] * STATION_GUIDE) if tans[i] is not None else None
@@ -509,6 +513,10 @@ def network(pl, grid, nodes, seed):
         T_ = np.diff(Pm, axis=0)
         T_ /= np.maximum(np.linalg.norm(T_, axis=1), 1e-9)[:, None]
         bend = np.degrees(np.arccos(np.clip(np.sum(T_[:-1] * T_[1:], 1), -1, 1)))
+        if bend_at is not None and len(bend):
+            # 2 本をつないだ路線：前からあった区間のカーブはそのまま。つないだ町の駅のまわりだけ調べる（A-38）
+            sb_ = float(S[int(np.argmax(D @ pts[bend_at]))])
+            bend = np.where(np.abs(S[1:-1] - sb_) < BEND_WINDOW, bend, 0.0) * (MAX_BEND / MERGE_BEND)
         if len(seq) > 2 and len(bend) and float(bend.max()) > MAX_BEND:
             sb = S[int(np.argmax(bend)) + 1]
             mids = range(1, len(seq) - 1)
@@ -615,7 +623,69 @@ def network(pl, grid, nodes, seed):
             out += [[k, j] for _, j in cands[:RETRY_TRIES]]
         return out
 
+    def add_used(r, seq):
+        S_ = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(r["P"], axis=0), axis=1))])
+        for st, ni in zip(r["stations"], seq):
+            k_ = min(int(np.searchsorted(S_, st["s"])), len(r["U"]) - 1)
+            used.setdefault(ni, []).append(np.asarray(r["U"][k_], float))
+
+    def merge_ends():
+        """同じ町で終わる路線が 2 本以上あれば、2 本ずつ 1 本の直通の路線にする（A-38：町に終点の駅が 2 つ並んでいた）。
+        まっすぐ続く組から試し、引けた（急なカーブ・ホームの重なりが無い）ときだけ置き換える。奇数なら 1 本は終点のまま"""
+        done = set()
+        while True:
+            ends = {}
+            for k, sq in enumerate(seqs):
+                ends.setdefault(sq[0], []).append((k, True))
+                ends.setdefault(sq[-1], []).append((k, False))
+            cands = []
+            for ni, lst in ends.items():
+                d = nodes[ni]["d"]
+
+                def tdir(o):
+                    v = nodes[o]["d"] - d * (nodes[o]["d"] @ d)
+                    return v / max(np.linalg.norm(v), 1e-12)
+                for i, (ka, sa) in enumerate(lst):
+                    for kb, sb in lst[i + 1:]:
+                        if ka == kb:
+                            continue
+                        A = seqs[ka][::-1] if sa else seqs[ka]           # ni で終わる
+                        B = seqs[kb] if sb else seqs[kb][::-1]           # ni から始まる
+                        if len(set(A + B[1:])) != len(A) + len(B) - 1 or tuple(A + B[1:]) in done:
+                            continue
+                        dv = float(tdir(A[-2]) @ tdir(B[1]))
+                        if dv > MERGE_DOT:
+                            continue                             # 2 本とも同じ向きから来る：直通にすると行って戻るだけ
+                        cands.append((dv, ni, ka, kb, A + B[1:]))
+            if not cands:
+                return
+            cands.sort(key=lambda c: c[0])
+            merged = False
+            for _, ni, ka, kb, seq in cands:
+                done.add(tuple(seq))
+                # ほかの路線の駅だけでホームの重なりを調べる
+                used.clear()
+                for k, (r_, sq) in enumerate(zip(routes, seqs)):
+                    if k not in (ka, kb):
+                        add_used(r_, sq)
+                pts, tans = stations_of(seq)
+                r = build_route(seq, pts, tans, bend_at=seq.index(ni))
+                if isinstance(r, dict) and overlaps(r, seq) is None:
+                    for k in sorted((ka, kb), reverse=True):
+                        routes.pop(k)
+                        seqs.pop(k)
+                    routes.append(r)
+                    seqs.append(seq)
+                    merged = True
+                    break
+            used.clear()
+            for r_, sq in zip(routes, seqs):
+                add_used(r_, sq)
+            if not merged:
+                return
+
     routes = []
+    seqs = []
     todo = _chains(nodes, _edges(nodes, grid, R))
     while True:
         if not todo:
@@ -647,15 +717,19 @@ def network(pl, grid, nodes, seed):
             shift.pop(ni, None)
         r["id"] = f"L{len(routes)}"
         routes.append(r)
-        S_ = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(r["P"], axis=0), axis=1))])
-        for st, ni in zip(r["stations"], seq):
-            k_ = min(int(np.searchsorted(S_, st["s"])), len(r["U"]) - 1)
-            used.setdefault(ni, []).append(np.asarray(r["U"][k_], float))
+        seqs.append(list(seq))
+        add_used(r, seq)
+    merge_ends()
+    for k, r in enumerate(routes):
+        r["id"] = f"L{k}"
     return routes
 
 
 STOP_END = 70.0            # 終点：線路の端から駅の真ん中まで（m）
 MAX_BEND = 6.0             # 路線の点ごとの向きの変わり（度）の上限。越えたら途中の駅で分ける
+BEND_WINDOW = 250.0        # 2 本をつないだ路線は、つないだ駅の前後この長さ（m）だけカーブを調べる（A-38）
+MERGE_BEND = 10.0          # そのカーブの上限（度。ふつうの MAX_BEND より少しゆるい）
+MERGE_DOT = 0.5            # 町から見た 2 本の向きの cos がこれより大きい（同じ向きから来る）組はつながない
 
 
 def frame_at(Pm, U, S, s_):

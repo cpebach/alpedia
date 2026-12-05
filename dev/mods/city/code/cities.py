@@ -689,6 +689,9 @@ class CityManager:
             # 街のほかの集落（村・畑・港・鉱山・工業地帯・住宅地。A-03）
             from . import settlements
             self.cities += settlements.generate(self, pl, pi, seed, spawn, used_names, _ground, _rng, City)
+            # 崖の町（サントリーニ・クエンカのような。A-38）
+            from . import cliffside
+            self.cities += cliffside.generate(self, pl, pi, seed, spawn, used_names, _ground, _rng, City)
             # 軌道上
             for oi in range(n_orbit):
                 orng = _rng("station", *seed, oi)

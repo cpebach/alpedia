@@ -187,10 +187,13 @@ class TestMegalopolis(CoreCase):
             self.assertEqual(nat.pave_at(plan.along(s["d"], s["F"], np.array([parks[0][0]]), np.array([parks[0][1]]), pl.radius))[0, 3], 0.0,
                              "公園は草地のまま")
         # 線路の横の道路
+        # 真ん中に近く、場所（街）から離れた所（2 本の路線を直通にすると、真ん中が途中の駅の街の中になることがある：A-38）
         ln = m.plan["lines"][0]
-        i = len(ln["P"]) // 2
+        offs = plan.unit(plan.offset_track(ln["P"], ln["U"], pave.ROAD_SIDE + 30.0))
+        far = lambda q: min(float(np.arccos(np.clip(s["d"] @ q, -1, 1))) * pl.radius - s["R"] for s in m.plan["sites"])
+        i = min((k for k in range(len(offs)) if far(offs[k]) > 150.0), key=lambda k: abs(k - len(offs) // 2))
         road = plan.unit(plan.offset_track(ln["P"], ln["U"], pave.ROAD_SIDE))[i:i + 1]
-        off = plan.unit(plan.offset_track(ln["P"], ln["U"], pave.ROAD_SIDE + 30.0))[i:i + 1]
+        off = offs[i:i + 1]
         self.assertGreater(nat.pave_at(road)[0, 3], 0.99)
         self.assertEqual(nat.pave_at(off)[0, 3], 0.0)
         # 地表の色（近く・遠景）にも出る
