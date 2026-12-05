@@ -36,8 +36,9 @@ def run_time(d):
 class Timeline:
     """1 つの路線の 1 周（往復）の時刻表"""
 
-    def __init__(self, stops):
+    def __init__(self, stops, same=()):
         self.stops = list(stops)               # 駅の s（線路の真ん中に沿った長さ）
+        self.same = set(same)                  # i：止まる所 i と i+1 は同じ駅（スイッチバックで折り返す。A-41）
         k = len(self.stops) - 1
         ev = []                                # (始まり, 長さ, 種類, …)
         t = 0.0
@@ -48,7 +49,12 @@ class Timeline:
             ev.append((t, dwell, "dwell", i, d))
             t += dwell
             j = i + d
-            tr, f = run_time(abs(self.stops[j] - self.stops[i]))
+            if min(i, j) in self.same:
+                # 折り返し：その場で向きを変える（線路の上では折り返した後の同じ所へ移るだけ）
+                sj = self.stops[j] - self.stops[i]
+                tr, f = 0.0, (lambda tt, sj=sj: (abs(sj), 0.0))
+            else:
+                tr, f = run_time(abs(self.stops[j] - self.stops[i]))
             ev.append((t, tr, "run", i, d, j, f))
             t += tr
         self.ev = ev

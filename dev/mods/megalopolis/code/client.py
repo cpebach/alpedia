@@ -140,7 +140,9 @@ class MegaClient(ClientAddon):
             V[:, 9] = 1.0
             V[:, 10:12] = 0.02
             vs.append(V)
-            i = base + np.arange(n - 1)[:, None] * 2
+            ks = ln.get("kinds") or []
+            keep = np.array([k != "shared" for k in ks] + [True] * max(0, n - 1 - len(ks)))[:n - 1]
+            i = base + np.arange(n - 1)[keep][:, None] * 2
             ts.append((i + np.array([[0, 1, 3, 0, 3, 2]])).reshape(-1, 3))
             base += 2 * n
         self.track_mesh = DynamicMesh(self.root, "mega_tracks")

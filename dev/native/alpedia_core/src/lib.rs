@@ -2021,10 +2021,12 @@ fn pairs_within<'py>(py: Python<'py>, pts: RoF<'py>, r: f64) -> PyResult<(Bound<
 /// 1 歩（16 方向）の重み：長さ × extra ＋ climb × 上り下り ＋ steep × （上り下り − grade × 長さ）（正の所だけ）。
 /// 見込み：greed × (max(まっすぐの長さ, 残りの高さ ÷ grade) ＋ climb × 残りの高さ)。届かなければ空
 #[pyfunction]
-#[pyo3(signature = (h, extra, nu, nv, sp, s, t, climb, steep, grade, greed))]
+/// reach：長い 1 歩（およそ reach マス。32 方向くらい）も使う（短い歩みを混ぜても 1 歩ごとに坂を越えると重いので、
+/// 斜面を斜めに下る道を長い歩みで表す。A-41）。earth：1 歩の真ん中の地面が両端を結ぶ線から earth m ずれると長さの重みが 2 倍（尾根越え・谷渡り）
+#[pyo3(signature = (h, extra, nu, nv, sp, s, t, climb, steep, grade, greed, reach=0, earth=0.0))]
 #[allow(clippy::too_many_arguments)]
 fn grade_path<'py>(py: Python<'py>, h: RoF<'py>, extra: RoF<'py>, nu: usize, nv: usize, sp: f64, s: usize, t: usize,
-                   climb: f64, steep: f64, grade: f64, greed: f64) -> PyResult<Vec<i64>> {
+                   climb: f64, steep: f64, grade: f64, greed: f64, reach: i64, earth: f64) -> PyResult<Vec<i64>> {
     let hh = ro(&h, "h")?;
     let ex = ro(&extra, "extra")?;
     let n = nu * nv;
@@ -2043,8 +2045,20 @@ fn grade_path<'py>(py: Python<'py>, h: RoF<'py>, extra: RoF<'py>, nu: usize, nv:
         impl Ord for Q {
             fn cmp(&self, o: &Self) -> Ordering { o.0.partial_cmp(&self.0).unwrap_or(Ordering::Equal) }
         }
-        const MV: [(i64, i64); 16] = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1),
+        let mut mv: Vec<(i64, i64)> = vec![(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1),
             (2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1), (-1, -2), (1, -2), (2, -1)];
+        if reach >= 3 {
+            let r = reach as f64;
+            for di in -reach..=reach {
+                for dj in -reach..=reach {
+                    let l = ((di * di + dj * dj) as f64).sqrt();
+                    if (l - r).abs() <= 0.5 && gcd(di.abs(), dj.abs()) == 1 {
+                        mv.push((di, dj));
+                    }
+                }
+            }
+        }
+        fn gcd(a: i64, b: i64) -> i64 { if b == 0 { a } else { gcd(b, a % b) } }
         let (ti, tj) = ((t / nv) as f64, (t % nv) as f64);
         let ht = hh[t];
         let est = |k: usize| {
@@ -2067,7 +2081,7 @@ fn grade_path<'py>(py: Python<'py>, h: RoF<'py>, extra: RoF<'py>, nu: usize, nv:
             }
             done[k] = true;
             let (i, j) = ((k / nv) as i64, (k % nv) as i64);
-            for (di, dj) in MV {
+            for &(di, dj) in &mv {
                 let (a, b) = (i + di, j + dj);
                 if a < 0 || b < 0 || a >= nu as i64 || b >= nv as i64 {
                     continue;
@@ -2076,6 +2090,15 @@ fn grade_path<'py>(py: Python<'py>, h: RoF<'py>, extra: RoF<'py>, nu: usize, nv:
                 let l = sp * ((di * di + dj * dj) as f64).sqrt();
                 let dh = (hh[q] - hh[k]).abs();
                 let mut c = l * ex[q] + climb * dh;
+                if earth > 0.0 && (di.abs() > 1 || dj.abs() > 1) {
+                    // 1 歩の途中の地面（1/4・1/2・3/4 の所）が両端を結ぶ線からずれる量
+                    let mut dev = 0.0;
+                    for f in [0.25, 0.5, 0.75] {
+                        let (mi, mj) = ((i as f64 + di as f64 * f).round() as usize, (j as f64 + dj as f64 * f).round() as usize);
+                        dev += (hh[mi * nv + mj] - (hh[k] * (1.0 - f) + hh[q] * f)).abs();
+                    }
+                    c += l * dev / 3.0 / earth;
+                }
                 let over = dh - grade * l;
                 if over > 0.0 {
                     c += steep * over;

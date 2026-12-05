@@ -115,7 +115,7 @@ class TestMegalopolis(CoreCase):
         for k in ("tokyo", "newyork", "industrial"):
             self.assertIn(k, kinds)
         self.assertGreater(len(m.plan["buildings"]), 1000)
-        self.assertGreaterEqual(len(m.plan["lines"]), 3)
+        self.assertGreaterEqual(len(m.plan["lines"]), 2)       # 3 本のうち 2 本はスイッチバックで 1 本になることがある（A-41）
         # 場所はみなつながっている
         conn = {m.plan["sites"][0]["id"]}
         for _ in range(5):
@@ -154,8 +154,12 @@ class TestMegalopolis(CoreCase):
                     carved.append(pl.center + ln["P"][i] + ln["U"][i] * 1.8)
             T = np.diff(ln["P"], axis=0)
             T /= np.linalg.norm(T, axis=1)[:, None]
-            bends += np.degrees(np.arccos(np.clip(np.sum(T[:-1] * T[1:], 1), -1, 1))).tolist()
-        self.assertLess(max(bends), 6.0, "急なカーブが無い")
+            bd = np.degrees(np.arccos(np.clip(np.sum(T[:-1] * T[1:], 1), -1, 1)))
+            for c in ln.get("switchback", []):
+                bd[max(c - 2, 0):c + 1] = 0.0                    # スイッチバックの折り返し（その場で向きを変える。A-41）
+            bends += bd.tolist()
+        # 2 本をつないだ町のまわり・スイッチバックの渡り線だけは少し急（MERGE_BEND まで）
+        self.assertLess(max(bends), transit.MERGE_BEND + 0.5, "急なカーブが無い")
         self.assertGreater(max(bends), 0.3, "まっすぐではなく地形に合わせて曲がる")
         if carved:
             d = np.asarray(pl.sdf(np.array(carved)))
@@ -385,8 +389,8 @@ class TestMegaLife(CoreCase):
         for ln in L:
             S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(ln["P"], axis=0), axis=1))])
             for s_ in ln["stations"]:
-                if not s_["underground"]:
-                    continue
+                if not s_["underground"] or s_.get("alias"):
+                    continue                             # alias：スイッチバックで折り返した後の同じ駅（建てない）
                 p, t, u, r = transit.frame_at(ln["P"], ln["U"], S, s_["s"])
                 for x in (-6.0, 6.0):
                     self.assertGreater(float(pl.sdf((pl.center + p + r * x + u * 2.0)[None])[0]), 0.0, "ホームの上は空いている")

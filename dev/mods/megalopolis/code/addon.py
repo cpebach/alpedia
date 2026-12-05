@@ -141,7 +141,8 @@ class MegaAddon(Addon):
                 tr = ra.add_track(key, pl, P, ln["U"], ln["name"]) if ra is not None else None
                 trs.append(tr if tr is not None else Track(key, pl, P, ln["U"], ln["name"]))
             Lc = float(np.sum(np.linalg.norm(np.diff(ln["P"], axis=0), axis=1)))
-            tl = trains.Timeline([st["s"] for st in ln["stations"]])
+            tl = trains.Timeline([st["s"] for st in ln["stations"]],
+                                 [k for k, st in enumerate(ln["stations"]) if st.get("reverse")])
             self.route_tracks.append((trs[0], trs[1], tl, Lc))
             n = trains.trains_for(Lc)
             for k in range(n):
@@ -224,6 +225,8 @@ class MegaAddon(Addon):
             ks = ln.get("kinds") or ["ground"] * (len(P) - 1)
             for i in range(len(P) - 1):
                 k = ks[i]
+                if k == "shared":
+                    continue                     # スイッチバックで来た線路を戻る所（もう作ってある。A-41）
                 pier = float(np.linalg.norm(P[i]) - g[i]) - build.RAIL_TOP if k not in ("cut", "tunnel") else 0.0
                 portal = (k == "tunnel" and (i == 0 or ks[i - 1] != "tunnel"),
                           k == "tunnel" and (i == len(ks) - 1 or ks[i + 1] != "tunnel"))
@@ -234,6 +237,8 @@ class MegaAddon(Addon):
             S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
             li = self.plan["lines"].index(ln)
             for si, st in enumerate(ln["stations"]):
+                if st.get("alias"):
+                    continue                     # 折り返した後の同じ駅（建物は 1 つ）
                 p, T, u, r = transit.frame_at(P, U, S, st["s"])
                 big = (st["node"] in self.sites and self.sites[st["node"]]["kind"] in ("tokyo", "newyork")
                        and not st["underground"])                                            # 都心の駅は駅ビル
@@ -294,6 +299,8 @@ class MegaAddon(Addon):
                 sts = sorted(ln.get("stations", []), key=lambda st: st["s"])
                 for k in range(len(sts) - 1):
                     a, b = sts[k], sts[k + 1]
+                    if a["node"] == b["node"]:
+                        continue                 # スイッチバックの折り返し
                     i0 = max(int(np.searchsorted(S, a["s"])) - 1, 0)
                     i1 = min(int(np.searchsorted(S, b["s"])) + 1, len(P))
                     pts = P[i0:i1]

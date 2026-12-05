@@ -82,7 +82,7 @@ def apply(pl, mplan, seed):
         hi = np.linalg.norm(np.asarray(ln["P"], float), axis=1) - np.asarray(ln["ground"], float) > ROAD_UNDER
         run, part = [], 0
         for i, k in enumerate(ks + ["end"]):
-            if k in ("tunnel", "bridge", "end") or (k == "viaduct" and (hi[i] or hi[min(i + 1, len(hi) - 1)])):
+            if k in ("tunnel", "bridge", "end", "shared") or (k == "viaduct" and (hi[i] or hi[min(i + 1, len(hi) - 1)])):
                 if len(run) >= 2:
                     nat.set_pave_strip(f"mega:road:{ln['id']}:{part}", Pr[run[0]:run[-1] + 2], ROAD_HALF, ROAD_EDGE, ASPHALT[0])
                     part += 1
