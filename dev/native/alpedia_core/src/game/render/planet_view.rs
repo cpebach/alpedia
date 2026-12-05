@@ -137,6 +137,10 @@ impl PlanetView {
         *p = [0.0; 10];
         out
     }
+    /// 遠景の区画の数（調べる用）：(覚えている区画, 選んだ区画, 外側の区画, 内側の区画, 作った区画の累計, 足りない区画)
+    pub(crate) fn lod_stats(slf: &Bound<'_, Self>) -> (usize, usize, usize, usize, u64, usize) {
+        match slf.borrow().lod.as_ref() { Some(l) => l.stats(), None => (0, 0, 0, 0, 0, 0) }
+    }
     /// 遠景の細かさの範囲（区画の大きさ × k より近ければ分ける。基準は planet_lod::SPLIT_K。A-34）
     pub(crate) fn set_split(slf: &Bound<'_, Self>, k: f64) {
         if let Some(l) = slf.borrow_mut().lod.as_mut() {

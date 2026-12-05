@@ -82,6 +82,10 @@ pub struct Lod {
     since: u32,
     /// 区画の大きさ × この距離より近ければ分ける（SPLIT_K が基準。大きいほど遠くまで細かい）
     pub split_k: f64,
+    /// 調べる用：作った区画の累計・前のフレームに選んだ区画の数・足りない区画の数
+    built: u64,
+    n_sel: usize,
+    n_missing: usize,
 }
 
 /// 面 f の (a, b)（-1〜1）の向き（tan で角度を均等に）
@@ -103,6 +107,11 @@ fn node_range(k: Key) -> (f64, f64, f64) {
 }
 
 impl Lod {
+    /// 調べる用：(覚えている区画, 選んだ区画, 外側の区画, 内側の区画, 作った区画の累計, 足りない区画)
+    pub fn stats(&self) -> (usize, usize, usize, usize, u64, usize) {
+        (self.chunks.len(), self.n_sel, self.outer.len(), self.inner.len(), self.built, self.n_missing)
+    }
+
     pub fn new(radius: f64) -> Self {
         let face = std::f64::consts::FRAC_PI_2 * radius;
         let mut ml = 0u8;
@@ -148,6 +157,7 @@ impl Lod {
             let cc: Vec<[f64; 3]> = (0..per).map(|q| col.r3(n * per + q)).collect();
             let ch = self.build(py, k, dirs, rr, &cc)?;
             self.chunks.insert(k, Arc::new(ch));
+            self.built += 1;
         }
         Ok(())
     }
@@ -264,18 +274,28 @@ impl Lod {
         // 近い区画から、1 フレームに BATCH 個まで
         missing.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let pending = !missing.is_empty();
+        self.n_missing = missing.len();
+        self.n_sel = out.len();
         let want: Vec<Key> = missing.iter().take(BATCH).map(|x| x.1).collect();
         self.build_many(planet, &want)?;
         out.sort_unstable();
         Ok((out, pending))
     }
 
-    /// 遠くなった区画を忘れる（作り直せるので、数が多いときだけ）
+    /// 遠くなった区画を忘れる（作り直せるので、数が多いときだけ）。
+    /// 描いている区画の子（4 つそろうまで親を描くので、作り終わった子は選ばれていない）も残す。
+    /// 前は子を消していたので、細かい地形の範囲を広げて区画が 1500 を超えると、作った子を消しては作り直し続け、
+    /// 止まっていても遠景が細かくなったり粗くなったりした（A-37）
     fn trim(&mut self, keep: &[Key]) {
-        if self.chunks.len() < 1500 {
+        let mut ks: HashSet<Key> = keep.iter().copied().collect();
+        for k in keep {
+            for c in 0..4u32 {
+                ks.insert((k.0, k.1 + 1, k.2 * 2 + c / 2, k.3 * 2 + c % 2));
+            }
+        }
+        if self.chunks.len() < 1500.max(ks.len() * 2) {
             return;
         }
-        let ks: HashSet<Key> = keep.iter().copied().collect();
         self.chunks.retain(|k, _| k.1 <= 2 || ks.contains(k));
     }
 
