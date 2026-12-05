@@ -12,6 +12,7 @@ PATCH = 4                   # 色むらの大きさ（マスの数）
 ROAD_SIDE = 15.0            # 道路：線路の真ん中から道路の真ん中まで（m）
 ROAD_HALF = 5.5             # 道路の幅の半分（m。片側 2 車線）
 ROAD_EDGE = 2.0
+ACCESS_HALF = 2.5           # 駅から町までの道の幅の半分（m。A-39）
 ROAD_UNDER = 6.0            # 高架でレールが地面からこれより高い所の下には道路を塗らない（m。A-27）
 ASPHALT = [(0.19, 0.19, 0.205), (0.215, 0.215, 0.23), (0.17, 0.17, 0.185)]
 CONCRETE = [(0.50, 0.50, 0.49), (0.46, 0.46, 0.45)]
@@ -88,5 +89,21 @@ def apply(pl, mplan, seed):
                 run = []
             else:
                 run.append(i)
+    # 駅から町の縁までの道（A-39）。水の上は塗らない
+    for k, ac in enumerate(mplan.get("access") or []):
+        D = np.asarray(ac["P"], float)
+        if len(D) < 2:
+            continue
+        g, w = plan.ground(pl, D)
+        dry = (w <= g + 0.2).tolist() + [False]
+        run, part = [], 0
+        for i, ok in enumerate(dry):
+            if ok:
+                run.append(i)
+            else:
+                if len(run) >= 2:
+                    nat.set_pave_strip(f"mega:access:{k}:{part}", np.ascontiguousarray(D[run[0]:run[-1] + 1]), ACCESS_HALF, ROAD_EDGE, ASPHALT[1])
+                    part += 1
+                run = []
     pl.version += 1                                    # 草木・地表を描き直させる
     return True

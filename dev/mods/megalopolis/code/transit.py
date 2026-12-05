@@ -25,9 +25,12 @@ TOWN_COST = 25.0           # ほかの街の中を通る道の重み
 CLIMB_COST = 22.0          # 1 m 上り下りするごとに足す長さ（m）
 WATER_COST = 6.0           # 水の上を渡る道の重み（橋）
 SMOOTH_ITERS = 80          # 道をなめらかにする回数（多いほどカーブがゆるい）
+VIADUCT_MAX = 50.0         # 線路が地面（水面）からこれより高くなる線は作らない（A-39：高さ 400 m の高架ができていた）
 MAX_DEPTH = 260.0          # これより深い所を通るトンネルは作らない（線を引かない）
 EDGE_SAMPLES = (0.5,)      # 格子の辺の途中で地面を調べる所（A-35。真ん中だけ：尾根越え・谷渡りは分かる。点を増やすと読み込みが遅い）
 EARTH_SCALE = 14.0         # 辺の真ん中の地面が、両端を結ぶ線からこれだけ（m）ずれると、その辺の長さの重みが 2 倍（盛り土・切り土・高架・トンネル）
+STEEP_COST = 150.0         # 坂の上限を越える上り下り 1 m ごとに足す長さ（m）（A-39：山の上の町から谷へまっすぐ下りて、高さ 400 m の高架になっていた）
+GRADE_SLACK = 1.3          # 格子の辺の上り下りが（坂の上限 × 長さ）のこの倍までは高くしない（辺の途中でならせる分）
 ALT_COST = 1.0 / 500.0     # 標高 1 m ごとに足す長さの割合（低い所ほど安い：谷・海沿いを通る）
 
 # 区間の種類
@@ -276,6 +279,8 @@ def profile(pl, D):
     sm = np.asarray(v)
     if float(np.max(h - sm)) > MAX_DEPTH:
         return None
+    if float(np.max(sm - np.maximum(h, np.where(wet, wl, h)))) > VIADUCT_MAX:
+        return None                                    # 坂の上限で下りきれず、高すぎる高架になる（A-39）。山の上の町は駅をふもとへ
     return D * (R + sm)[:, None], g, w
 
 
@@ -479,7 +484,12 @@ def network(pl, grid, nodes, seed):
 
         def cost(i, j, L, e):
             # 建設費（A-35）：長さ × (1 + 盛り土・切り土 + 標高) ＋ 上り下り ＋ 水（橋）＋ ほかの街の中
-            c = L * (1.0 + earth_l[e] / EARTH_SCALE + ALT_COST * max(0.5 * (hl[i] + hl[j]), 0.0)) + CLIMB_COST * abs(hl[j] - hl[i])
+            dh = abs(hl[j] - hl[i])
+            c = L * (1.0 + earth_l[e] / EARTH_SCALE + ALT_COST * max(0.5 * (hl[i] + hl[j]), 0.0)) + CLIMB_COST * dh
+            # 坂の上限より急な辺（線路が地面から離れて高い高架・深いトンネルになる）はとても高く：遠回りでも斜面を少しずつ下る（A-39）
+            ex = dh - P.GRADE * L * GRADE_SLACK
+            if ex > 0.0:
+                c += STEEP_COST * ex
             if wl_[j] or wl_[i] or wm_[e]:
                 c += L * WATER_COST
             if in_town_l[j] and j not in own:
@@ -740,6 +750,55 @@ def frame_at(Pm, U, S, s_):
     t = P.unit(Pm[i + 1] - Pm[i])
     u = P.unit(U[i] - t * (U[i] @ t))
     return p, t, u, np.cross(u, t)
+
+
+ACCESS_MIN = 40.0          # 駅の出口から町の縁までこれより離れていれば、駅までの道を作る（m。A-39）
+ACCESS_GRID = 500.0        # これより遠ければ、格子の上で上り下りの少ない道を探す（近ければまっすぐ）
+ACCESS_STEP = 6.0          # 駅までの道の点の間隔（m）
+ACCESS_OUT = 11.0          # 道の始まり：線路の真ん中から町の側へ（m。ホームの外）
+
+
+def access_roads(pl, grid, nodes, lines):
+    """駅から町の縁までの道：[{node, line, P（向きの並び）}]（A-39：駅が町から離れていると、駅の入口が分かりにくかった）"""
+    R = grid.R
+    by = {n["id"]: n for n in nodes}
+    hl, wl_ = grid.h_l, grid.water_l
+    out = []
+    for ln in lines:
+        S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(ln["P"], axis=0), axis=1))])
+        for st in ln["stations"]:
+            n = by.get(st["node"])
+            if n is None:
+                continue
+            p, t, u, right = frame_at(ln["P"], ln["U"], S, st["s"])
+            pd = P.unit(p)
+            side = 1.0 if float(right @ (n["d"] - pd)) >= 0.0 else -1.0
+            a = P.unit(p + right * side * ACCESS_OUT)
+            # 町の縁（町の真ん中から駅の方へ半径の所）
+            v = a - n["d"] * (a @ n["d"])
+            if np.linalg.norm(v) < 1e-12:
+                continue
+            v = P.unit(v)
+            ang = n["r"] / R
+            b = P.unit(n["d"] * np.cos(ang) + v * np.sin(ang))
+            gap = float(np.arccos(np.clip(a @ n["d"], -1, 1))) * R - n["r"]
+            if gap < ACCESS_MIN:
+                continue
+            pts = [a, b]
+            if gap > ACCESS_GRID:
+                s_, t_ = grid.nearest(a), grid.nearest(b)
+
+                def cost(i, j, L, e):
+                    c = L + 10.0 * abs(hl[j] - hl[i])
+                    if wl_[j] or wl_[i]:
+                        c += 50.0 * L
+                    return c
+                path = grid.astar(s_, t_, cost)
+                if path is not None:
+                    pts = [a] + [grid.D[k] for k in path[1:-1]] + [b]
+            D = smooth_path(pts, R, ACCESS_STEP, iters=20) if len(pts) > 2 else _densify(np.array(pts), R, ACCESS_STEP)
+            out.append({"node": n["id"], "line": ln.get("id"), "P": np.asarray(D, float)})
+    return out
 
 
 def _underground(pl, st, Pm, U, S):

@@ -6,6 +6,11 @@ use crate::game::player::{ply, Player};
 use super::*;
 use crate::game::construct::{con, Construct};
 
+/// 出現地点：まわりの地面のいちばん高い所からこの高さ（m）の空中
+const SPAWN_AIR: f64 = 60.0;
+/// 出現地点のまわりの地面を調べる半径（m）
+const SPAWN_LOOK: f64 = 30.0;
+
 #[pymethods]
 impl World {
     /// プレイヤーの見た目の定義。無ければ（MOD を外したなど）宇宙飛行士
@@ -113,9 +118,24 @@ impl World {
             return Ok(a1(py, [0.0; 3]));
         }
         let p = pls.get_item(0)?;
-        let r: f64 = p.call_method1("surface_radius", (arr(py, vec![0.0, 1.0, 0.0], &[1, 3])?,))?.get_item(0)?.extract()?;
+        // 北極のまわり（SPAWN_LOOK m）の地面のいちばん高い所から SPAWN_AIR m 上の空中に出す（A-39：深い地中の穴に出ることがあった）
+        let rad: f64 = p.getattr("radius")?.extract()?;
+        let a = SPAWN_LOOK / rad.max(1.0);
+        let mut dv = vec![0.0, 1.0, 0.0];
+        for k in 0..12 {
+            let t = k as f64 * std::f64::consts::TAU / 12.0;
+            for f in [0.5, 1.0] {
+                dv.extend_from_slice(&[(a * f).sin() * t.cos(), (a * f).cos(), (a * f).sin() * t.sin()]);
+            }
+        }
+        let n = dv.len() / 3;
+        let rs = p.call_method1("surface_radius", (arr(py, dv, &[n, 3])?,))?;
+        let mut r = f64::MIN;
+        for x in rs.iter()? {
+            r = r.max(x?.extract::<f64>()?);
+        }
         let c = v3(&p.getattr("center")?)?;
-        Ok(a1(py, [c[0], c[1] + (r + 2.0), c[2]]))
+        Ok(a1(py, [c[0], c[1] + (r + SPAWN_AIR), c[2]]))
     }
 
     /// 保存する中身（ファイル名 → JSON）。保存と、マルチプレイの参加者へ送るのに使う。

@@ -294,6 +294,7 @@ def generate(pl, seed, avoid=(), towns=()):
     grid = transit.Grid(pl)
     nodes = transit.nodes_of(pl, sites, towns)
     lines = transit.network(pl, grid, nodes, seed)
+    access = transit.access_roads(pl, grid, nodes, lines)
     port_list = transit.ports(pl, grid, nodes, towns) if getattr(pl, "has_water", True) else []
     ferry_list = transit.ferries(pl, grid, port_list)
     # 建物の向き・地面
@@ -325,7 +326,7 @@ def generate(pl, seed, avoid=(), towns=()):
                 b["g"] = float(gg)
                 out.append(b)
         buildings = out
-    return {"sites": sites, "buildings": buildings, "lines": lines, "ports": port_list, "ferries": ferry_list}
+    return {"sites": sites, "buildings": buildings, "lines": lines, "ports": port_list, "ferries": ferry_list, "access": access}
 
 
 SPIKE = 4.0          # 足もとの地面がいちばん低い所よりこれ以上高ければ、柱・岩が建物を貫く（m）

@@ -236,6 +236,11 @@ def _grow(pl, ground_fn, site, rng):
             lo = np.minimum(lo, sub)
             wet |= W[a:a + 2 * nl:2, b:b + 2 * nl:2][:nl, :nl]
     hc = H[1:2 * nl:2, 1:2 * nl:2][:nl, :nl]
+    # 区画の坂の向き（区画の中の +x・+z へ上る高さ m）：階段の向きに使う
+    gx = (H[2:2 * nl + 1:2, 0:2 * nl:2][:nl, :nl] + H[2:2 * nl + 1:2, 2:2 * nl + 1:2][:nl, :nl]
+          - H[0:2 * nl:2, 0:2 * nl:2][:nl, :nl] - H[0:2 * nl:2, 2:2 * nl + 1:2][:nl, :nl]) / 2
+    gz = (H[0:2 * nl:2, 2:2 * nl + 1:2][:nl, :nl] + H[2:2 * nl + 1:2, 2:2 * nl + 1:2][:nl, :nl]
+          - H[0:2 * nl:2, 0:2 * nl:2][:nl, :nl] - H[2:2 * nl + 1:2, 0:2 * nl:2][:nl, :nl]) / 2
     c0 = nl // 2
     noise = rng.uniform(0.0, 1.0, (nl, nl))
     # 崖っぷち：外向き（+J）3 区画以内に 8 m 以上低い所がある
@@ -253,7 +258,8 @@ def _grow(pl, ground_fn, site, rng):
         cst, i, j = heapq.heappop(heap)
         if (i, j) in grown:
             continue
-        grown[(i, j)] = {"h": float(hc[i, j]), "hi": float(hi[i, j]), "lo": float(lo[i, j]), "edge": bool(edge[i, j])}
+        grown[(i, j)] = {"h": float(hc[i, j]), "hi": float(hi[i, j]), "lo": float(lo[i, j]), "edge": bool(edge[i, j]),
+                         "gx": float(gx[i, j]), "gz": float(gz[i, j])}
         for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             a, b = i + di, j + dj
             if not (0 <= a < nl and 0 <= b < nl) or (a, b) in grown:
@@ -329,17 +335,18 @@ def _paths(city, pl, F, r0, grown, role, style):
         lz = (j + 0.5) * LOT - HALF
         dh = v["hi"] - v["lo"]
         n = int(np.clip(np.ceil(dh / 0.45), 1, 10))
-        # 段は坂を下る向き（外向き +z をふつうの下り坂とみなし、上の縁から下の縁へ）
+        # 段は区画の坂を上る向きに並べる（上る側の縁がいちばん高い段。A-39：外向きを下り坂と決めていて、逆向きの階段があった）
+        along_x = abs(v["gx"]) > abs(v["gz"])
+        up_s = 1.0 if (v["gx"] if along_x else v["gz"]) >= 0.0 else -1.0
         for s in range(n):
-            t0 = s / n
-            top = v["hi"] - dh * t0
-            zc = lz + LOT * (-0.5 + (s + 0.5) / n)
-            p = city.x + F[0] * lx + F[2] * zc
+            top = v["hi"] - dh * s / n
+            u = up_s * LOT * (0.5 - (s + 0.5) / n)        # 区画の真ん中から、上る向きへの位置
+            p = city.x + F[0] * (lx + (u if along_x else 0.0)) + F[2] * (lz + (0.0 if along_x else u))
             dd = (p - pc) / np.linalg.norm(p - pc)
             bot = max(v["lo"] - 0.6, top - dh / n - 1.2)    # 段の板（崖の面で縁まで埋めると白い刃のようになる）
             mid = (top + bot) / 2
-            city.add(pc + dd * (r0 + mid) - city.x, F, (LOT / 2 + 0.05, (top - bot) / 2, LOT / n / 2 + 0.05),
-                     col * (1.0 if rl != "stair" else 0.94), None, True, -1, "ground")
+            e_ = (LOT / n / 2 + 0.05, (top - bot) / 2, LOT / 2 + 0.05) if along_x else (LOT / 2 + 0.05, (top - bot) / 2, LOT / n / 2 + 0.05)
+            city.add(pc + dd * (r0 + mid) - city.x, F, e_, col * (1.0 if rl != "stair" else 0.94), None, True, -1, "ground")
 
 
 def _house_voxels(k, ox, oz, base, low, stories, wall, rng, style, door_side, balcony, church):
