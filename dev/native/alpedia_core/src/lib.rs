@@ -737,9 +737,9 @@ impl PlanetShape {
     fn has_bores(&self) -> bool {
         self.shape.has_bores()
     }
-    /// 惑星ローカルの点 c から radius 以内のくり抜きの箱 [(lo, hi)]
-    fn bore_boxes(&self, c: [f64; 3], radius: f64) -> Vec<([f64; 3], [f64; 3])> {
-        self.shape.bore_boxes(c, radius)
+    /// 惑星ローカルの点 c から radius 以内のくり抜き [(a, b, 半径)]
+    fn bore_caps(&self, c: [f64; 3], radius: f64) -> Vec<([f64; 3], [f64; 3], f64)> {
+        self.shape.bore_caps(c, radius)
     }
 
     /// 惑星ローカル座標 (N,3) → (洞窟までの距離 (N,), 向き (N,3))

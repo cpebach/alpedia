@@ -1,4 +1,4 @@
-"""街の画面：取引（商人）・部屋の売買と賃貸（不動産屋）・収納箱。閉じるボタン（または Esc）で閉じる。"""
+"""街の画面：取引（商人）・部屋の売買と賃貸（不動産屋）・収納箱。閉じるボタンで閉じる（Esc では閉じない）。"""
 import numpy as np
 
 from main import log
@@ -33,13 +33,6 @@ class _Panel:
         self.status_text = Text(parent=self.root, text="", position=(-0.72, -0.37), origin=(-0.5, 0.5), scale=0.75,
                                 color=color.yellow)
         self._btn("閉じる", (0.62, -0.39), self.close, w=0.16, col=color.rgb(0.3, 0.3, 0.33))
-        panel = self
-
-        class Keys(Entity):
-            def input(self_, key):
-                if key == "escape":
-                    panel.close()
-        self.keys = Keys(parent=self.root)
 
     def _btn(self, text, pos, fn, w=0.1, h=0.04, col=None, parent=None, ts=0.65):
         B, color = self.U["Button"], self.U["color"]
@@ -368,7 +361,7 @@ class MapPanel(_Panel):
         self.target_mode = False
         from . import politics as P
         self.sub.text = (f"都市を選ぶと、通信で助言できます（通信費 {P.ADVICE_FEE:.0f} クレジット・"
-                         f"同じ都市へは {P.ADVICE_WAIT / 60:.0f} 分あける）。閉じる：閉じるボタン / Esc")
+                         f"同じ都市へは {P.ADVICE_WAIT / 60:.0f} 分あける）。閉じる：閉じるボタン")
         self._t = 0.0
         panel = self
 

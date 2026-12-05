@@ -471,8 +471,9 @@ def ferry_origin_local():
 STAIR_S = 0.5
 
 
-def stair(run):
-    """ホームの外の縁から地上までの階段（長さ run m。1 m 進むと 0.5 m 上がる）。原点はホームの上面の 1 段下、幅の真ん中の左"""
+def stair(run, legs=()):
+    """ホームの外の縁から地上までの階段（長さ run m。1 m 進むと 0.5 m 上がる）。原点はホームの上面の 1 段下、幅の真ん中の左。
+    legs：柱 [(セル j, 段の下から下へのセルの数)]（高架の駅から下りる階段。A-45）"""
     from .transit import STAIR_W
     W = int(round(STAIR_W / STAIR_S))
     n = int(np.ceil(run / STAIR_S)) + 2
@@ -486,6 +487,12 @@ def stair(run):
         if j % 2 == 0:
             for x in (0, W - 1):
                 V[(x, y + 2, j)] = "steel"          # 手すり
+    for j, k in legs:
+        y0 = j // 2 - 2
+        for y in range(y0 - k, y0 + 1):
+            for x in (W // 2 - 1, W // 2):
+                for z in (j, j + 1):
+                    V.setdefault((x, y, z), "concrete")
     return [(c, m, None) for c, m in V.items()]
 
 

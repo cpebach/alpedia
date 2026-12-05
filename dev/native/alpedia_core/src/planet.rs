@@ -1055,8 +1055,8 @@ impl Shape {
         });
         b
     }
-    /// 点から radius 以内のくり抜きの箱（描画で、細かく作る所を決める）
-    pub fn bore_boxes(&self, c: [f64; 3], radius: f64) -> Vec<([f64; 3], [f64; 3])> {
+    /// 点から radius 以内のくり抜き (a, b, 半径)（描画で、細かく作る所を決める）
+    pub fn bore_caps(&self, c: [f64; 3], radius: f64) -> Vec<([f64; 3], [f64; 3], f64)> {
         if !self.has_bores() {
             return vec![];
         }
@@ -1074,11 +1074,7 @@ impl Shape {
         }
         ks.sort_unstable();
         ks.dedup();
-        ks.into_iter().map(|k| {
-            let k = k as usize;
-            let (a, e, r) = (b.a[k], b.b[k], b.r[k] + 1.0);
-            ([a[0].min(e[0]) - r, a[1].min(e[1]) - r, a[2].min(e[2]) - r], [a[0].max(e[0]) + r, a[1].max(e[1]) + r, a[2].max(e[2]) + r])
-        }).collect()
+        ks.into_iter().map(|k| (b.a[k as usize], b.b[k as usize], b.r[k as usize])).collect()
     }
 
     /// 洞窟・くり抜きまでの距離と、その向き（惑星ローカル座標）。無ければ (1e9, 0)。

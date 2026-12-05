@@ -90,7 +90,7 @@ class SeatBarScreen(Screen):
 
     def _buttons(self):
         self.button("全部外す", -0.2, -0.435, 0.2, 0.038, self.clear_all, color=(0.3, 0.3, 0.33, 1), size=0.017)
-        self.button("閉じる（Esc / I）", 0.2, -0.435, 0.26, 0.038, self.close, color=(0.2, 0.45, 0.3, 1), size=0.017)
+        self.button("閉じる", 0.2, -0.435, 0.26, 0.038, self.close, color=(0.2, 0.45, 0.3, 1), size=0.017)
 
     # ---------------------------------------------------------------- 操作
     def pick(self, e):
@@ -131,10 +131,7 @@ class SeatBarScreen(Screen):
         self.build()
 
     def on_key(self, key):
-        c = self.v.cfg.get("controls", {})
-        if key in ("escape", c.get("inventory", "i")):
-            self.close()
-        elif len(key) == 1 and key in "123456789":
+        if len(key) == 1 and key in "123456789":     # 閉じるのはボタンだけ（A-43）
             h = self.hover
             e = h.get("info") if isinstance(h, dict) else None
             if e is None:

@@ -242,11 +242,8 @@ impl DevicePanel {
         Self::close(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
         Ok(())
     }
-    pub(crate) fn on_key(slf: &Bound<'_, Self>, key: &str) -> R<bool> {
-        if key == "escape" {
-            Self::close(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
-        }
-        Ok(true)
+    pub(crate) fn on_key(_slf: &Bound<'_, Self>, _key: &str) -> R<bool> {
+        Ok(true)                                         // 閉じるのはボタンだけ（A-43）
     }
     pub(crate) fn close(slf: &Bound<'_, Self>) -> R<()> {
         Screen::close(slf.downcast::<Screen>()?)?;
@@ -535,9 +532,7 @@ impl ActuatorPanel {
         Ok(())
     }
     pub(crate) fn on_key(slf: &Bound<'_, Self>, key: &str) -> R<bool> {
-        if key == "escape" {
-            Self::save_close(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
-        } else if key == "enter" {
+        if key == "enter" {                              // 閉じるのはボタンだけ（A-43）
             Self::run_now(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
         }
         Ok(true)

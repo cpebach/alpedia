@@ -247,6 +247,8 @@ pub struct TerrainPatch {
     pub a_water: Option<PyObject>,
     /// 動いて作り直すときの下ごしらえ（何フレームかに分けて高さと色を計算する。A-36）
     pub job: Option<Box<PatchJob>>,
+    /// 今の格子の高さと色（くり抜きの細かいメッシュが増えただけのときは、これで作り直す。A-44）
+    built: Option<Box<PatchJob>>,
     /// 前のフレームのプレイヤーの位置（惑星ローカル）と、動く向き・1 フレームに動く距離（なめらかにしたもの）
     last: Option<[f64; 3]>,
     vdir: [f64; 3],
@@ -338,7 +340,7 @@ impl TerrainPatch {
     #[new]
     #[pyo3(signature = (*_a, **_k))]
     pub(crate) fn new(_a: &Bound<'_, PyTuple>, _k: Option<&Bound<'_, PyDict>>) -> Self {
-        TerrainPatch { a_anchor: None, a_carve_version: None, a_cells: None, a_center: None, a_frame: None, a_loader: None, a_mesh: None, a_planet: None, a_root: None, a_shown: None, a_step: None, a_version: None, a_water: None, job: None, last: None, vdir: [0.0; 3], vstep: 0.0 }
+        TerrainPatch { a_anchor: None, a_carve_version: None, a_cells: None, a_center: None, a_frame: None, a_loader: None, a_mesh: None, a_planet: None, a_root: None, a_shown: None, a_step: None, a_version: None, a_water: None, job: None, built: None, last: None, vdir: [0.0; 3], vstep: 0.0 }
     }
     #[pyo3(signature = (parent, loader, cells=48, step=1.0))]
     pub(crate) fn __init__(slf: &Bound<'_, Self>, parent: &B<'_>, loader: &B<'_>, cells: i64, step: f64) -> R<()> {
@@ -395,7 +397,19 @@ impl TerrainPatch {
         let need = !Self::ga_planet(slf)?.is(planet) || anchor.is_none() || !Self::ga_version(slf)?.eq(planet.getattr("version")?)?
             || !cv.eq(Self::ga_carve_version(slf)?)?;
         let carve_o = carve.cloned().unwrap_or_else(|| none(py));
-        if need {
+        // くり抜きの細かいメッシュ（CarveView）が増えただけ：高さ・色は前のを使い、地面の穴だけ作り直す（A-44：前は
+        // 地下駅などの大きなくり抜きに近づくと、チャンクが増えるたびに高さと色を全部計算し直して、何秒も固まった）
+        let carve_only = need && Self::ga_planet(slf)?.is(planet) && !anchor.is_none()
+            && Self::ga_version(slf)?.eq(planet.getattr("version")?)?;
+        let n_now: i64 = Self::ga_cells(slf)?.extract()?;
+        let reuse = if carve_only { slf.borrow_mut().built.take().filter(|b| b.n == n_now && b.planet.bind(py).is(planet)) } else { None };
+        if let Some(b) = reuse {
+            let pc = v3(&planet.getattr("center")?)?;
+            let wp = np3(py, [b.pos[0] + pc[0], b.pos[1] + pc[1], b.pos[2] + pc[2]]);
+            let mut pt = std::time::Instant::now();
+            Self::build_impl(slf, planet, &wp, carve, Some(&b))?;
+            super::rprof(6, &mut pt);
+        } else if need {
             // 惑星が変わった・掘った・最初：すぐ全部作り直す
             slf.borrow_mut().job = None;
             let mut pt = std::time::Instant::now();
@@ -639,6 +653,8 @@ impl TerrainPatch {
                 v
             }
         };
+        slf.borrow_mut().built = Some(Box::new(PatchJob { planet: pl.clone().unbind(), pos: [ppv[0] - center[0], ppv[1] - center[1], ppv[2] - center[2]],
+            n, d: d.clone(), sm: sm.d.clone(), nrm: vec![], col: col.d.clone() }));
         // 掘った所は土の色に
         if has_craters && !use_carve {
             let dirt = [0.45, 0.33, 0.22];

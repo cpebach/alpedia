@@ -236,7 +236,7 @@ impl Pause {
         slf.borrow().v.bind(slf.py()).getattr("game")?.call_method1("_leave", ("menu",))?;
         Ok(())
     }
-    pub(crate) fn on_key(slf: &Bound<'_, Self>, key: &str) -> R<bool> {
+    pub(crate) fn on_key(_slf: &Bound<'_, Self>, key: &str) -> R<bool> {
         // Esc をもう一度押しても何もしない（戻るのは「続ける」だけ）
         Ok(key == "escape")
     }
@@ -434,7 +434,7 @@ impl InventoryScreen {
             txt(s, (k + 1).to_string(), x - sw / 2.0 + 0.006, y + sw / 2.0 - 0.004, 0.0138, white, (0.0, 0.0))?;
         }
         slf.borrow_mut().slots = slots.into_any().unbind();
-        for (k, (label, f)) in [("初期に戻す", "reset"), ("全部外す", "clear_all"), ("閉じる（Esc）", "close")].iter().enumerate() {
+        for (k, (label, f)) in [("初期に戻す", "reset"), ("全部外す", "clear_all"), ("閉じる", "close")].iter().enumerate() {
             btn(s, label, -0.45 + k as f64 * 0.45, -0.43, if k < 2 { 0.2 } else { 0.24 }, 0.042, s.getattr(*f)?.unbind(),
                 if k < 2 { (0.3, 0.3, 0.33, 1.0) } else { (0.2, 0.45, 0.3, 1.0) }, 0.0175, None, None)?;
         }
@@ -571,9 +571,8 @@ impl InventoryScreen {
     }
     pub(crate) fn on_key(slf: &Bound<'_, Self>, key: &str) -> R<bool> {
         let py = slf.py();
-        if key == "escape" || key == "i" {
-            Self::close(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
-        } else if key.chars().count() == 1 && "123456789".contains(key) {
+        // 閉じるのはボタンだけ（開いたキー・Esc では閉じない。A-43）
+        if key.chars().count() == 1 && "123456789".contains(key) {
             let hov = slf.getattr("hover")?;
             let mut it = if !hov.is_none() && !hov.dget1("info")?.is_none() { Self::hovered_item(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))? } else { py.None().into_bound(py) };
             let held = g!(slf, held);

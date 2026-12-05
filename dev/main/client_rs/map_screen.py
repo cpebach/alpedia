@@ -115,7 +115,7 @@ class MapScreen(Screen):
         for k, (tid, name) in enumerate((("map", "地図"), ("orbit", "軌道"))):
             self.button(name, -0.42 + k * 0.13, 0.43, 0.12, 0.042, lambda t=tid: self.set_tab(t),
                         color=TAB_ON if self.tab == tid else TAB_OFF, size=0.019)
-        self.button("閉じる（Esc / K）", 0.56, 0.43, 0.24, 0.042, self.close, color=(0.2, 0.45, 0.3, 1), size=0.017)
+        self.button("閉じる", 0.56, 0.43, 0.24, 0.042, self.close, color=(0.2, 0.45, 0.3, 1), size=0.017)
         if self.tab == "map":
             self._build_map()
         else:
@@ -140,10 +140,7 @@ class MapScreen(Screen):
         self.build()
 
     def on_key(self, key):
-        c = self.v.cfg.get("controls", {})
-        if key in ("escape", c.get("map", "k")):
-            self.close()
-        elif key == "tab":
+        if key == "tab":                    # 閉じるのはボタンだけ（開いたキー・Esc では閉じない。A-43）
             self.set_tab("orbit" if self.tab == "map" else "map")
         return True
 

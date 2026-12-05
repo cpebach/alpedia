@@ -398,6 +398,19 @@ class TestMegaLife(CoreCase):
                 for side, run in s_["stairs"]:
                     top = p + r * side * (transit.STAIR_X + run) + u * (1.0 + transit.STAIR_RISE * run)
                     self.assertGreater(float(pl.sdf((pl.center + top + u * 0.3)[None])[0]), 0.0, "階段の上は地上")
+        # 地上・高架の駅は地面まで下りる階段があり、駅までの道は階段の地面の端から始まる（A-45）
+        acc = {(a_["node"], a_["line"]): a_ for a_ in m.plan["access"]}
+        for ln in L:
+            S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(ln["P"], axis=0), axis=1))])
+            for s_ in ln["stations"]:
+                for side, run, legs in s_.get("down", []):
+                    p, t, u, r = transit.frame_at(ln["P"], ln["U"], S, s_["s"])
+                    foot = p + r * side * (transit.STAIR_X + run) + u * (1.0 - transit.STAIR_RISE * run)
+                    self.assertLess(float(pl.sdf((pl.center + foot + u * 0.3)[None])[0]), 1.0, "階段の下は地面")
+                    a_ = acc.get((s_["node"], ln.get("id")))
+                    if a_ is not None:
+                        gap = float(np.arccos(np.clip(a_["P"][0] @ (foot / np.linalg.norm(foot)), -1, 1))) * pl.radius
+                        self.assertLess(gap, 3.0, "道は階段の端から")
 
     def test_station_building(self):
         """都心の駅は駅ビル（壁・屋根・上の階）。工業地帯の駅はそのまま"""

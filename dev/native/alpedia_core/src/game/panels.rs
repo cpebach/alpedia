@@ -588,11 +588,8 @@ impl UDevicePanel {
         Self::refresh(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
         Ok(())
     }
-    pub(crate) fn _on_key(slf: &Bound<'_, Self>, key: &B<'_>) -> R<()> {
-        if key.eq("escape")? {
-            Self::close(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
-        }
-        Ok(())
+    pub(crate) fn _on_key(_slf: &Bound<'_, Self>, _key: &B<'_>) -> R<()> {
+        Ok(())                                           // 閉じるのはボタンだけ（A-43）
     }
     #[getter]
     fn index<'py>(slf: &Bound<'py, Self>) -> R<B<'py>> {

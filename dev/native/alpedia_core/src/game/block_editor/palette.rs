@@ -52,7 +52,7 @@ impl BlockEditor {
         mk(s, "Text", vec![("parent", r.clone().unbind()), ("position", po(py, (-0.87, -0.455))), ("origin", po(py, (-0.5, 0.5))), ("scale", po(py, 0.6)),
             ("color", cn(s, "light_gray")?.unbind()),
             ("text", po(py, "左のブロックを押すと、選んだ行の下（「＋ここに追加」を選べばその中）に入ります。\
-                白い枠をクリックすると値やセンサー・計算を選べます。 Ctrl+S 保存 / Ctrl+R 保存して実行 / Esc 閉じる"))])?;
+                白い枠をクリックすると値やセンサー・計算を選べます。 Ctrl+S 保存 / Ctrl+R 保存して実行"))])?;
         Ok(())
     }
 

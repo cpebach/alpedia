@@ -63,13 +63,6 @@ class StoryPanel:
         b = Button(parent=self.root, text="閉じる", position=(0.66, -0.42), scale=(0.16, 0.045),
                    color=color.rgb(0.3, 0.3, 0.33), text_size=0.7)
         b.on_click = self.close
-        panel = self
-
-        class Keys(Entity):
-            def input(self_, key):
-                if key == "escape":          # 閉じるのは Esc・閉じるボタンだけ（J をもう一度押しても閉じない）
-                    panel.close()
-        self.keys = Keys(parent=self.root)
 
     def jump(self, k):
         self.world.addon_call("story", "jump", k)

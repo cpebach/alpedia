@@ -736,7 +736,7 @@ impl BlockEditor {
         let py = slf.py();
         if Self::ga_dirty(slf)?.is_truthy()? && !force && !Self::ga_discard_armed(slf)?.is_truthy()? {
             Self::sa_discard_armed(slf, true)?;
-            return Self::_status(slf, "未保存の変更があります。保存するか、もう一度 Esc で破棄して閉じます");
+            return Self::_status(slf, "未保存の変更があります。保存するか、もう一度「閉じる」で破棄して閉じます");
         }
         super::client_misc::ui_destroy(py, &Self::ga_root(slf)?, &PyTuple::empty_bound(py), None)?;
         Self::ga_game(slf)?.call_method0("editor_closed")?;

@@ -4,7 +4,7 @@
 //! 左：読み込めるファイルの一覧（このワールドの imports・exports、ほかのワールドの exports）
 //! 右：選んだものの情報。外部の OBJ は大きさ（いちばん長い辺）・細かさ（ボクセルの大きさ）・素材を指定できる。
 //!     サバイバルでは必要な資源と手持ちを並べて表示する。
-//! OK で目の前に置き、閉じるボタン（または Esc）で何もせず閉じる。
+//! OK で目の前に置き、閉じるボタンで何もせず閉じる。
 
 use crate::game::PyDictOps;
 use crate::game::world::{wld, World};
@@ -166,9 +166,7 @@ impl ImportPanel {
     }
     pub(crate) fn _on_key(slf: &Bound<'_, Self>, key: &B<'_>) -> R<()> {
         let page: i64 = Self::ga_page(slf)?.extract()?;
-        if key.eq("escape")? {
-            Self::close(slf)?;
-        } else if key.eq("scroll up")? {
+        if key.eq("scroll up")? {                        // 閉じるのはボタンだけ（A-43）
             Self::set_page(slf, page - 1)?;
         } else if key.eq("scroll down")? {
             Self::set_page(slf, page + 1)?;

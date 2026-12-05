@@ -115,10 +115,13 @@ impl CarveView {
         let rng = f64of(&Self::ga_range(slf)?)?;
         let ch = f64of(&s.getattr("CH")?)?;
         let mut boxes: Vec<([f64; 3], [f64; 3])> = vec![];
+        // カプセル（a, b, 半径）：箱で囲むと、斜めに長い物（地下駅のくり抜きなど）は中の空のチャンクまで何百も作っていた。
+        // カプセルに触れるチャンクだけにする（A-44）
+        let mut caps: Vec<([f64; 3], [f64; 3], f64)> = vec![];
         // くり抜き（線路のトンネルなど。どの惑星でも。A-24）
-        for bx in pl.call_method1("bore_boxes", (np3(py, local), rng))?.iter()? {
-            let bx = bx?;
-            boxes.push((v3(&bx.get_item(0)?)?, v3(&bx.get_item(1)?)?));
+        for c in pl.call_method1("bore_caps", (np3(py, local), rng))?.iter()? {
+            let c = c?;
+            caps.push((v3(&c.get_item(0)?)?, v3(&c.get_item(1)?)?, f64of(&c.get_item(2)?)? + 1.0));
         }
         if pl.getattr("has_caves")?.is_truthy()? && pl.hasattr("cave_a")? {
             let (ca, cb, ra, rb) = (pl.getattr("cave_a")?, pl.getattr("cave_b")?, pl.getattr("cave_ra")?, pl.getattr("cave_rb")?);
@@ -126,7 +129,7 @@ impl CarveView {
                 let k = k?;
                 let (a, b) = (v3(&ca.get_item(&k)?)?, v3(&cb.get_item(&k)?)?);
                 let rr = f64of(&ra.get_item(&k)?)?.max(f64of(&rb.get_item(&k)?)?) + 1.0;
-                boxes.push(([a[0].min(b[0]) - rr, a[1].min(b[1]) - rr, a[2].min(b[2]) - rr], [a[0].max(b[0]) + rr, a[1].max(b[1]) + rr, a[2].max(b[2]) + rr]));
+                caps.push((a, b, rr));
             }
         }
         // 大空洞（A-40）
@@ -150,6 +153,35 @@ impl CarveView {
         let want = PySet::empty_bound(py)?;
         let mut keys: Vec<[i64; 3]> = vec![];
         let mut seen = std::collections::HashSet::new();
+        let half = ch * 0.5;
+        let reach = ch * 0.8661;                         // チャンクの真ん中から角まで
+        for (a, b, r) in caps {
+            let lo = [a[0].min(b[0]) - r, a[1].min(b[1]) - r, a[2].min(b[2]) - r];
+            let hi = [a[0].max(b[0]) + r, a[1].max(b[1]) + r, a[2].max(b[2]) + r];
+            let i0 = [fl(lo[0]).max(lo_v[0]), fl(lo[1]).max(lo_v[1]), fl(lo[2]).max(lo_v[2])];
+            let i1 = [fl(hi[0]).min(hi_v[0]), fl(hi[1]).min(hi_v[1]), fl(hi[2]).min(hi_v[2])];
+            if (0..3).any(|k| i1[k] < i0[k]) {
+                continue;
+            }
+            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let l2 = dot(ab, ab).max(1e-12);
+            for x in i0[0]..=i1[0] {
+                for y in i0[1]..=i1[1] {
+                    for z in i0[2]..=i1[2] {
+                        let q = [x as f64 * ch + half, y as f64 * ch + half, z as f64 * ch + half];
+                        let t = (dot([q[0] - a[0], q[1] - a[1], q[2] - a[2]], ab) / l2).clamp(0.0, 1.0);
+                        let v = [q[0] - a[0] - ab[0] * t, q[1] - a[1] - ab[1] * t, q[2] - a[2] - ab[2] * t];
+                        if dot(v, v).sqrt() > r + reach {
+                            continue;                    // カプセルに触れない
+                        }
+                        if seen.insert([x, y, z]) {
+                            keys.push([x, y, z]);
+                            want.add(ckey(py, [x, y, z]))?;
+                        }
+                    }
+                }
+            }
+        }
         for (lo, hi) in boxes {
             let i0 = [fl(lo[0]).max(lo_v[0]), fl(lo[1]).max(lo_v[1]), fl(lo[2]).max(lo_v[2])];
             let i1 = [fl(hi[0]).min(hi_v[0]), fl(hi[1]).min(hi_v[1]), fl(hi[2]).min(hi_v[2])];

@@ -13,10 +13,7 @@ impl BlockEditor {
         }
         let combo = imp(py, "ursina")?.getattr("input_handler")?.call_method1("get_combined_key", (key,))?;
         let dialogs = Self::ga_dialogs(slf)?.is_truthy()?;
-        if key.eq("escape")? {
-            return if dialogs { Self::close_dialog(slf, true) } else { Self::close(slf, false) };
-        }
-        if dialogs {
+        if dialogs {                                     // 閉じるのはボタンだけ（Esc では閉じない。A-43）
             return Ok(());
         }
         if combo.eq("control+s")? {

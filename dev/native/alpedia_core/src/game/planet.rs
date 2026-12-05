@@ -584,9 +584,9 @@ impl Planet {
         Self::_nat(slf)?.call_method1("set_bores", (arr(py, fv(a)?, &[n, 3])?, arr(py, fv(b)?, &[n, 3])?, arr(py, fv(r)?, &[n])?))?;
         Ok(())
     }
-    /// 惑星ローカルの点から radius 以内のくり抜きの箱 [(lo, hi)]（描画用）
-    fn bore_boxes<'py>(slf: &Bound<'py, Self>, center_local: &Bound<'py, PyAny>, radius: f64) -> R<Bound<'py, PyAny>> {
-        Self::_nat(slf)?.call_method1("bore_boxes", (v3(center_local)?.to_vec(), radius))
+    /// 惑星ローカルの点から radius 以内のくり抜き [(a, b, 半径)]（描画用）
+    fn bore_caps<'py>(slf: &Bound<'py, Self>, center_local: &Bound<'py, PyAny>, radius: f64) -> R<Bound<'py, PyAny>> {
+        Self::_nat(slf)?.call_method1("bore_caps", (v3(center_local)?.to_vec(), radius))
     }
     /// 世界座標 (N,3) の点の水深（水面からの深さ。水の外は負）
     pub(crate) fn water_depth<'py>(slf: &Bound<'py, Self>, p: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {

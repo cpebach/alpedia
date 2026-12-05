@@ -249,6 +249,12 @@ class MegaAddon(Addon):
                     objs.append({"id": f"mus-{ln['id']}-{si}-{'r' if side > 0 else 'l'}", "kind": "stair", "base": base,
                                  "U": u, "out": r * side, "run": run, "name": st["name"], "near": NEAR_T, "far": FAR_T,
                                  "p": pc + base})
+                # 地上・高架の駅：町の側の地面から上る階段（A-45）
+                for side, run, legs in st.get("down", []):
+                    base = p + r * side * (transit.STAIR_X + run) + u * (1.0 - transit.STAIR_RISE * run)
+                    objs.append({"id": f"mus-{ln['id']}-{si}-d{'r' if side > 0 else 'l'}", "kind": "stair", "base": base,
+                                 "U": u, "out": -r * side, "run": run, "legs": legs, "name": st["name"], "near": NEAR_T,
+                                 "far": FAR_T, "p": pc + base})
         # 港の桟橋（A-24）
         for po in self.plan.get("ports", []):
             p = pc + po["d"] * (pl.radius + float(plan.ground(pl, po["d"][None])[1][0] - pl.radius))
@@ -501,7 +507,7 @@ class MegaAddon(Addon):
         if o["kind"] == "stair":
             org, rot = build.stair_place(pc + o["base"], o["U"], o["out"])
             from main import buildkit
-            V = buildkit.anchored(build.stair(o["run"]), 2)
+            V = buildkit.anchored(build.stair(o["run"], o.get("legs", ())), 2)
             return Construct.from_voxels(w.registry, V, org, rot, size=build.STAIR_S, name=o["name"] + "駅の階段", id_=o["id"])
         if o["kind"] == "port":
             po = o["port"]

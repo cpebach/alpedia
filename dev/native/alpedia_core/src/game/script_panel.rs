@@ -202,7 +202,7 @@ impl ScriptPanel {
         Self::sa_title(slf, text.call((), Some(&kw(py, vec![("parent", r_()), ("text", po(py, "")), ("position", po(py, (-0.86, 0.475))), ("origin", po(py, (-0.5, 0.5))),
             ("scale", po(py, 1.1))])?))?)?;
         text.call((), Some(&kw(py, vec![("parent", r_()), ("position", po(py, (-0.86, -0.455))), ("origin", po(py, (-0.5, 0.5))), ("scale", po(py, 0.65)), ("color", lgray()?),
-            ("text", po(py, "スクリプトはゲームの外のエディタで編集します。保存するとゲームが自動で読み込み直します / Esc 閉じる"))])?))?;
+            ("text", po(py, "スクリプトはゲームの外のエディタで編集します。保存するとゲームが自動で読み込み直します"))])?))?;
         Self::sa_info(slf, text.call((), Some(&kw(py, vec![("parent", r_()), ("text", po(py, "")), ("position", po(py, (-0.84, 0.40))), ("origin", po(py, (-0.5, 0.5))),
             ("scale", po(py, 0.75))])?))?)?;
         text.call((), Some(&kw(py, vec![("parent", r_()), ("text", po(py, "出力（print）")), ("position", po(py, (-0.84, 0.05))), ("origin", po(py, (-0.5, 0.5))), ("scale", po(py, 0.7))])?))?;
@@ -233,11 +233,8 @@ impl ScriptPanel {
         Self::sa_keys(slf, hook(py, &root, Some(m("_on_key")?), Some(m("update")?))?)?;
         Ok(())
     }
-    pub(crate) fn _on_key(slf: &Bound<'_, Self>, key: &B<'_>) -> R<()> {
-        if Self::ga_modal(slf)?.is_none() && key.eq("escape")? {
-            Self::close(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
-        }
-        Ok(())
+    pub(crate) fn _on_key(_slf: &Bound<'_, Self>, _key: &B<'_>) -> R<()> {
+        Ok(())                                           // 閉じるのはボタンだけ（A-43）
     }
     pub(crate) fn _open_scripts(slf: &Bound<'_, Self>) -> R<()> {
         let s = slf.as_any();

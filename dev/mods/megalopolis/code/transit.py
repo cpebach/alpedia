@@ -1156,6 +1156,38 @@ ACCESS_MIN = 40.0          # 駅の出口から町の縁までこれより離れ
 ACCESS_GRID = 500.0        # これより遠ければ、格子の上で上り下りの少ない道を探す（近ければまっすぐ）
 ACCESS_STEP = 6.0          # 駅までの道の点の間隔（m）
 ACCESS_OUT = 11.0          # 道の始まり：線路の真ん中から町の側へ（m。ホームの外）
+DOWN_MIN = 2.0             # 地上・高架の駅：ホームから地面まで下りる階段がこれより長ければ作る（m。A-45）
+DOWN_MAX = 200.0           # その階段の長さの上限（m）
+DOWN_LEG = 16              # 階段の柱の間隔（セル。8 m）
+
+
+def _down_stair(pl, p, u, out):
+    """地上・高架の駅のホームの外の縁から、町の側の地面まで下りる階段（A-45：高架の駅には下りる所が無く、
+    駅までの道は駅の下で終わっていた）。(長さ m, 柱 [(セル j, 下へのセルの数)]) か None（低い・水の上）"""
+    from . import build
+    x = np.arange(0.0, DOWN_MAX, 1.0)
+    pts = p[None] + out[None] * (STAIR_X + x[:, None]) + u[None] * (1.0 - STAIR_RISE * x[:, None])
+    g, wl = P.ground(pl, P.unit(pts))
+    top = np.linalg.norm(pts, axis=1)
+    hit = np.nonzero(top <= g + 0.3)[0]
+    if not len(hit):
+        return None                                      # 深い谷の上など（下りきれない）
+    run = float(x[hit[0]])
+    if run < DOWN_MIN:
+        return None
+    k = min(int(run), len(x) - 1)
+    if wl[k] > g[k] + 0.2:
+        return None                                      # 下りた所が水の上
+    # 柱：下の端（地面）から駅へ j セル（0.5 m）の所。段の下から地面まで
+    legs = []
+    n = int(np.ceil(run / build.STAIR_S)) + 2
+    for j in range(DOWN_LEG // 2, n - 4, DOWN_LEG):
+        xi = min(max(int(round(run - j * build.STAIR_S)), 0), len(x) - 1)
+        y_bot = (1.0 - STAIR_RISE * run) + (j // 2 - 1) * build.STAIR_S     # 段の下の面（u の向きの高さ）
+        depth = float(np.linalg.norm(p + u * y_bot) - g[xi])
+        if depth > build.STAIR_S:
+            legs.append((j, int(np.ceil(depth / build.STAIR_S))))
+    return run, legs
 
 
 def access_roads(pl, grid, nodes, lines):
@@ -1173,7 +1205,22 @@ def access_roads(pl, grid, nodes, lines):
             p, t, u, right = frame_at(ln["P"], ln["U"], S, st["s"])
             pd = P.unit(p)
             side = 1.0 if float(right @ (n["d"] - pd)) >= 0.0 else -1.0
-            a = P.unit(p + right * side * ACCESS_OUT)
+            # 道の始まりは、地上へ出る・下りる階段の端（A-45：前はホームのすぐ外で、地下駅の出口や高架の駅から離れていた）
+            out_x = ACCESS_OUT
+            st.pop("down", None)
+            if st.get("underground"):
+                run = dict(st.get("stairs", [])).get(side)
+                if run is not None:
+                    out_x = STAIR_X + run + 1.5
+            else:
+                dn = _down_stair(pl, p, u, right * side)
+                if dn is None and _down_stair(pl, p, u, -right * side) is not None:
+                    side = -side                         # 町の側が谷の上なら、反対の側へ下りる
+                    dn = _down_stair(pl, p, u, right * side)
+                if dn is not None:
+                    st["down"] = [(side, dn[0], dn[1])]
+                    out_x = STAIR_X + dn[0] + 1.5
+            a = P.unit(p + right * side * out_x)
             # 町の縁（町の真ん中から駅の方へ半径の所）
             v = a - n["d"] * (a @ n["d"])
             if np.linalg.norm(v) < 1e-12:
