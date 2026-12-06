@@ -223,7 +223,8 @@ class TestMegalopolis(CoreCase):
 
     def test_lines_follow_terrain(self):
         """A-24：線路は地形に合わせて曲がり、高架・橋・切り通し・トンネルになる。地面にめり込まない。掘った所は通れる。
-        A-54：平らでない所はトンネル・高架にせず、斜面に張り出した線路（レールは地面から SHELF_DEV m の中）"""
+        A-54：平らでない所はトンネル・高架にせず、斜面に張り出した線路（レールは地面から SHELF_DEV m の中）。
+        A-56：谷を渡る橋・崖に沿って下る所は除く"""
         from megalopolis.code import transit
         w, m = self.mega()
         pl = w.planets[0]
@@ -232,8 +233,13 @@ class TestMegalopolis(CoreCase):
             r = np.linalg.norm(ln["P"], axis=1)
             g = ln["ground"]
             self.assertEqual(len(ln["kinds"]), len(ln["P"]) - 1)
-            self.assertTrue(transit.shelf_fits(ln["P"], g, ln["water"], ln["side"]), "平らでない所でトンネル・高架にならない")
-            st = transit.steep_mask(ln["side"])
+            # 谷を渡る橋・崖に沿って下る所（A-56）は高さが決まっている（高架・トンネルもある）
+            fixed = np.zeros(len(r), bool)
+            for kk in ("span", "ledge"):
+                if len(ln.get(kk, ())) == len(r):
+                    fixed |= np.asarray(ln[kk], bool)
+            self.assertTrue(transit.shelf_fits(ln["P"], g, ln["water"], ln["side"], fixed), "平らでない所でトンネル・高架にならない")
+            st = transit.steep_mask(ln["side"]) & ~fixed
             for i, k in enumerate(ln["kinds"]):
                 if st[i] and st[i + 1] and k not in (transit.BRIDGE, transit.SHARED):
                     self.assertEqual(k, transit.SHELF, "横に傾いた所は張り出した線路")
