@@ -3,18 +3,20 @@
     "width": 1280,
     "height": 720,
     "fullscreen": false,
-    "vsync": true
+    "vsync": false
   },
   "graphics": {
     "fov": 80,
-    "terrain_patch_cells": 48,
+    "terrain_patch_cells": 192,
     "terrain_patch_step": 1.0,
     "view_distance": 3000,
+    "load_distance": 50.0,
     "decal_distance": 30.0,
     "block_edges": true,
     "block_ao": true,
     "city_detail_distance": 100.0,
-    "city_view_distance": 2500.0
+    "city_view_distance": 2500.0,
+    "debug_hud": false
   },
   "controls": {
     "mouse_sensitivity": 60.0,
@@ -35,9 +37,13 @@
     "toggle_help": "f1",
     "inventory": "i",
     "city_marker": "m",
-    "city_map": "k",
+    "map": "k",
     "third_person": "v",
-    "touch": true
+    "camera_mode": "c",
+    "story_menu": "j",
+    "debug_hud": "f3",
+    "touch": false,
+    "city_map": "k"
   },
   "physics": {
     "tick_rate": 60,
@@ -46,6 +52,9 @@
     "rigid_enabled": true,
     "rails_enabled": true,
     "rails_distance": 400.0,
+    "process_distance": 50.0,
+    "merge_settle_time": 1.0,
+    "merge_settle_acc": 30.0,
     "threads": 10,
     "backend": "auto",
     "fast": true
@@ -54,6 +63,10 @@
     "default_world": "demo",
     "language": "ja",
     "editor": ""
+  },
+  "audio": {
+    "bgm": 90,
+    "sfx": 0
   },
   "multiplayer": {
     "name": "akiomi",
