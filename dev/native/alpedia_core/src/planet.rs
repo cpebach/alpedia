@@ -295,6 +295,10 @@ const MARGIN_DECO: f64 = 3.0;
 
 #[pyo3::pymethods]
 impl crate::PlanetShape {
+    /// 惑星ローカルの点 [(x, y, z)] がくり抜き（線路のトンネル・地下駅）の中か（A-47）
+    fn in_bores(&self, q: Vec<[f64; 3]>) -> Vec<bool> {
+        q.into_iter().map(|x| self.shape.in_bore(x)).collect()
+    }
     /// 洞窟の飾りを入れる（A-40。平らな並び：大空洞 6 個ずつ・鍾乳石 8 個ずつ・地底湖 5 個ずつ）。2 回目からは何もしない
     fn set_cave_deco(&self, halls: Vec<f64>, drips: Vec<f64>, lakes: Vec<f64>) -> bool {
         let h = halls.chunks_exact(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
@@ -393,12 +397,21 @@ impl Shape {
                 bores_ver: std::sync::atomic::AtomicU64::new(0), cave_deco: std::sync::OnceLock::new() }
     }
 
-    /// 地底湖の水深（惑星ローカル。水の外は -1e9。A-40）
+    /// 地底湖の水深（惑星ローカル。水の外は -1e9。A-40）。
+    /// くり抜き（線路のトンネル・地下駅）の中は水の外：湖の球に駅が重なると、駅の中まで水になっていた（A-47）
     pub fn lake_depth(&self, q: [f64; 3]) -> f64 {
-        match self.cave_deco.get() {
+        let d = match self.cave_deco.get() {
             Some(d) => d.lake_depth(q),
             None => -1e9,
+        };
+        if d > -1e8 && self.in_bore(q) {
+            return -1e9;
         }
+        d
+    }
+    /// 惑星ローカルの点がくり抜きの中か
+    pub fn in_bore(&self, q: [f64; 3]) -> bool {
+        self.has_bores() && self.bores_now().dist(q).0 < 0.0
     }
 
     fn ang(&self, d: [f64; 3], r: [f64; 3]) -> f64 {

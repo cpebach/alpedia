@@ -759,7 +759,7 @@ impl PlanetShape {
         let r = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt();
         let ri = r.max(1e-9);
         let s = self.shape.sample([q[0] / ri, q[1] / ri, q[2] / ri]);
-        let base = if s[1] > s[0] { s[1] - r } else { -1e9 };
+        let base = if s[1] > s[0] && r > s[0] - 1.0 { s[1] - r } else { -1e9 };   // （湖底より 1 m 以上下の地中は水の外：湖の下を通るトンネル・地下駅が水の中になっていた。A-47）
         base.max(flood_depth(&self.floods.read().unwrap(), q))
     }
 

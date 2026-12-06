@@ -592,7 +592,7 @@ impl Planet {
     pub(crate) fn water_depth<'py>(slf: &Bound<'py, Self>, p: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {
         let (d, r) = Self::dirs_of(&v3s(p)?, Self::ctr(slf)?);
         let s = Self::sample_v(slf, &d)?;
-        let mut v: Vec<f64> = s.iter().zip(&r).map(|(s, r)| if s[1] > s[0] { s[1] - r } else { -1e9 }).collect();
+        let mut v: Vec<f64> = s.iter().zip(&r).map(|(s, r)| if s[1] > s[0] && *r > s[0] - 1.0 { s[1] - r } else { -1e9 }).collect();   // （湖底より 1 m 以上下の地中は水の外：湖の下を通るトンネル・地下駅が水の中になっていた。A-47）
         let fl = Self::floods_now(slf)?;
         if !fl.is_empty() {
             for (k, (dd, rr)) in d.iter().zip(&r).enumerate() {
@@ -1651,18 +1651,32 @@ impl EarthPlanet {
     pub(crate) fn water_depth<'py>(slf: &Bound<'py, Self>, p: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {
         let (d, r) = Planet::dirs_of(&v3s(p)?, Planet::ctr(&sup(slf))?);
         let s = Self::sample_v(slf, &d)?;
-        let mut v: Vec<f64> = s.iter().zip(&r).map(|(s, r)| if s[1] > s[0] { s[1] - r } else { -1e9 }).collect();
+        let mut v: Vec<f64> = s.iter().zip(&r).map(|(s, r)| if s[1] > s[0] && *r > s[0] - 1.0 { s[1] - r } else { -1e9 }).collect();   // （湖底より 1 m 以上下の地中は水の外：湖の下を通るトンネル・地下駅が水の中になっていた。A-47）
         let fl = Planet::floods_now(&sup(slf))?;
         if !fl.is_empty() {
             for (k, (dd, rr)) in d.iter().zip(&r).enumerate() {
                 v[k] = v[k].max(crate::flood_depth(&fl, [dd[0] * rr, dd[1] * rr, dd[2] * rr]));
             }
         }
-        // 地底湖（A-40）
+        // 地底湖（A-40）。くり抜き（線路のトンネル・地下駅）の中は数えない（A-47）
         let lakes = slf.borrow().cave_lakes.clone();
         if !lakes.is_empty() {
+            let mut wet: Vec<(usize, f64, [f64; 3])> = vec![];
             for (k, (dd, rr)) in d.iter().zip(&r).enumerate() {
-                v[k] = v[k].max(crate::flood_depth(&lakes, [dd[0] * rr, dd[1] * rr, dd[2] * rr]));
+                let q = [dd[0] * rr, dd[1] * rr, dd[2] * rr];
+                let w = crate::flood_depth(&lakes, q);
+                if w > v[k] {
+                    wet.push((k, w, q));
+                }
+            }
+            if !wet.is_empty() {
+                let qs: Vec<[f64; 3]> = wet.iter().map(|x| x.2).collect();
+                let inb: Vec<bool> = Planet::_nat(&sup(slf))?.call_method1("in_bores", (qs,))?.extract()?;
+                for ((k, w, _), b) in wet.into_iter().zip(inb) {
+                    if !b {
+                        v[k] = w;
+                    }
+                }
             }
         }
         let n = v.len();

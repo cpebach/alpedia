@@ -724,6 +724,13 @@ impl TerrainPatch {
                     }
                 }
             }
+            // 岸のマスの乾いた頂点は、地面の 1 m 下まで：深い所の水位（陸の下では何百 m も下）のままだと、
+            // 湖の縁から地下へ縦の水の幕ができて、下を通る地下駅・トンネルの中に青い面が見えていた（A-47）
+            for i in 0..nv {
+                if !wet[i] {
+                    wr[i] = wr[i].max(r_nat[i] - 1.0);
+                }
+            }
             let wq: Vec<[i64; 4]> = quads.iter().filter(|q| q.iter().any(|&k| wet[k as usize])).cloned().collect();
             if !wq.is_empty() {
                 let sh_c = [0.2, 0.42, 0.75];

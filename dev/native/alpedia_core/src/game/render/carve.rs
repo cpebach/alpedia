@@ -715,10 +715,15 @@ fn lake_quads(pl: &B<'_>, o: [f64; 3], ch: f64) -> R<(Vec<f64>, Vec<f32>, Vec<i6
         if cells.is_empty() {
             continue;
         }
+        let loc: Vec<[f64; 3]> = probe.chunks_exact(3).map(|c| [c[0] - c0[0], c[1] - c0[1], c[2] - c0[2]]).collect();
         let sd = a1(&pl.call_method1("sdf", (f64_2(py, probe, 3)?,))?)?;
+        let inb: Vec<bool> = match pl.call_method0("_nat") {
+            Ok(n) => n.call_method1("in_bores", (loc,))?.extract()?,
+            Err(_) => vec![false; sd.len()],
+        };
         for (k, (x, z)) in cells.into_iter().enumerate() {
-            if sd[k] <= 0.0 {
-                continue;       // 岩の中
+            if sd[k] <= 0.0 || inb[k] {
+                continue;       // 岩の中・くり抜き（線路のトンネル・地下駅）の中（A-47）
             }
             let base = (vs.len() / 3) as i64;
             let h = step * 0.5 + 0.02;
