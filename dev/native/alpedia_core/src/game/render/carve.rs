@@ -41,6 +41,9 @@ pub struct CarveView {
     pub a_version: Option<PyObject>,
     /// want（入れていなければ None。そのとき Python からは属性が無いのと同じ）
     pub a_want: Option<PyObject>,
+    /// 遠くのくり抜きを描く筒（far_tubes）のメッシュと、作ったときの位置（惑星ローカル）
+    far: Option<PyObject>,
+    far_at: Option<[f64; 3]>,
 }
 
 pub(crate) fn ckey(py: Python<'_>, k: [i64; 3]) -> B<'_> {
@@ -62,7 +65,7 @@ impl CarveView {
     #[new]
     #[pyo3(signature = (*_a, **_k))]
     pub(crate) fn new(_a: &Bound<'_, PyTuple>, _k: Option<&Bound<'_, PyDict>>) -> Self {
-        CarveView { a_last_asm: None, a_active: None, a_anchor: None, a_cache: None, a_dirty: None, a_enabled: None, a_loader: None, a_mesh: None, a_n_craters: None, a_pending: None, a_planet: None, a_pver: None, a_range: None, a_root: None, a_version: None, a_want: None }
+        CarveView { a_last_asm: None, a_active: None, a_anchor: None, a_cache: None, a_dirty: None, a_enabled: None, a_loader: None, a_mesh: None, a_n_craters: None, a_pending: None, a_planet: None, a_pver: None, a_range: None, a_root: None, a_version: None, a_want: None, far: None, far_at: None }
     }
     #[pyo3(signature = (parent, loader, view_range=56.0))]
     pub(crate) fn __init__(slf: &Bound<'_, Self>, parent: &B<'_>, loader: &B<'_>, view_range: f64) -> R<()> {
@@ -71,6 +74,7 @@ impl CarveView {
         let root = parent.call_method1("attachNewNode", ("carve",))?;
         Self::sa_root(slf, &root)?;
         Self::sa_mesh(slf, dmesh(py, &root, "carve")?)?;
+        slf.borrow_mut().far = Some(dmesh(py, &root, "carve_far")?.unbind());
         Self::sa_loader(slf, loader)?;
         Self::sa_range(slf, view_range)?;
         Self::sa_cache(slf, PyDict::new_bound(py))?; // (チャンクの位置) → (verts, v, tris) or None
@@ -356,6 +360,7 @@ impl CarveView {
             Self::sa_cache(slf, PyDict::new_bound(py))?;
             Self::sa_n_craters(slf, 0)?;
             Self::sa_active(slf, PySet::empty_bound(py)?)?;
+            slf.borrow_mut().far_at = None;
         }
         let ch = f64of(&s.getattr("CH")?)?;
         // 新しい掘削跡が触れるチャンクは作り直す
@@ -420,6 +425,35 @@ impl CarveView {
         if Self::ga_dirty(slf)?.is_truthy()? && (!pending.is_truthy()? || pc()? - f64of(&gd(s, "_last_asm", tb(py, 0.0)))? > 0.4) {
             Self::sa_last_asm(slf, pc()?)?;
             Self::_assemble(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
+        }
+        // 細かく作る範囲（range）の先のくり抜きは、安い筒で描く（A-46：前はその先に何も無く、トンネルや地下駅の奥に地面の裏が見えていた）
+        let pc0 = v3(&pl.getattr("center")?)?;
+        let lp = [pp[0] - pc0[0], pp[1] - pc0[1], pp[2] - pc0[2]];
+        let far_moved = match slf.borrow().far_at { Some(a) => vlen(vsub(lp, a)) > 16.0, None => true };
+        // far_on = False で筒を描かない（見比べる用）
+        if !gd(s, "far_on", tb(py, true)).is_truthy()? {
+            if let Some(m) = slf.borrow().far.as_ref() {
+                m.bind(py).getattr("np")?.call_method0("hide")?;
+            }
+            slf.borrow_mut().far_at = None;
+        } else if far_moved {
+            slf.borrow_mut().far_at = Some(lp);
+            let fm = slf.borrow().far.as_ref().map(|m| m.clone_ref(py).into_bound(py));
+            if let Some(fm) = fm {
+                match far_tubes(pl, lp, FAR_RANGE)? {
+                    Some((v, t)) => {
+                        fm.call_method1("set", (f32_2(py, v, 12)?, i64_2(py, t, 3)?))?;
+                        let tex = rmod(py)?.call_method1("load_texture", (Self::ga_loader(slf)?, get(&pl.getattr("defn")?, "texture", py.None())?))?;
+                        if tex.is_truthy()? {
+                            fm.getattr("np")?.call_method1("setTexture", (tex, 1))?;
+                        }
+                        fm.getattr("np")?.call_method0("show")?;
+                    }
+                    None => {
+                        fm.getattr("np")?.call_method0("hide")?;
+                    }
+                }
+            }
         }
         let c = v3(&pl.getattr("center")?)?;
         let o = v3(origin)?;
@@ -488,6 +522,155 @@ impl CarveView {
         let _ = fmt_err;
         Ok(())
     }
+}
+
+/// 遠くのくり抜きを筒で描く範囲（m）
+const FAR_RANGE: f64 = 500.0;
+
+fn vadd(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn vsub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn vmul(a: [f64; 3], k: f64) -> [f64; 3] {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+fn vlen(a: [f64; 3]) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+fn vcross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// くり抜き（線路のトンネル・地下駅）と洞窟のカプセルを、内側を向いた低ポリの筒（両端は半球）で描く：(頂点の値 12 個ずつ, 三角形)。
+/// 筒は本当の壁より少し外（+0.6 m）に置くので、細かいメッシュがある所ではその壁に隠れる。
+/// 別のくり抜きの中に入る所（つなぎ目・駅とトンネルの重なり）と、地面の近く・上（坑口）は描かない
+fn far_tubes(pl: &B<'_>, local: [f64; 3], rng: f64) -> R<Option<(Vec<f32>, Vec<i64>)>> {
+    let py = pl.py();
+    let mut caps: Vec<([f64; 3], [f64; 3], f64, f64)> = vec![];
+    for c in pl.call_method1("bore_caps", (np3(py, local), rng))?.iter()? {
+        let c = c?;
+        let r = f64of(&c.get_item(2)?)?;
+        caps.push((v3(&c.get_item(0)?)?, v3(&c.get_item(1)?)?, r, r));
+    }
+    if pl.getattr("has_caves")?.is_truthy()? && pl.hasattr("cave_a")? {
+        let (ca, cb, ra, rb) = (pl.getattr("cave_a")?, pl.getattr("cave_b")?, pl.getattr("cave_ra")?, pl.getattr("cave_rb")?);
+        for k in pl.call_method1("caves_near", (np3(py, local), rng))?.iter()? {
+            let k = k?;
+            caps.push((v3(&ca.get_item(&k)?)?, v3(&cb.get_item(&k)?)?, f64of(&ra.get_item(&k)?)?, f64of(&rb.get_item(&k)?)?));
+        }
+    }
+    if caps.is_empty() {
+        return Ok(None);
+    }
+    const PAD: f64 = 0.6;
+    let mut pos: Vec<f64> = vec![];
+    let mut nrm: Vec<[f64; 3]> = vec![];
+    let mut quads: Vec<[usize; 4]> = vec![];
+    for (a, b, ra, rb) in caps {
+        let ab = vsub(b, a);
+        let l = vlen(ab);
+        let u = if l > 1e-6 { vmul(ab, 1.0 / l) } else { [0.0, 0.0, 1.0] };
+        let t0 = if u[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let e1 = { let c = vcross(u, t0); vmul(c, 1.0 / vlen(c)) };
+        let e2 = vcross(u, e1);                          // e1 × e2 = u
+        let (r0, r1) = (ra + PAD, rb + PAD);
+        let ns = if r0.max(r1) > 6.0 { 16 } else { 12 };
+        // 軸に沿った輪：(中心, 輪の半径, 法線の向き先（半球の中心。筒の所は None で軸へ）)
+        let mut rings: Vec<([f64; 3], f64, Option<[f64; 3]>)> = vec![];
+        for &deg in &[90.0f64, 60.0, 30.0] {
+            let ph = deg.to_radians();
+            rings.push((vadd(a, vmul(u, -r0 * ph.sin())), r0 * ph.cos(), Some(a)));
+        }
+        let nt = ((l / 6.0).ceil() as usize).max(1);
+        for i in 0..=nt {
+            let t = i as f64 / nt as f64;
+            rings.push((vadd(a, vmul(ab, t)), r0 + (r1 - r0) * t, None));
+        }
+        for &deg in &[30.0f64, 60.0, 90.0] {
+            let ph = deg.to_radians();
+            rings.push((vadd(b, vmul(u, r1 * ph.sin())), r1 * ph.cos(), Some(b)));
+        }
+        let base = nrm.len();
+        for (c, rr, ctr) in &rings {
+            for j in 0..ns {
+                let th = j as f64 / ns as f64 * std::f64::consts::TAU;
+                let rad = vadd(vmul(e1, th.cos()), vmul(e2, th.sin()));
+                let p = vadd(*c, vmul(rad, *rr));
+                let n = match ctr {
+                    Some(q) => {
+                        let d = vsub(*q, p);
+                        let m = vlen(d);
+                        if m > 1e-9 { vmul(d, 1.0 / m) } else { vmul(rad, -1.0) }
+                    }
+                    None => vmul(rad, -1.0),
+                };
+                pos.extend_from_slice(&p);
+                nrm.push(n);
+            }
+        }
+        for i in 0..rings.len() - 1 {
+            for j in 0..ns {
+                let j1 = (j + 1) % ns;
+                quads.push([base + i * ns + j, base + (i + 1) * ns + j, base + i * ns + j1, base + (i + 1) * ns + j1]);
+            }
+        }
+    }
+    let nv = nrm.len();
+    let c0 = v3(&pl.getattr("center")?)?;
+    let wp: Vec<f64> = (0..nv * 3).map(|j| pos[j] + c0[j % 3]).collect();
+    let parts = Planet::sdf_parts(pla(pl)?, &IntoPy::<PyObject>::into_py(f64_2(py, wp, 3)?, py).into_bound(py))
+        .map(|v| IntoPy::<PyObject>::into_py(v, py).into_bound(py))?;
+    let hv = a1(&parts.get_item(0)?)?;
+    let cc = parts.get_item(2)?;
+    if cc.is_none() {
+        return Ok(None);
+    }
+    let cv = a1(&cc)?;
+    // 地面から 0.5 m より深く、ほかのくり抜きの中でない頂点だけ
+    let ok: Vec<bool> = (0..nv).map(|i| hv[i] < -0.5 && cv[i] > -0.05).collect();
+    let stone = [0.44, 0.42, 0.4];
+    let col0: Vec<f64> = (0..nv).flat_map(|_| stone).collect();
+    let col = a2(&pl.call_method1("underground_tint", (f64_2(py, pos.clone(), 3)?, f64_2(py, col0, 3)?))?, 3)?;
+    let s_ = sun(py)?;
+    let mut v = vec![0f32; nv * 12];
+    for i in 0..nv {
+        let nn = nrm[i];
+        let lam = dot(nn, s_).clamp(0.0, 1.0);
+        let rr = &mut v[i * 12..i * 12 + 12];
+        for c in 0..3 {
+            rr[c] = pos[i * 3 + c] as f32;
+            rr[3 + c] = nn[c] as f32;
+            rr[6 + c] = (col.d[i * 3 + c] * (0.62 + 0.18 * lam)) as f32;
+        }
+        rr[9] = 1.0;
+        let ab = [nn[0].abs(), nn[1].abs(), nn[2].abs()];
+        let mut ax = 0;
+        for j in 1..3 {
+            if ab[j] > ab[ax] {
+                ax = j;
+            }
+        }
+        let uu = if ax == 0 { pos[i * 3 + 1] } else { pos[i * 3] };
+        let ww = if ax == 2 { pos[i * 3 + 1] } else { pos[i * 3 + 2] };
+        rr[10] = (uu / 4.0) as f32;
+        rr[11] = (ww / 4.0) as f32;
+    }
+    let mut t: Vec<i64> = vec![];
+    for [p00, p10, p01, p11] in quads {
+        // (i,j) → (i+1,j) → (i,j+1) の順で、内側が表
+        if ok[p00] && ok[p10] && ok[p01] {
+            t.extend_from_slice(&[p00 as i64, p10 as i64, p01 as i64]);
+        }
+        if ok[p10] && ok[p11] && ok[p01] {
+            t.extend_from_slice(&[p10 as i64, p11 as i64, p01 as i64]);
+        }
+    }
+    if t.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((v, t)))
 }
 
 /// チャンク（角 o、一辺 ch）の中の地底湖の水面：(頂点（惑星ローカル）, 頂点の値 12 個ずつ, 三角形)。両面を描く

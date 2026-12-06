@@ -96,7 +96,12 @@ class NetCase(unittest.TestCase):
     def test_join_and_see_same_world(self):
         w, _ = self.make_host(["example_mod"], mode="survival")
         cw = self.join()
-        self.run_frames(450)                                          # 落ちて止まるまで（出現地点は 60 m 上の空中：A-39）
+        self.run_frames(450)                                          # 落ちて止まるまで（出現地点は 500 m 上の空中：A-39・A-46）
+        for _ in range(40):
+            if np.linalg.norm(cw.player.vel) < 0.3:
+                break
+            self.run_frames(60)
+        self.run_frames(120)
         self.assertEqual(set(cw.constructs), set(w.constructs))
         self.assertTrue((self.tmp / "cache" / "example_mod" / "mod.json").exists())     # MOD を受け取った
         self.assertFalse(w.creative or cw.creative, "参加者もサバイバル")

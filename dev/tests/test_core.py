@@ -1112,6 +1112,7 @@ class TestFuelAndFlow(CoreCase):
         def fall(planet, mat):
             w = self.world(full_rigid=True, planets=[{"def": planet, "position": [0, 0, 0], "craters": []}])
             c = self.put(w, [((x, 0, z), mat, None) for x in range(3) for z in range(3)], extra=60.0)
+            w.player.pos = np.asarray(c.pos, float) + np.array([8.0, 0.0, 0.0])   # 機能処理の距離の中に（出現地点は 500 m 上：A-46）
             self.run_for(w, 2.5)
             return float(np.linalg.norm(c.velocity()))
         steel, wood = fall("terra", "steel"), fall("terra", "wood")

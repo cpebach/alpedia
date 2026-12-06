@@ -7,7 +7,7 @@ use super::*;
 use crate::game::construct::{con, Construct};
 
 /// 出現地点：まわりの地面のいちばん高い所からこの高さ（m）の空中
-const SPAWN_AIR: f64 = 60.0;
+const SPAWN_AIR: f64 = 500.0;                      // A-46：60 m では低すぎた
 /// 出現地点のまわりの地面を調べる半径（m）
 const SPAWN_LOOK: f64 = 30.0;
 
