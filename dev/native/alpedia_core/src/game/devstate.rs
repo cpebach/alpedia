@@ -89,7 +89,9 @@ pub fn schema(dtype: &str) -> Option<Vec<F>> {
         "actuator" => vec![tmp("attached", Bool), f("ext", Float, Def::F(0.0)), f("ext_target", Float, Def::StF("ext")),
                         f("ext_speed", Float, Def::PF("speed", 0.5)), f("angle", Float, Def::F(0.0)),
                         f("angle_target", Float, Def::StF("angle")), f("rot_speed", Float, Def::PF("rot_speed", 90.0)),
-                        f("preset", Dict, Def::Preset), f("hinge", Int, Def::I(-1))],
+                        f("preset", Dict, Def::Preset), f("hinge", Int, Def::I(-1)),
+                        // torque＝回転・ヒンジのトルクの上限（N·m。無いか負なら上限なし、0 は自由に回る。A-52）
+                        opt("torque", Float)],
         "processor" => vec![f("progress", Float, Def::F(0.0)), f("enabled", Bool, Def::B(true)), opt("next", Int),
                          f("store", Dict, Def::EmptyDict), tmp("working", Bool)],
         // 操縦席：hotbar＝座っている間のホットバー（9 個の欄。A-27）

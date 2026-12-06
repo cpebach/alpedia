@@ -389,6 +389,9 @@ pub struct Construct {
     pub sleep_epoch: i64,
     #[pyo3(get, set, name = "_in_pool")]
     pub in_pool: bool,
+    /// 地面・ほかの構築物・自分の部分どうしの当たりを調べない（MOD が支える物：レールの上の電車。重さ・関節・力は計算する。A-55）
+    #[pyo3(get, set)]
+    pub no_contact: bool,
     #[pyo3(get, set)]
     pub ext_colliders: PyObject,
     #[pyo3(get, set)]
@@ -699,7 +702,7 @@ impl Construct {
             far_time: 0.0, version: 0, powered: false,
             status: e(), index: e(),
             mode: "soft".into(), calm_t: 0.0, want_soft: false,
-            rb: None, rb_epoch: 0, sleep_epoch: 0, in_pool: false,
+            rb: None, rb_epoch: 0, sleep_epoch: 0, in_pool: false, no_contact: false,
             ext_colliders: PyList::empty_bound(py).into_any().unbind(),
             ext_events: PyList::empty_bound(py).into_any().unbind(),
             anchor: py.None(), asleep: false, sleep_t: 0.0, frame: -2, mass_ref: 0.0, mass_total: 0.0, mass_ver: 0,

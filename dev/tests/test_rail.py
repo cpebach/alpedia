@@ -72,8 +72,10 @@ class TestRail(CoreCase):
         self.run_for(w, 8.0)
         st = ra.riding[c.id]
         trk = ra.track(st["key"])
-        self.assertAlmostEqual(st["s"], trk.length, delta=0.01, msg="端で止まる")
-        self.assertEqual(st["v"], 0.0)
+        # 端の車止めで止まる（記録は後ろの車輪の位置。前の車輪が端にある）
+        self.assertGreater(st["s"], trk.length - 2.5, "端まで走る")
+        self.assertLessEqual(st["s"], trk.length + 0.3, "端から落ちない")
+        self.assertLess(abs(st["v"]), 0.1)
         # 離すと止まっている（ブレーキ）
         w.input_keys = {"s"}
         self.run_for(w, 1.0)
@@ -92,7 +94,65 @@ class TestRail(CoreCase):
         self.run_for(w, 1.0)
         self.assertNotIn(c.id, w.addon("rail").riding, "降ろした車輪はひとりでに乗らない")
         w.interact({"kind": "voxel", "construct": c, "index": i, "face": 2})
+        self.run_for(w, 1.0)
         self.assertIn(c.id, w.addon("rail").riding)
+
+
+def rotor_car(tq=-1.0):
+    """ローターの先に車輪が 4 つの車（+x 向きの操縦席。A-53）。tq はローターのトルク（-1 は上限なし・0 は自由に回る）"""
+    V = [((x, 1, 0), "steel", None) for x in range(4)]
+    V += [((x, 1, z), "steel", None) for x in (1, 2) for z in (-1, 1)]
+    for x in (0, 3):
+        V += [((x, 1, 1), "steel", {"def": "actuator", "dir": 4, "state": {"torque": tq}}),
+              ((x, 1, 2), "steel", {"def": "wheel", "dir": 4})]
+        V += [((x, 1, -1), "steel", {"def": "actuator", "dir": 5, "state": {"torque": tq}}),
+              ((x, 1, -2), "steel", {"def": "wheel", "dir": 4})]
+    V += [((1, 2, 0), "steel", {"def": "seat", "dir": 0}), ((2, 2, 0), "steel", {"def": "battery", "dir": 2})]
+    return V
+
+
+class TestWheels(CoreCase):
+    """車輪は大きな円盤。ローターの先に付けると駆動輪（A-53）"""
+
+    def car(self, tq):
+        w = self.world()
+        p, up = self.ground(w, 1.0)
+        c = Construct.from_voxels(w.registry, rotor_car(tq), p + up * 0.5, np.eye(3), size=0.5, name="車")
+        w.add_construct(c)
+        w.player.pos = c.pos.mean(0) + np.array([5.0, 0, 0])
+        self.run_for(w, 1.0)
+        return w, c
+
+    def test_rotor_wheels_drive(self):
+        w, c = self.car(-1.0)
+        ra = w.addon("rail")
+        self.assertEqual(len(ra._wheels(c)), 4)
+        self.assertTrue(all(r[2] is not None for r in ra._wheels(c)), "ローターの先の車輪")
+        seat = next(i for i, d in enumerate(c.devs) if d and d["def"] == "seat")
+        x0 = c.center_of_mass().copy()
+        w.player.seated = (c.id, tuple(c.cells[seat]))
+        w.input_keys = {"w"}
+        self.run_for(w, 3.0)
+        x1 = c.center_of_mass().copy()
+        self.assertGreater(float(x1[0] - x0[0]), 1.0, "W でローターが回り、前（操縦席の向き）へ走る")
+        self.assertLess(abs(float(x1[2] - x0[2])), 0.5, "まっすぐ")
+        w.input_keys = set()
+        self.run_for(w, 2.0)
+        x2 = c.center_of_mass().copy()
+        self.run_for(w, 1.0)
+        self.assertLess(float(np.linalg.norm(c.center_of_mass() - x2)), 0.1, "離すとローターが止まり、車も止まる")
+
+    def test_torque_zero_rolls_free(self):
+        out = {}
+        for tq in (0.0, -1.0):
+            w, c = self.car(tq)
+            c.wake(True)
+            c.vel = np.asarray(c.vel, float) + np.array([2.0, 0.0, 0.0])
+            x0 = c.center_of_mass().copy()
+            self.run_for(w, 1.0)
+            out[tq] = float(c.center_of_mass()[0] - x0[0])
+        self.assertGreater(out[0.0], 1.0, "トルク 0 の車輪は自由に転がる")
+        self.assertLess(out[-1.0], 0.6, "止まったローターの車輪は転がらない")
 
 
 class TestMegalopolis(CoreCase):
@@ -104,7 +164,7 @@ class TestMegalopolis(CoreCase):
         from megalopolis.code.addon import MegaAddon
         from main.world import World, default_bodies
         from test_core import CFG
-        self.world(planets=default_bodies("terra", False, False))
+        self.world(planets=default_bodies("terra", False, False), full_rigid=True)   # 新しいワールドと同じ（電車は関節つき剛体。A-55）
         w = World("t", CFG, addons=[MegaAddon()]).load()
         return w, w.addon("megalopolis")
 
@@ -123,9 +183,10 @@ class TestMegalopolis(CoreCase):
                 if conn & set(ln["nodes"]):
                     conn |= set(ln["nodes"])
         self.assertEqual(conn, {s["id"] for s in m.plan["sites"]})
-        # 複線がレールの機能に登録されている
+        # 線路の真ん中の線はレールの機能に登録しない（車輪は区間のレールのブロックに乗る。A-55）
         ra = w.addon("rail")
-        self.assertEqual(len([k for k in ra.ext if k.startswith("mega:")]), 2 * len(m.plan["lines"]))
+        self.assertFalse([k for k in ra.ext if k.startswith("mega:")])
+        self.assertEqual(len(m.route_tracks), len(m.plan["lines"]))
         # 線路のそばに建物は無い・高い塔がある
         pl = w.planets[0]
         LP = plan.unit(np.concatenate([ln["P"] for ln in m.plan["lines"]]))
@@ -137,8 +198,32 @@ class TestMegalopolis(CoreCase):
         w2, m2 = self.mega()
         self.assertEqual([b["id"] for b in m2.plan["buildings"]][:50], [b["id"] for b in m.plan["buildings"]][:50])
 
+    def test_segment_and_train_blocks(self):
+        """A-54・A-55：線路の区間のレールはレールのブロック（枕木なし）。張り出した線路は谷側に斜めの支え・山側に擁壁。
+        編成は 1 つの構築物：車輪はローターの先、車両の間はトルク 0 のヒンジ"""
+        from megalopolis.code import build
+        V = build.segment(10)
+        self.assertEqual(sum(1 for v in V if v[2] and v[2]["def"] == "rail"), 4 * 10)
+        self.assertFalse(any(m == "wood" for _, m, _ in V), "枕木は作らない")
+        V = build.segment(12, kind="shelf", shelf=(1, 4.0, 3.0))
+        cells = {v[0] for v in V}
+        self.assertTrue(any(c[1] < -2 and c[0] > build.SEG_W // 2 for c in cells), "谷側（右）の下に支え")
+        self.assertTrue(any(c[1] > 3 and c[0] == 0 for c in cells), "山側（左）に擁壁")
+        V = build.train("hull_red", 3)
+        hinges = [v for v in V if v[2] and v[2]["def"] == "hinge"]
+        self.assertEqual(len(hinges), 2)
+        self.assertTrue(all(v[2]["state"]["torque"] == 0.0 for v in hinges))
+        wheels = [v for v in V if v[2] and v[2]["def"] == "wheel"]
+        self.assertEqual(len(wheels), 3 * 2 * len(build.AXLE_Z))
+        at = {v[0]: v for v in V}
+        for (x, y, z), _, d in wheels:
+            nb = at.get((x + (1 if d["dir"] == 1 else -1), y, z))
+            self.assertTrue(nb and nb[2] and nb[2]["def"] == "actuator", "車輪の横にローター")
+            self.assertNotIn((x, y + 1, z), at, "車輪は車体とつながらない")
+
     def test_lines_follow_terrain(self):
-        """A-24：線路は地形に合わせて曲がり、高架・橋・切り通し・トンネルになる。地面にめり込まない。掘った所は通れる"""
+        """A-24：線路は地形に合わせて曲がり、高架・橋・切り通し・トンネルになる。地面にめり込まない。掘った所は通れる。
+        A-54：平らでない所はトンネル・高架にせず、斜面に張り出した線路（レールは地面から SHELF_DEV m の中）"""
         from megalopolis.code import transit
         w, m = self.mega()
         pl = w.planets[0]
@@ -147,7 +232,11 @@ class TestMegalopolis(CoreCase):
             r = np.linalg.norm(ln["P"], axis=1)
             g = ln["ground"]
             self.assertEqual(len(ln["kinds"]), len(ln["P"]) - 1)
+            self.assertTrue(transit.shelf_fits(ln["P"], g, ln["water"], ln["side"]), "平らでない所でトンネル・高架にならない")
+            st = transit.steep_mask(ln["side"])
             for i, k in enumerate(ln["kinds"]):
+                if st[i] and st[i + 1] and k not in (transit.BRIDGE, transit.SHARED):
+                    self.assertEqual(k, transit.SHELF, "横に傾いた所は張り出した線路")
                 if k in (transit.GROUND, transit.VIADUCT):
                     self.assertLessEqual(max(g[i], g[i + 1]), min(r[i], r[i + 1]) + transit.CUT_ABOVE + 0.05, "地面にめり込まない")
                 if k in (transit.CUT, transit.TUNNEL):
@@ -361,8 +450,8 @@ class TestMegaLife(CoreCase):
         shops = sum(1 for c in metro for n in c.npcs if n["role"] in ("trader", "estate", "dept"))
         self.assertGreater(len(walkers), 2 * shops)
 
-    def test_routes_signs_and_underground(self):
-        """A-25：一つなぎにできる線は 1 本の路線（途中の駅に止まる）。車内・駅の案内。地下駅は地上への階段"""
+    def test_routes_signs_and_stations(self):
+        """A-25：一つなぎにできる線は 1 本の路線（途中の駅に止まる）。車内・駅の案内。駅は地上（A-54：地下駅はやめた）"""
         m = self.w.addon("megalopolis")
         L = m.plan["lines"]
         self.assertTrue(any(len(ln["stations"]) >= 3 for ln in L), "何駅も通る路線")
@@ -383,21 +472,18 @@ class TestMegaLife(CoreCase):
         if hub is not None:
             self.assertTrue(m.transfers(*hub))
             self.assertIn("乗り換え", m.station_text(hub[0], hub[1], +1, 0.0))
-        # 地下駅：ホームのまわりはくり抜いてあり、階段は地上まで
+        # 駅は地上：ホームの上は空いている（地面が高ければ掘ってある）。地下駅の階段は無い
         pl = self.w.planets[0]
         from megalopolis.code import transit
         for ln in L:
             S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(ln["P"], axis=0), axis=1))])
             for s_ in ln["stations"]:
-                if not s_["underground"] or s_.get("alias"):
+                self.assertNotIn("stairs", s_)
+                if s_.get("alias"):
                     continue                             # alias：スイッチバックで折り返した後の同じ駅（建てない）
                 p, t, u, r = transit.frame_at(ln["P"], ln["U"], S, s_["s"])
                 for x in (-6.0, 6.0):
                     self.assertGreater(float(pl.sdf((pl.center + p + r * x + u * 2.0)[None])[0]), 0.0, "ホームの上は空いている")
-                self.assertEqual(len(s_["stairs"]), 2)
-                for side, run in s_["stairs"]:
-                    top = p + r * side * (transit.STAIR_X + run) + u * (1.0 + transit.STAIR_RISE * run)
-                    self.assertGreater(float(pl.sdf((pl.center + top + u * 0.3)[None])[0]), 0.0, "階段の上は地上")
         # 地上・高架の駅は地面まで下りる階段があり、駅までの道は階段の地面の端から始まる（A-45）
         acc = {(a_["node"], a_["line"]): a_ for a_ in m.plan["access"]}
         for ln in L:

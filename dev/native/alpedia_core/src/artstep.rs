@@ -5,9 +5,37 @@
 //! Python の numpy 配列のまま持ち、ここでその場で書き換える。街などの MOD の箱との接触は Python で集めて渡す。
 
 use nalgebra::{Matrix3, Vector3};
+use rayon::prelude::*;
 
 use crate::art;
 use crate::body::{self, PlanetCtx, Topo};
+
+/// 頂点がこれより多い物は、頂点ごとの計算を並べて行う（大きな電車。A-55）
+pub(crate) const PAR_MIN: usize = 8192;
+
+/// 頂点ごとの値を部分ごとに足す（部分 k の n 個の値は out[n*k..n*k+n]）。頂点が多ければ並べて計算する
+fn part_sums<F: Fn(usize, &mut [f64]) + Sync>(nv: usize, g: usize, n: usize, f: F) -> Vec<f64> {
+    if nv < PAR_MIN {
+        let mut acc = vec![0.0; g * n];
+        for i in 0..nv {
+            f(i, &mut acc);
+        }
+        return acc;
+    }
+    (0..nv)
+        .into_par_iter()
+        .with_min_len(2048)
+        .fold(|| vec![0.0; g * n], |mut acc, i| {
+            f(i, &mut acc);
+            acc
+        })
+        .reduce(|| vec![0.0; g * n], |mut a, b| {
+            for (p, q) in a.iter_mut().zip(b.iter()) {
+                *p += q;
+            }
+            a
+        })
+}
 
 /// 押し出し（アクチュエーターの出力面を押し出す）1つ
 pub struct Ext {
@@ -63,28 +91,29 @@ impl ArtTopo {
 pub fn fit(pos: &[f64], x: &mut [f64], r: &mut [f64], vl: &[f64], mass: &[f64], at: &ArtTopo) {
     let g = at.g;
     let nv = mass.len();
-    let mut sx = vec![0.0; 3 * g];
-    for i in 0..nv {
+    let sx = part_sums(nv, g, 3, |i, acc| {
         let k = at.vg[i] as usize;
         for a in 0..3 {
-            sx[3 * k + a] += mass[i] * pos[3 * i + a];
+            acc[3 * k + a] += mass[i] * pos[3 * i + a];
         }
-    }
+    });
     for k in 0..g {
         let m = 1.0 / at.inv_m[k];
         for a in 0..3 {
             x[3 * k + a] = sx[3 * k + a] / m;
         }
     }
-    let mut hm = vec![Matrix3::<f64>::zeros(); g];
-    for i in 0..nv {
+    let xs: &[f64] = x;
+    let hs = part_sums(nv, g, 9, |i, acc| {
         let k = at.vg[i] as usize;
         for a in 0..3 {
+            let ma = mass[i] * vl[3 * i + a];
             for b in 0..3 {
-                hm[k][(a, b)] += mass[i] * vl[3 * i + a] * (pos[3 * i + b] - x[3 * k + b]);
+                acc[9 * k + 3 * a + b] += ma * (pos[3 * i + b] - xs[3 * k + b]);
             }
         }
-    }
+    });
+    let hm: Vec<Matrix3<f64>> = (0..g).map(|k| Matrix3::from_fn(|a, b| hs[9 * k + 3 * a + b])).collect();
     for k in 0..g {
         let svd = hm[k].svd(true, true);
         let u = svd.u.unwrap();
@@ -113,37 +142,41 @@ pub fn fit(pos: &[f64], x: &mut [f64], r: &mut [f64], vl: &[f64], mass: &[f64], 
 
 /// 部分ごとの姿勢から頂点の位置を作る
 pub fn write(pos: &mut [f64], x: &[f64], r: &[f64], vl: &[f64], at: &ArtTopo) {
-    let gv: Vec<i64> = (0..at.vg.len() as i64).collect();
-    art::art_write(pos, x, r, &gv, &at.vg, vl);
+    let nv = at.vg.len();
+    let one = |i: usize, p: &mut [f64]| p.copy_from_slice(&art::local_to_world(x, r, at.vg[i] as usize, &vl[3 * i..3 * i + 3]));
+    if nv >= PAR_MIN {
+        pos[..3 * nv].par_chunks_mut(3).enumerate().with_min_len(2048).for_each(|(i, p)| one(i, p));
+    } else {
+        pos[..3 * nv].chunks_mut(3).enumerate().for_each(|(i, p)| one(i, p));
+    }
 }
 
 /// 部分ごとの速度（並進 V・角速度 W）。運動量・角運動量を保つ
 fn part_velocity(pos: &[f64], vel: &[f64], x: &[f64], r: &[f64], mass: &[f64], at: &ArtTopo) -> (Vec<f64>, Vec<f64>) {
     let g = at.g;
     let nv = mass.len();
-    let mut v = vec![0.0; 3 * g];
-    for i in 0..nv {
+    let mut v = part_sums(nv, g, 3, |i, acc| {
         let k = at.vg[i] as usize;
         for a in 0..3 {
-            v[3 * k + a] += mass[i] * vel[3 * i + a];
+            acc[3 * k + a] += mass[i] * vel[3 * i + a];
         }
-    }
+    });
     for k in 0..g {
         let m = 1.0 / at.inv_m[k];
         for a in 0..3 {
             v[3 * k + a] /= m;
         }
     }
-    let mut l = vec![0.0; 3 * g];
-    for i in 0..nv {
+    let vs: &[f64] = &v;
+    let l = part_sums(nv, g, 3, |i, acc| {
         let k = at.vg[i] as usize;
         let ri = [pos[3 * i] - x[3 * k], pos[3 * i + 1] - x[3 * k + 1], pos[3 * i + 2] - x[3 * k + 2]];
-        let dv = [vel[3 * i] - v[3 * k], vel[3 * i + 1] - v[3 * k + 1], vel[3 * i + 2] - v[3 * k + 2]];
+        let dv = [vel[3 * i] - vs[3 * k], vel[3 * i + 1] - vs[3 * k + 1], vel[3 * i + 2] - vs[3 * k + 2]];
         let c = body::cross(ri, dv);
         for a in 0..3 {
-            l[3 * k + a] += c[a] * mass[i];
+            acc[3 * k + a] += c[a] * mass[i];
         }
-    }
+    });
     let mut w = vec![0.0; 3 * g];
     for k in 0..g {
         let rm = body::m3(&r[9 * k..9 * k + 9]);
@@ -162,10 +195,14 @@ fn part_velocity(pos: &[f64], vel: &[f64], x: &[f64], r: &[f64], mass: &[f64], a
 pub fn predict(
     pos: &mut [f64], vel: &mut [f64], prev: &mut [f64], force: &[f64], t: &Topo, at: &ArtTopo, x: &mut [f64],
     r: &mut [f64], vl: &mut [f64], vl0: &[f64], ext_applied: &mut [f64], ext_want: &[f64], ext_speed: &[f64],
-    planets: &[PlanetCtx], scale: f64, h: f64, cav: &[[i64; 6]],
+    planets: &[PlanetCtx], scale: f64, h: f64, cav: &[[i64; 6]], light: bool,
 ) -> (Vec<usize>, Vec<[f64; 3]>) {
     let mut pt = std::time::Instant::now();
-    body::integrate_forces(pos, vel, force, t, planets, scale, h, cav);
+    if light {
+        body::integrate_forces_light(pos, vel, force, t, planets, scale, h);
+    } else {
+        body::integrate_forces(pos, vel, force, t, planets, scale, h, cav);
+    }
     fit(pos, x, r, vl, &t.mass, at);
     let nv = t.mass.len();
     let mut defo = (Vec::new(), Vec::new());
@@ -354,7 +391,7 @@ pub fn solve(
     let mut lam = vec![0.0; nc];
     art::art_solve(
         x, r, &at.inv_m_s, &at.iinv_b_s, &at.ra, &at.rb, &la, &lb, &lc, &ang, &cap, &cg, &cl, &cn, &cd, &cp, &cprev, &cvs,
-        &cmu, h, at.iters, &mut lam, &at.hk,
+        &cmu, h, at.iters, &mut lam, &at.hk, rot_speed.get(nr..).unwrap_or(&[]),
     );
     write(pos, x, r, vl, at);
     crate::prof::add(19, &mut pt);

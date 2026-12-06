@@ -77,7 +77,7 @@ fn ang_w(r: &[f64], ib: &[f64], g: usize, ux: f64, uy: f64, uz: f64) -> f64 {
 }
 
 #[inline]
-fn local_to_world(x: &[f64], r: &[f64], g: usize, l: &[f64]) -> [f64; 3] {
+pub(crate) fn local_to_world(x: &[f64], r: &[f64], g: usize, l: &[f64]) -> [f64; 3] {
     let rg = &r[9 * g..9 * g + 9];
     [
         x[3 * g] + rg[0] * l[0] + rg[1] * l[1] + rg[2] * l[2],
@@ -91,12 +91,13 @@ fn local_to_world(x: &[f64], r: &[f64], g: usize, l: &[f64]) -> [f64; 3] {
 pub fn art_solve(
     x: &mut [f64], r: &mut [f64], inv_m: &[f64], ib: &[f64], ra: &[i64], rb: &[i64], la: &[f64], lb: &[f64],
     lc: &[f64], ang: &[f64], cap: &[f64], cg: &[i64], cl: &[f64], cn: &[f64], cd: &[f64], cp: &[f64],
-    cprev: &[f64], cvs: &[f64], cmu: &[f64], h: f64, iters: i64, lam_n: &mut [f64], hk: &[i64],
+    cprev: &[f64], cvs: &[f64], cmu: &[f64], h: f64, iters: i64, lam_n: &mut [f64], hk: &[i64], tq: &[f64],
 ) {
     let nr = ra.len();
     let nc = cg.len();
     let mut lam_t = vec![0.0; nc];
     let mut used = vec![0.0; nr];
+    let mut used_t = vec![0.0; nr];
     let mut pa = [[0.0; 3]; 4];
     let mut tg = [[0.0; 3]; 4];
     let mut pb = [[0.0; 3]; 4];
@@ -204,9 +205,16 @@ pub fn art_solve(
                 rot_left(&mut r[9 * a..9 * a + 9], -pax, -pay, -paz);
             }
             // (1b) ねじれ（モーター。1サブステップの上限 cap）
-            let room = (cap[q] - used[q]).max(0.0);
+            let mut room = (cap[q] - used[q]).max(0.0);
+            // トルクの上限（A-52）：1サブステップに直せるねじれは τ h² (1/I_a + 1/I_b) まで。0 なら自由に回る
+            let tmax = tq.get(q).copied().unwrap_or(f64::INFINITY);
+            if tmax.is_finite() {
+                let lim = tmax.max(0.0) * h * h * (ang_w(r, ib, a, nx, ny, nz) + ang_w(r, ib, b, nx, ny, nz));
+                room = room.min((lim - used_t[q]).max(0.0));
+            }
             tw = tw.clamp(-room, room);
             used[q] += tw.abs();
+            used_t[q] += tw.abs();
             if tw.abs() > 1e-14 {
                 let lam = tw / (ang_w(r, ib, a, nx, ny, nz) + ang_w(r, ib, b, nx, ny, nz)).max(1e-30);
                 let (pbx, pby, pbz) = iw(r, ib, b, nx * lam, ny * lam, nz * lam);

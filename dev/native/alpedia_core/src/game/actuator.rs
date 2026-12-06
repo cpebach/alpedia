@@ -86,6 +86,13 @@ fn sget<'py>(st: &Bound<'py, PyAny>, k: &str, default: impl IntoPy<PyObject>) ->
     st.dget2(k, default.into_py(st.py()))
 }
 
+/// 回転・ヒンジのトルクの上限（N·m。A-52）：状態の "torque"。無いか負なら上限なし（inf）、0 は自由に回る（力を出さない）
+pub fn act_torque(st: &Bound<'_, PyAny>) -> R<f64> {
+    let v = st.dget2("torque", (-1.0f64).into_py(st.py()))?;
+    let t = float_of(&v).unwrap_or(-1.0);
+    Ok(if t < 0.0 || !t.is_finite() { f64::INFINITY } else { t })
+}
+
 /// アクチュエーターの種類："rotor" / "piston" / "hinge" / "both"
 pub fn motion(dev: &Bound<'_, PyAny>, reg: Option<&Bound<'_, PyAny>>) -> R<&'static str> {
     let py = dev.py();

@@ -368,6 +368,7 @@ impl ActuatorPanel {
         pr.set_item("action", p.dget2("action", "rotate")?)?;
         pr.set_item("amount", p.dget2("amount", 90.0)?)?;
         pr.set_item("speed", p.dget2("speed", 90.0)?)?;
+        pr.set_item("torque", st.dget2("torque", -1.0)?)?;
         Self::sa_preset(slf, pr)?;
         Self::_fix_values(slf).map(|v| IntoPy::<PyObject>::into_py(v, slf.py()).into_bound(slf.py()))?;
         Ok(())
@@ -389,6 +390,7 @@ impl ActuatorPanel {
             let am = if hinge { ac.getattr("HINGE_AMOUNTS")? } else { au.getattr("ROT_AMOUNTS")? };
             p.set_item("amount", near.call1((am, p.get_item("amount")?, 90.0))?)?;
             p.set_item("speed", near.call1((au.getattr("ROT_SPEEDS")?, p.get_item("speed")?, 90.0))?)?;
+            p.set_item("torque", near.call1((au.getattr("TORQUES")?, p.dget2("torque", -1.0)?, -1.0))?)?;
         } else if act_.eq("extend")? || act_.eq("retract")? {
             let am = p.get_item("amount")?;
             let am = if am.is_truthy()? { am } else { 1.0f64.into_py(py).into_bound(py) };
@@ -428,13 +430,16 @@ impl ActuatorPanel {
             let am = if hinge { ac.getattr("HINGE_AMOUNTS")? } else { au.getattr("ROT_AMOUNTS")? };
             Self::_row(slf, if hinge { "曲げる角度" } else { "回転量" }, y - 0.08, &am, &p.get_item("amount")?, fmt(py, "+.0f", "°")?, setter("amount")?)?;
             Self::_row(slf, "速さ", y - 0.16, &au.getattr("ROT_SPEEDS")?, &p.get_item("speed")?, fmt(py, ".0f", "°/秒")?, setter("speed")?)?;
+            // トルクの上限（A-52）：0 は力を出さず自由に回る（車両の連結など）
+            let tf = Py::new(py, Fmt { names: au.getattr("TORQUE_NAMES")?.unbind(), spec: String::new(), unit: String::new() })?.into_any();
+            Self::_row(slf, "トルク", y - 0.24, &au.getattr("TORQUES")?, &p.get_item("torque")?, tf, setter("torque")?)?;
             if hinge {
                 let dev = dev_of(s, &i)?;
                 let k = PyDict::new_bound(py);
                 k.set_item("align", 1)?;
                 k.set_item("anchor", (0.5, 0.5))?;
                 s.call_method("text", (format!("{}：ブロックの中心を軸に -90〜+90° 振ります。E を押すたびにこの角度と 0° を行き来します。\n倒れる側は置き方で決まります（置くときに見ていた側が +）",
-                    ac.call_method1("mode_name", (dev.get_item("state")?, &dev))?.str()?), 0.0, y - 0.23, 0.015, GREY), Some(&k))?;
+                    ac.call_method1("mode_name", (dev.get_item("state")?, &dev))?.str()?), 0.0, y - 0.31, 0.015, GREY), Some(&k))?;
             }
         } else if act_.eq("extend")? || act_.eq("retract")? {
             Self::_row(slf, "移動量", y - 0.08, &au.getattr("EXT_AMOUNTS")?, &p.get_item("amount")?, fmt(py, ".2f", " ブロック")?, setter("amount")?)?;
@@ -453,7 +458,7 @@ impl ActuatorPanel {
         k.set_item("align", 1)?;
         k.set_item("anchor", (0.5, 0.5))?;
         s.call_method("text", ("閉じた後、このアクチュエーターを見て E で実行します\n操縦席では X キーで実行／コンピューターからは rotate() extend() など",
-            0.0, -0.205, 0.0155, GREY), Some(&k))?;
+            0.0, -0.245, 0.0155, GREY), Some(&k))?;
         s.call_method1("button", ("設定して閉じる", -0.3, -0.3, 0.26, 0.055, a(s, "save_close")?, (0.2, 0.45, 0.3, 1.0), 0.02))?;
         s.call_method1("button", ("今すぐ実行", 0.0, -0.3, 0.26, 0.055, a(s, "run_now")?, (0.2, 0.5, 0.3, 1.0), 0.02))?;
         s.call_method1("button", ("キャンセル", 0.3, -0.3, 0.26, 0.055, a(s, "close")?, (0.3, 0.3, 0.33, 1.0), 0.02))?;
@@ -492,7 +497,15 @@ impl ActuatorPanel {
         }
         let d = PyDict::new_bound(s.py());
         d.call_method1("update", (Self::ga_preset(slf)?,))?;
-        dev_of(s, &i)?.get_item("state")?.set_item("preset", d)?;
+        let st = dev_of(s, &i)?.get_item("state")?;
+        // トルクは動作ではなくアクチュエーターの設定（A-52）
+        if let Ok(t) = d.get_item("torque") {
+            if let Some(t) = t {
+                st.set_item("torque", t)?;
+            }
+            d.del_item("torque")?;
+        }
+        st.set_item("preset", d)?;
         Ok(true)
     }
     pub(crate) fn save_close(slf: &Bound<'_, Self>) -> R<()> {

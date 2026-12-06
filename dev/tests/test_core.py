@@ -590,6 +590,32 @@ class TestScripts(CoreCase):
                              ["state"]["hinge"], 5, "曲がる側は保存される")
             shutil.rmtree(w.dir)
 
+    def test_free_hinge_torque_zero(self):
+        """トルク 0 のヒンジは力を出さず自由に曲がる（車両の連結など。A-52）：立てた腕は押すと倒れる。上限なしなら立ったまま。完全剛体モードでも同じ"""
+        for full in (False, True):
+            heights = {}
+            for tq in (0.0, -1.0):
+                w = self.world(full_rigid=full)
+                vox = [((x, 0, z), "steel", None) for x in range(3) for z in range(3)]
+                vox += [((1, 1, 1), "steel", {"def": "hinge", "dir": 2, "name": "arm", "state": {"hinge": 5, "torque": tq}})]
+                vox += [((1, 2 + k, 1), "aluminum", None) for k in range(3)]
+                c = self.put(w, vox, extra=0.4)
+                w.player.pos = c.pos.mean(0) + np.array([6.0, 0.0, 0.0])      # 機能処理の距離の中に
+                self.run_for(w, 0.5)
+                tip = 8 * c.index[(1, 4, 1)]
+                i = next(k for k, d in enumerate(c.devs) if d and d["def"] == "hinge")
+                side = c.voxel_frames()[i][2]
+                for k in range(3):
+                    j = 8 * c.index[(1, 2 + k, 1)]
+                    c.vel[j:j + 8] += side * (0.6 * (k + 1))
+                c.wake(True)
+                self.run_for(w, 3.0)
+                up = c.pos[tip:tip + 8].mean(0) - c.pos[8 * i:8 * i + 8].mean(0)
+                heights[tq] = float(up @ c.voxel_frames()[i][1]) / c.size
+                shutil.rmtree(w.dir)
+            self.assertLess(heights[0.0], 1.5, f"トルク 0 は倒れる {heights} {full}")
+            self.assertGreater(heights[-1.0], 2.5, f"上限なしは立ったまま {heights} {full}")
+
     def test_transformer_robot(self):
         """設計図の変形ロボット：座ると浮く・横へ速く・Q でロケット（腕・ポッドが動き、推進機が全部下を向いて速く上がる）・
         降りると人型に戻ってハッチが開く。センサーの傾きはコンピューターの付いた部分で測る（変形しても狂わない）"""

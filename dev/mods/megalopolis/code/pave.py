@@ -14,6 +14,8 @@ ROAD_HALF = 5.5             # 道路の幅の半分（m。片側 2 車線）
 ROAD_EDGE = 2.0
 ACCESS_HALF = 2.5           # 駅から町までの道の幅の半分（m。A-39）
 ROAD_UNDER = 6.0            # 高架でレールが地面からこれより高い所の下には道路を塗らない（m。A-27）
+TRACK_HALF = 6.5            # 線路の帯の幅の半分（m）：草木を生やさない（線路の構築物は幅 9 m。A-50）
+TRACK_C = (0.33, 0.31, 0.28)  # 線路の帯の地面の色（バラスト）
 ASPHALT = [(0.19, 0.19, 0.205), (0.215, 0.215, 0.23), (0.17, 0.17, 0.185)]
 CONCRETE = [(0.50, 0.50, 0.49), (0.46, 0.46, 0.45)]
 YARD = [(0.43, 0.42, 0.39), (0.39, 0.38, 0.355)]
@@ -85,6 +87,20 @@ def apply(pl, mplan, seed):
             if k in ("tunnel", "bridge", "end", "shared") or (k == "viaduct" and (hi[i] or hi[min(i + 1, len(hi) - 1)])):
                 if len(run) >= 2:
                     nat.set_pave_strip(f"mega:road:{ln['id']}:{part}", Pr[run[0]:run[-1] + 2], ROAD_HALF, ROAD_EDGE, ASPHALT[0])
+                    part += 1
+                run = []
+            else:
+                run.append(i)
+    # 線路の帯（A-50）：線路の上・すぐ横に草木が生えないように。トンネル・橋・高い高架の所は地面から離れているので塗らない
+    for ln in mplan["lines"]:
+        P = plan.unit(np.asarray(ln["P"], float))
+        ks = ln.get("kinds") or ["ground"] * (len(P) - 1)
+        hi = np.linalg.norm(np.asarray(ln["P"], float), axis=1) - np.asarray(ln["ground"], float) > ROAD_UNDER
+        run, part = [], 0
+        for i, k in enumerate(ks + ["end"]):
+            if k in ("tunnel", "bridge", "end") or (k == "viaduct" and (hi[i] or hi[min(i + 1, len(hi) - 1)])):
+                if len(run) >= 1:
+                    nat.set_pave_strip(f"mega:track:{ln['id']}:{part}", np.ascontiguousarray(P[run[0]:run[-1] + 2]), TRACK_HALF, 1.5, TRACK_C)
                     part += 1
                 run = []
             else:

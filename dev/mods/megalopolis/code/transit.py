@@ -20,12 +20,12 @@ GRID = 420.0               # 計画の格子の間隔（m）
 BRIDGE_MAX = 900.0         # 線路が続けて水の上を渡ってよい長さ（m）。それより長い海はフェリー
 FERRY_DEPTH = 4.0          # フェリーが通る海の深さ（m）
 SEA_STEP = 40.0            # フェリーの道筋の点の間隔（m）
-TOWN_GAP = 35.0            # 街の縁から駅（線路の端）まで（m）
+TOWN_GAP = 14.0            # 街の縁から駅（線路の真ん中）まで（m。駅は町にくっつける。A-54：35 m で町から遠かった）
 TOWN_COST = 25.0           # ほかの街の中を通る道の重み
 CLIMB_COST = 22.0          # 1 m 上り下りするごとに足す長さ（m）
 WATER_COST = 6.0           # 水の上を渡る道の重み（橋）
 SMOOTH_ITERS = 80          # 道をなめらかにする回数（多いほどカーブがゆるい）
-BENCH_SIDE = 7.0           # 線路の真ん中から両側のこの所の地面より下げない（m。斜面で山側を削らず、谷側へ張り出す高架に。A-41）
+BENCH_SIDE = 7.0           # 横の傾きを調べる所：線路の真ん中から両側へ（m）
 HIGH_SPAN = 600.0          # 地面から VIADUCT_MAX より高い所が続いてよい長さ（m）：似た高さの土地の間の谷を渡る橋（A-41）
 HIGH_MAX = 220.0           # 橋の高さの上限（m）
 VIADUCT_MAX = 50.0         # 線路が地面（水面）からこれより高くなる線は作らない（A-39：高さ 400 m の高架ができていた）
@@ -36,8 +36,10 @@ STEEP_COST = 150.0         # 坂の上限を越える上り下り 1 m ごとに�
 GRADE_SLACK = 1.3          # 格子の辺の上り下りが（坂の上限 × 長さ）のこの倍までは高くしない（辺の途中でならせる分）
 ALT_COST = 1.0 / 500.0     # 標高 1 m ごとに足す長さの割合（低い所ほど安い：谷・海沿いを通る）
 
-# 区間の種類
-GROUND, VIADUCT, BRIDGE, CUT, TUNNEL = "ground", "viaduct", "bridge", "cut", "tunnel"
+# 区間の種類。SHELF は斜面に張り出した線路（山側を削って擁壁、谷側は床を張り出して斜めの支え。A-54）
+GROUND, VIADUCT, BRIDGE, CUT, TUNNEL, SHELF = "ground", "viaduct", "bridge", "cut", "tunnel", "shelf"
+SHELF_SLOPE = 0.12         # 横の傾き（両側 BENCH_SIDE の地面の差 ÷ 幅）がこれより急なら張り出した線路（平らでない所。A-54）
+SHELF_DEV = 9.0            # 粗い道で、平らでない所のレールが地面からこれ（m）より離れれば、斜面に沿う細かい道にする
 BORE_R = 5.2               # くり抜きの半径（m）
 BORE_UP = 2.6              # くり抜きの中心：レールの上面から上へ（m）
 VIADUCT_CLEAR = 3.0        # 床の下にこれより空きがあれば高架
@@ -207,7 +209,7 @@ def _relax(Dd, iters):
 
 
 FINE = 30.0                # 細かい道探しの格子の間隔の下限（m。A-39）
-FINE_MAX = 60000           # 細かい道探しの格子の点の数の上限（多ければ間隔を広げる）
+FINE_MAX = 30000           # 細かい道探しの格子の点の数の上限（多ければ間隔を広げる。A-54：細かい道を使うことが増えたので減らした）
 FINE_GREED = 1.2           # 見込みに掛ける倍率（1 より大きいと探す点が減る。道は少しだけ最短から外れる）
 FINE_MARGIN = 1500.0       # 細かい道探しの範囲：2 つの駅を結ぶ向きの前後の余り（m）
 FINE_SIDE = 2500.0         # 細かい道探しの範囲：横の半幅の下限（m）
@@ -226,7 +228,7 @@ def _unkink(D, R, step, max_deg=UNKINK_BEND, iters=UNKINK_ITERS):
     A-41：つなぎ目で 85〜130 度折れて、2 本を直通にできず終点が 2 つ並んでいた）"""
     Dd = _resample(np.asarray(D, float), R, step)
     cmax = np.cos(np.radians(max_deg))
-    for _ in range(iters):
+    for it in range(iters):
         if len(Dd) < 3:
             break
         T = np.diff(Dd, axis=0)
@@ -240,8 +242,9 @@ def _unkink(D, R, step, max_deg=UNKINK_BEND, iters=UNKINK_ITERS):
         m[0] = m[-1] = False
         Dd[m] = Dd[m] * 0.5 + (np.roll(Dd, 1, 0)[m] + np.roll(Dd, -1, 0)[m]) * 0.25
         Dd /= np.sqrt(np.einsum("ij,ij->i", Dd, Dd))[:, None]
-        Dd = _resample(Dd, R, step)
-    return _densify(Dd, R, step)
+        if it % 4 == 3:
+            Dd = _resample(Dd, R, step)                      # 間隔をそろえ直すのは時々（毎回だと遅い。A-54）
+    return _densify(_resample(Dd, R, step), R, step)
 
 
 def _hermite(pts, tans, R, step, scale=1.0):
@@ -264,17 +267,26 @@ def fine_path(pl, p0, p1, avoid=()):
     遠回りでも斜面・崖に沿って少しずつ上り下りする（A-39：まっすぐ下りて高さ 400 m の高架になっていた）。
     道探しは本体（grade_path）。avoid：[(向き, 半径 m)]（ほかの街。中を通ると高い）。届かなければ None"""
     R = pl.radius
+    L = float(np.arccos(np.clip(p0 @ p1, -1, 1))) * R
+    gab = P.ground(pl, np.array([p0, p1]))[0] - R
+    need = abs(float(gab[0] - gab[1])) / (P.GRADE * FINE_GRADE)
+    # 範囲：高低差を坂の上限で下るのに要る長さが入る広さ（山のまわりを何周もして下れるように。A-41）
+    D = _grade_leg(pl, p0, p1, avoid, L / 2 + max(FINE_MARGIN, need / 5), max(FINE_SIDE, 0.6 * L, need / 5), FINE)
+    if D is None:
+        return None
+    D = _relax(_resample(_densify(D, R, P.STEP), R, P.STEP), FINE_RELAX)
+    return _densify(_resample(D, R, P.STEP), R, P.STEP)
+
+
+def _grade_leg(pl, p0, p1, avoid, U, W, sp_min):
+    """p0 → p1 の坂の上限を守る道を、p0・p1 を結ぶ向きの長さ 2U・幅 2W の格子（間隔 sp_min 以上。点の数は FINE_MAX まで）で探す。
+    向きの並び（格子の点。ならす前）か None"""
+    R = pl.radius
     m = P.unit(p0 + p1)
     e1 = p1 - p0
     e1 = P.unit(e1 - m * (e1 @ m))
     e2 = np.cross(m, e1)
-    L = float(np.arccos(np.clip(p0 @ p1, -1, 1))) * R
-    # 範囲：高低差を坂の上限で下るのに要る長さが入る広さ（山のまわりを何周もして下れるように。A-41）
-    gab = P.ground(pl, np.array([p0, p1]))[0] - R
-    need = abs(float(gab[0] - gab[1])) / (P.GRADE * FINE_GRADE)
-    U = L / 2 + max(FINE_MARGIN, need / 5)
-    W = max(FINE_SIDE, 0.6 * L, need / 5)
-    sp = max(FINE, float(np.sqrt(4 * U * W / FINE_MAX)))
+    sp = max(sp_min, float(np.sqrt(4 * U * W / FINE_MAX)))
     nu, nv = int(2 * U / sp) + 1, int(2 * W / sp) + 1
     uu = -U + np.arange(nu) * sp
     vv = -W + np.arange(nv) * sp
@@ -300,9 +312,7 @@ def fine_path(pl, p0, p1, avoid=()):
                               max(3, int(round(FINE_REACH / sp))), EARTH_SCALE)
     if not len(path):
         return None
-    D = np.vstack([p0[None], Dg[path[1:-1]], p1[None]]) if len(path) > 2 else np.vstack([p0[None], p1[None]])
-    D = _relax(_resample(_densify(D, R, P.STEP), R, P.STEP), FINE_RELAX)
-    return _densify(_resample(D, R, P.STEP), R, P.STEP)
+    return np.vstack([p0[None], Dg[path[1:-1]], p1[None]]) if len(path) > 2 else np.vstack([p0[None], p1[None]])
 
 
 def _densify(D, R, step):
@@ -351,8 +361,6 @@ LANDMARK_MIN = 3            # 名所の中：前後この数の点のいちば�
 
 TALL_FROM = 30.0           # 2 つの高さの案を比べるとき、地面からこれ（m）より高い所は
 TALL_COST = 5.0            # 掘る深さのこの倍の悪さに数える
-UPPER_CAP = 12.0           # そろえて上げるのはこの高さ（m）まで（崖の縁で高すぎる高架にしない）
-UPPER_K = 3                # 線路の高さ：ならす前に前後この点数（24 m ごと）の地面の高い方にそろえる（A-41）
 
 
 def profile(pl, D):
@@ -362,29 +370,15 @@ def profile(pl, D):
     h = g - R
     wl = w - R
     wet = wl > h + 0.2
-    # 斜面では山側を削らない高さ（線路の幅の両側の地面の高い方）にする：谷側は空いて、崖に張り出す高架になる（A-41：切り通しが多すぎた）
-    if len(D) > 2:
-        T_ = np.gradient(D, axis=0)
-        sd = np.cross(D, T_)
-        sd /= np.maximum(np.linalg.norm(sd, axis=1), 1e-12)[:, None]
-        gs, _ = P.ground(pl, np.concatenate([P.unit(D * R + sd * BENCH_SIDE), P.unit(D * R - sd * BENCH_SIDE)]))
-        hs = np.maximum(gs[:len(D)], gs[len(D):]) - R
-        h_t = np.maximum(h, hs)
-    else:
-        h_t = h
-    tgt = np.where(wet, wl + 6.0, h_t + 0.6)
+    # 線路の真ん中の地面に沿う：斜面では山側を削り、谷側へ張り出す（A-54：山側の高さにそろえて、高架ばかりになっていた）
+    tgt = np.where(wet, wl + 6.0, h + 0.6)
     inside = landmark_mask(pl, D)
     if inside.any():
         m = LANDMARK_MIN
         pad = np.concatenate([np.full(m, np.inf), tgt, np.full(m, np.inf)])
         low = np.min(np.stack([pad[j:j + len(tgt)] for j in range(2 * m + 1)]), axis=0)
         tgt = np.where(inside & ~wet, low, tgt)
-    # ならす前に、まわり UPPER_K 点の高い方にそろえる（ならすと山の頂が削られて切り通しになる。谷側は高架に。A-41）
-    if UPPER_K and len(tgt) > 2 * UPPER_K:
-        padu = np.concatenate([np.full(UPPER_K, tgt[0]), tgt, np.full(UPPER_K, tgt[-1])])
-        up = np.max(np.stack([padu[j:j + len(tgt)] for j in range(2 * UPPER_K + 1)]), axis=0)
-        tgt = np.where(wet, tgt, np.minimum(up, tgt + UPPER_CAP))       # 崖の上の高さを谷の上まで持ち出さない
-    k = 7
+    k = 3
     pad = np.concatenate([np.full(k, tgt[0]), tgt, np.full(k, tgt[-1])])
     sm = np.convolve(pad, np.ones(2 * k + 1) / (2 * k + 1), mode="valid")
     sm = np.maximum(sm, np.where(wet, wl + 6.0, -1e9))
@@ -435,16 +429,40 @@ def profile(pl, D):
     return D * (R + sm)[:, None], g, w
 
 
-def kinds(P_, g, w, rail_top):
-    """区間（点 i → i+1）ごとの種類"""
+def side_ground(pl, D):
+    """線路の右・左 BENCH_SIDE m の地面の半径 (N, 2)（右 = 上 × 前。build.segment_place と同じ）"""
+    D = np.asarray(D, float)
+    R = pl.radius
+    if len(D) < 2:
+        g, _ = P.ground(pl, D)
+        return np.stack([g, g], 1)
+    T_ = np.gradient(D, axis=0)
+    sd = np.cross(D, T_)
+    sd /= np.maximum(np.linalg.norm(sd, axis=1), 1e-12)[:, None]
+    gs, _ = P.ground(pl, np.concatenate([P.unit(D * R + sd * BENCH_SIDE), P.unit(D * R - sd * BENCH_SIDE)]))
+    return np.stack([gs[:len(D)], gs[len(D):]], 1)
+
+
+def steep_mask(gs):
+    """点ごとに、横に傾いた（平らでない）所か"""
+    gs = np.asarray(gs, float)
+    return np.abs(gs[:, 0] - gs[:, 1]) / (2 * BENCH_SIDE) > SHELF_SLOPE
+
+
+def kinds(P_, g, w, rail_top, gs=None):
+    """区間（点 i → i+1）ごとの種類。gs（side_ground）があれば、平らでない所は張り出した線路（SHELF）：
+    トンネル・高架にしない（A-54）"""
     r = np.linalg.norm(P_, axis=1)
     wet = w > g + 0.2
+    st = steep_mask(gs) if gs is not None else np.zeros(len(P_), bool)
     out = []
     for i in range(len(P_) - 1):
         rr = min(r[i], r[i + 1])
         gg = max(g[i], g[i + 1])
         if wet[i] or wet[i + 1]:
             out.append(BRIDGE)
+        elif st[i] or st[i + 1]:
+            out.append(SHELF)
         elif gg - rr > TUNNEL_COVER:
             out.append(TUNNEL)
         elif gg - rr > CUT_ABOVE:
@@ -467,18 +485,12 @@ SW_REACH = 800.0           # 渡る線路を rb のどこまで先へつない�
 
 
 def restation(pl, sts, Pm, U, g):
-    """つなぎ直した路線の駅の地下駅を、新しい線路の高さで決め直す（元の路線の階段・くり抜きは高さが違う。A-41）。
-    折り返した後の同じ駅（alias）は建てないので、階段・くり抜きは持たない"""
+    """つなぎ直した路線の駅のくり抜きを、新しい線路の高さで決め直す（A-41）。折り返した後の同じ駅（alias）は建てない"""
     S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))])
-    r = np.linalg.norm(Pm, axis=1)
-    from . import build
     for st in sts:
         st.pop("cavern", None)
-        st.pop("stairs", None)
-        m = np.abs(S - st["s"]) < build.STATION_LEN / 2
-        st["underground"] = bool(m.any() and float(np.max(g[m] - r[m])) > UNDERGROUND)
-        if st["underground"] and not st.get("alias"):
-            _underground(pl, st, Pm, U, S)
+        if not st.get("alias"):
+            _station_cut(pl, st, Pm, U, S, g)
 
 
 def rev_route(r):
@@ -489,6 +501,7 @@ def rev_route(r):
     out = dict(r)
     out.update({"a": r["b"], "b": r["a"], "nodes": list(r["nodes"])[::-1], "P": P_, "U": np.asarray(r["U"])[::-1].copy(),
                 "ground": np.asarray(r["ground"])[::-1].copy(), "water": np.asarray(r["water"])[::-1].copy(),
+                "side": np.asarray(r["side"])[::-1, ::-1].copy(),                 # 逆向きでは右と左が入れ替わる
                 "kinds": list(r["kinds"])[::-1],
                 "stations": [dict(st, s=L - st["s"]) for st in r["stations"][::-1]],
                 "tracks": [np.asarray(r["tracks"][1])[::-1].copy(), np.asarray(r["tracks"][0])[::-1].copy()]})
@@ -510,8 +523,12 @@ def bores_of(lines):
     A, B = [], []
     for ln in lines:
         Pm, U = ln["P"], ln["U"]
+        gs = ln.get("side")
+        r = np.linalg.norm(Pm, axis=1)
         for i, k in enumerate(ln["kinds"]):
-            if k in (CUT, TUNNEL):
+            # 張り出した線路は、山側の地面がレールより上の所だけ削る（谷側は空いている）
+            if k in (CUT, TUNNEL) or (k == SHELF and gs is not None
+                                      and float(max(gs[i].max(), gs[i + 1].max()) - min(r[i], r[i + 1])) > CUT_ABOVE):
                 A.append(Pm[i] + U[i] * BORE_UP)
                 B.append(Pm[i + 1] + U[i + 1] * BORE_UP)
     Rr = [BORE_R] * len(A)
@@ -557,10 +574,10 @@ PLATFORM_GAP = 45.0        # 同じ町のほかの路線の駅とこれより近
 
 
 STATION_GUIDE = 70.0       # 途中の駅：前後この長さ（m）は線路が駅の向きにまっすぐ来るように道しるべを置く
-UNDERGROUND = 3.0          # 駅のまわりで、レールの上にこれより地面があれば地下駅（ホームのまわりをくり抜き、地上へ階段）
-CAVERN_R = 10.5            # 地下駅のくり抜きの半径（m）
-CAVERN_UP = 3.0            # 地下駅のくり抜きの中心：レールの上面から上へ（m）
-STAIR_W = 3.0              # 地下駅の階段の幅（m）
+STATION_CUT_R = 7.0        # 地上の駅のまわりの地面を掘るくり抜きの半径（m。線路の左右 STATION_CUT_X に 2 本。A-54）
+STATION_CUT_UP = 4.0       # その中心：レールの上面から上へ（m）
+STATION_CUT_X = 4.0
+STAIR_W = 3.0              # 駅の階段の幅（m）
 
 
 def _edges(nodes, grid, R):
@@ -656,7 +673,7 @@ def _through(node, prev_d, next_d, R):
 
 def network(pl, grid, nodes, seed):
     """路線：[{id, a, b, name, nodes, stations, P, U, ground, water, kinds, tracks, town}]。
-    stations：[{node, name, s（線路の真ん中に沿った長さ）, terminal, underground}]"""
+    stations：[{node, name, s（線路の真ん中に沿った長さ）, terminal, cavern（掘る所）}]"""
     from . import build
     R = grid.R
     in_town = np.zeros(len(grid.D), bool)
@@ -709,7 +726,7 @@ def network(pl, grid, nodes, seed):
             raw += d_ if i == 0 else d_[1:]
             # 粗い道で下りきれない区間（山の上の町と谷の町の間）は、細かい格子で斜面・崖に沿って少しずつ下る道にする（A-39）
             sm_ = smooth_path(d_, R, P.STEP)
-            if profile(pl, sm_) is None:
+            if not shelf_ok(pl, sm_):
                 a_, b_ = (g0 if g0 is not None else pts[i]), (g1 if g1 is not None else pts[i + 1])
                 own = {seq[i], seq[i + 1]}
                 fp = fine_leg(a_, b_, own)
@@ -731,7 +748,10 @@ def network(pl, grid, nodes, seed):
         if res is None:
             return None
         Pm, g, w = res
-        kind = kinds(Pm, g, w, build.RAIL_TOP)
+        gs = side_ground(pl, D)
+        if not shelf_fits(Pm, g, w, gs):
+            return None                          # 平らでない所でトンネル・高架になる線は作らない（A-54）
+        kind = kinds(Pm, g, w, build.RAIL_TOP, gs)
         if not water_runs_ok(kind):
             return None
         S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))])
@@ -756,22 +776,18 @@ def network(pl, grid, nodes, seed):
                 s_ = S[-1] - STOP_END
             else:
                 s_ = float(S[int(np.argmax(D @ pts[i]))])
-            r = np.linalg.norm(Pm, axis=1)
-            m = np.abs(S - s_) < build.STATION_LEN / 2
-            under = bool(m.any() and float(np.max(g[m] - r[m])) > UNDERGROUND)
             sts.append({"node": nodes[ni]["id"], "name": (rename or {}).get(i, nodes[ni]["name"]), "s": float(s_),
-                        "terminal": i in (0, len(seq) - 1), "underground": under})
+                        "terminal": i in (0, len(seq) - 1)})
         for st in sts:
-            if st["underground"]:
-                _underground(pl, st, Pm, D, S)
+            _station_cut(pl, st, Pm, D, S, g)
         # 駅どうしが近すぎれば（ホームが重なる）この路線は作らない
         ss = [x["s"] for x in sts]
         if any(b_ - a_ < build.STATION_LEN + 20.0 for a_, b_ in zip(ss[:-1], ss[1:])):
             return None
         a, b = nodes[seq[0]], nodes[seq[-1]]
         return {"a": a["id"], "b": b["id"], "name": f"{a['name']}・{b['name']}線", "nodes": [nodes[k]["id"] for k in seq],
-                "stations": sts, "P": Pm, "U": D, "ground": g, "water": w, "kinds": kind,
-                "town": not all(nodes[k]["mega"] for k in seq),
+                "stations": sts, "P": Pm, "U": D, "ground": g, "water": w, "kinds": kind, "side": gs,
+                "fine": fine_any, "town": not all(nodes[k]["mega"] for k in seq),
                 "tracks": [P.offset_track(Pm, D, P.TRACK_GAP), P.offset_track(Pm, D, -P.TRACK_GAP)]}
 
     used = {}                      # 町 → ほかの路線の駅の真ん中（向き）のリスト
@@ -887,7 +903,10 @@ def network(pl, grid, nodes, seed):
         if res is None:
             return None
         Pm, g, w = res
-        kind = kinds(Pm, g, w, build.RAIL_TOP)
+        gs = side_ground(pl, D)
+        if not shelf_fits(Pm, g, w, gs):
+            return None
+        kind = kinds(Pm, g, w, build.RAIL_TOP, gs)
         nret = len(ret) - 1
         for i in range(c, c + nret):
             kind[i] = SHARED
@@ -922,7 +941,7 @@ def network(pl, grid, nodes, seed):
         na, nb = ra["nodes"], rb["nodes"]
         return {"a": ra["a"], "b": rb["b"], "name": f"{nodes_by[na[0]]['name']}・{nodes_by[nb[-1]]['name']}線",
                 "nodes": list(na) + list(nb[1:]), "stations": sts, "P": Pm, "U": D, "ground": g, "water": w, "kinds": kind,
-                "town": ra["town"] or rb["town"], "tracks": [tr0, tr1], "switchback": [int(c)]}
+                "side": gs, "town": ra["town"] or rb["town"], "tracks": [tr0, tr1], "switchback": [int(c)]}
 
     def splice(ra, rb, ni, prev_d, next_d):
         """ra（町で終わる）と rb（同じ町から始まる）を、今の線路をそのまま使って町の横の駅でつなぐ（A-41：2 本を最初から
@@ -985,6 +1004,8 @@ def network(pl, grid, nodes, seed):
         for vi in range(len(vias)):
             for c_ in [x for x in cands_ if x[1] == vi][:SPLICE_TRIES]:
                 res = profile(pl, c_[2])
+                if res is not None and not shelf_fits(res[0], res[1], res[2], side_ground(pl, c_[2])):
+                    res = None
                 if res is not None:
                     break
             if res is not None:
@@ -993,7 +1014,8 @@ def network(pl, grid, nodes, seed):
             return None
         _, _, D, cn, iJ, iK, Sp = c_
         Pm, g, w = res
-        kind = kinds(Pm, g, w, build.RAIL_TOP)
+        gs = side_ground(pl, D)
+        kind = kinds(Pm, g, w, build.RAIL_TOP, gs)
         if not water_runs_ok(kind):
             return None
         S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(Pm, axis=0), axis=1))])
@@ -1018,7 +1040,7 @@ def network(pl, grid, nodes, seed):
         na, nb = ra["nodes"], rb["nodes"]
         return {"a": ra["a"], "b": rb["b"], "name": f"{nodes_by[na[0]]['name']}・{nodes_by[nb[-1]]['name']}線",
                 "nodes": list(na) + list(nb[1:]), "stations": sts, "P": Pm, "U": D, "ground": g, "water": w, "kinds": kind,
-                "town": ra["town"] or rb["town"],
+                "side": gs, "town": ra["town"] or rb["town"],
                 "tracks": [P.offset_track(Pm, D, P.TRACK_GAP), P.offset_track(Pm, D, -P.TRACK_GAP)]}
 
     def merge_ends():
@@ -1135,7 +1157,7 @@ def network(pl, grid, nodes, seed):
     return routes
 
 
-STOP_END = 70.0            # 終点：線路の端から駅の真ん中まで（m）
+STOP_END = 62.0            # 終点：線路の端から駅の真ん中まで（m。ホームの半分 ＋ 車止め。A-54）
 MAX_BEND = 6.0             # 路線の点ごとの向きの変わり（度）の上限。越えたら途中の駅で分ける
 BEND_WINDOW = 250.0        # 2 本をつないだ路線は、つないだ駅の前後この長さ（m）だけカーブを調べる（A-38）
 MERGE_BEND = 14.0          # そのカーブの上限（度。ふつうの MAX_BEND より少しゆるい）
@@ -1208,18 +1230,13 @@ def access_roads(pl, grid, nodes, lines):
             # 道の始まりは、地上へ出る・下りる階段の端（A-45：前はホームのすぐ外で、地下駅の出口や高架の駅から離れていた）
             out_x = ACCESS_OUT
             st.pop("down", None)
-            if st.get("underground"):
-                run = dict(st.get("stairs", [])).get(side)
-                if run is not None:
-                    out_x = STAIR_X + run + 1.5
-            else:
+            dn = _down_stair(pl, p, u, right * side)
+            if dn is None and _down_stair(pl, p, u, -right * side) is not None:
+                side = -side                             # 町の側が谷の上なら、反対の側へ下りる
                 dn = _down_stair(pl, p, u, right * side)
-                if dn is None and _down_stair(pl, p, u, -right * side) is not None:
-                    side = -side                         # 町の側が谷の上なら、反対の側へ下りる
-                    dn = _down_stair(pl, p, u, right * side)
-                if dn is not None:
-                    st["down"] = [(side, dn[0], dn[1])]
-                    out_x = STAIR_X + dn[0] + 1.5
+            if dn is not None:
+                st["down"] = [(side, dn[0], dn[1])]
+                out_x = STAIR_X + dn[0] + 1.5
             a = P.unit(p + right * side * out_x)
             # 町の縁（町の真ん中から駅の方へ半径の所）
             v = a - n["d"] * (a @ n["d"])
@@ -1248,34 +1265,47 @@ def access_roads(pl, grid, nodes, lines):
     return out
 
 
-def _underground(pl, st, Pm, U, S):
-    """地下駅：ホームのまわりのくり抜き（cavern）と、両側のホームの外から地上へ出る階段（stairs：(向き ±1, 長さ m)）"""
+def _station_cut(pl, st, Pm, U, S, g):
+    """地上の駅（A-54：地下駅はやめた）：ホームのまわりで地面がレールより高ければ、そこを掘る（切り通しの駅。cavern）"""
     from . import build
     half = build.STATION_LEN / 2 + 2.0
+    r = np.linalg.norm(Pm, axis=1)
+    m = np.abs(S - st["s"]) < half
+    if not m.any():
+        return
+    p, _, u, rr = frame_at(Pm, U, S, st["s"])
+    gs = side_ground(pl, P.unit(np.array([p - rr * 1.0, p, p + rr * 1.0])))[1]
+    if float(max(np.max(g[m] - r[m]), np.max(gs) - np.linalg.norm(p))) <= CUT_ABOVE:
+        return
     cav = []
-    ks = np.linspace(st["s"] - half, st["s"] + half, 13)
+    ks = np.linspace(st["s"] - half, st["s"] + half, 7)
     for a_, b_ in zip(ks[:-1], ks[1:]):
-        pa, _, ua, _ = frame_at(Pm, U, S, a_)
-        pb, _, ub, _ = frame_at(Pm, U, S, b_)
-        cav.append((pa + ua * CAVERN_UP, pb + ub * CAVERN_UP, CAVERN_R))
-    p, t, u, r = frame_at(Pm, U, S, st["s"])
-    stairs = []
-    for side in (1, -1):
-        x = np.arange(0.0, 160.0, 1.0)
-        pts = p[None] + r[None] * side * (STAIR_X + x[:, None]) + u[None] * (1.0 + STAIR_RISE * x[:, None])
-        g, _ = P.ground(pl, P.unit(pts))
-        top = np.linalg.norm(pts, axis=1)
-        out = np.nonzero(top >= g + 0.2)[0]
-        run = float(x[out[0]]) + 2.0 if len(out) else float(x[-1])
-        a = p + r * side * STAIR_X + u * (1.0 + 1.8)
-        b = p + r * side * (STAIR_X + run) + u * (1.0 + STAIR_RISE * run + 1.8)
-        cav.append((a, b, 2.4))
-        stairs.append((side, run))
+        pa, _, ua, ra_ = frame_at(Pm, U, S, a_)
+        pb, _, ub, rb_ = frame_at(Pm, U, S, b_)
+        for x in (-STATION_CUT_X, STATION_CUT_X):
+            cav.append((pa + ua * STATION_CUT_UP + ra_ * x, pb + ub * STATION_CUT_UP + rb_ * x, STATION_CUT_R))
     st["cavern"] = cav
-    st["stairs"] = stairs
 
 
-STAIR_X = 9.0              # 地下駅の階段の始まり：線路の真ん中から横へ（m。ホームの外の縁）
+def shelf_ok(pl, D):
+    """道 D で線路の高さが作れ、平らでない所でレールが地面から SHELF_DEV m より離れない（張り出した線路にできる）か（A-54）"""
+    res = profile(pl, D)
+    return res is not None and shelf_fits(res[0], res[1], res[2], side_ground(pl, D))
+
+
+def shelf_fits(Pm, g, w, gs):
+    """平らでない所（横か前後に SHELF_SLOPE より傾いた所）でレールが地面から SHELF_DEV m より離れないか。
+    平らでない所はトンネル・高架にせず、張り出した線路にする（A-54）。水の上（橋）は数えない"""
+    g = np.asarray(g, float)
+    st = steep_mask(gs)
+    if len(g) > 2:
+        along = np.abs(np.gradient(g)) / P.STEP > SHELF_SLOPE
+        st = st | along
+    dev = np.abs(np.linalg.norm(Pm, axis=1) - g) * (np.asarray(w, float) <= g + 0.2)
+    return not bool(np.any(st & (dev > SHELF_DEV)))
+
+
+STAIR_X = 9.0              # 駅の階段の始まり：線路の真ん中から横へ（m。ホームの外の縁）
 STAIR_RISE = 0.5           # 階段：1 m 進むごとに上がる高さ（m）
 
 

@@ -205,9 +205,24 @@ impl Kit {
         Ok(slf)
     }
 
-    /// 壁に出入り口（範囲を空ける）
+    /// 壁に出入り口：範囲の今あるブロック（機器の無いもの）を扉にする（閉じている。E で開ける。A-51：前は穴を空けるだけだった）
     fn door(slf: Bound<'_, Self>, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> R<Bound<'_, Self>> {
-        Kit::clear(slf, x0, y0, z0, x1, y1, z1)
+        let py = slf.py();
+        {
+            let me = slf.borrow();
+            let v = me.v.bind(py);
+            let items: Vec<(Bound<'_, PyAny>, Bound<'_, PyAny>)> = v.iter().collect();
+            for (k, val) in items {
+                let c: Cell = k.extract()?;
+                if inside(c, x0, y0, z0, x1, y1, z1) && !val.get_item(1)?.is_truthy()? {
+                    let d = pyo3::types::PyDict::new_bound(py);
+                    d.set_item("def", "door")?;
+                    d.set_item("dir", 4)?;
+                    v.set_item(c, ("steel", d))?;
+                }
+            }
+        }
+        Ok(slf)
     }
 
     /// 範囲の壁をガラスに

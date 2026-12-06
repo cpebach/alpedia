@@ -190,7 +190,7 @@ fn art_solve(
     }
     let hkv = hinge_rows(&hk, nr)?;
     py.allow_threads(|| {
-        art::art_solve(xx, rr, im, ib, a, b, la_, lb_, lc_, an, cp_, g, l, n, d, p0, pv, vs, mu, h, iters, ln, &hkv)
+        art::art_solve(xx, rr, im, ib, a, b, la_, lb_, lc_, an, cp_, g, l, n, d, p0, pv, vs, mu, h, iters, ln, &hkv, &[])
     });
     Ok(())
 }
@@ -1063,7 +1063,7 @@ impl Body {
         let nv = 8 * t.nvox;
         need(
             p.len() == 3 * nv && v.len() == 3 * nv && pv.len() == 3 * nv && f.len() == 3 * nv && r.len() == 3 * nv
-                && s.len() == 3 * t.nvox && lr.len() == 9 * t.nvox && q.len() == 4 * t.nvox && angles.len() == t.rotors.len()
+                && s.len() == 3 * t.nvox && lr.len() == 9 * t.nvox && q.len() == 4 * t.nvox && (angles.len() == t.rotors.len() || angles.len() == 2 * t.rotors.len())
                 && cv.iter().flatten().all(|&j| (j >> 7) < t.nvox as i64),
             "soft_begin",
         )?;
@@ -1086,7 +1086,7 @@ impl Body {
         let nv = 8 * t.nvox;
         need(
             p.len() == 3 * nv && v.len() == 3 * nv && pv.len() == 3 * nv && r.len() == 3 * nv && s.len() == 3 * t.nvox
-                && (lr.is_empty() || lr.len() == 9 * t.nvox) && angles.len() == t.rotors.len(),
+                && (lr.is_empty() || lr.len() == 9 * t.nvox) && (angles.len() == t.rotors.len() || angles.len() == 2 * t.rotors.len()),
             "soft_end",
         )?;
         let mut none: [f64; 0] = [];
@@ -1285,7 +1285,7 @@ impl ArtTopo {
             "art predict",
         )?;
         let (rows, d) = py.allow_threads(|| {
-            artstep::predict(p, v, pv, f, t, at, xx, rr, vv, v0, ea, &ext_want, &ext_speed, &pls, scale, h, &cv)
+            artstep::predict(p, v, pv, f, t, at, xx, rr, vv, v0, ea, &ext_want, &ext_speed, &pls, scale, h, &cv, false)
         });
         let k = rows.len();
         Ok((
@@ -1318,7 +1318,7 @@ impl ArtTopo {
         let nr = at.ra.len();
         need(
             at.vg.len() == nv && p.len() == 3 * nv && pv.len() == 3 * nv && vv.len() == 3 * nv && xx.len() == 3 * at.g
-                && rr.len() == 9 * at.g && ap.len() == nr && want.len() == nr && rot_speed.len() == nr
+                && rr.len() == 9 * at.g && ap.len() == nr && want.len() == nr && (rot_speed.len() == nr || rot_speed.len() == 2 * nr)
                 && bdv.len() == nb && bnv.len() == 3 * nb && bvv.len() == 3 * nb && bcv.len() == nb
                 && bpv.iter().all(|&i| i >= 0 && (i as usize) < nv),
             "art solve",
@@ -1466,6 +1466,7 @@ struct JobArgs<'py> {
     boxes: Vec<usize>,
     contact_rigid: bool,
     settle_cap: f64,
+    no_contact: bool,
 }
 
 fn take<'a>(o: &'a mut Option<RwF<'_>>, name: &str) -> PyResult<&'a mut [f64]> {
@@ -1530,6 +1531,8 @@ pub struct TickJobIn {
     /// MOD の箱のまとまりの番号
     pub boxes: Vec<usize>,
     pub settle_cap: f64,
+    /// 当たりを調べない（Construct.no_contact）
+    pub no_contact: bool,
 }
 /// 眠っている物：(Proxy, pos, vel, 剛体か, 固定か, 起きてよいか)
 pub type SleeperIn = (Py<Proxy>, Py<numpy::PyArrayDyn<f64>>, Py<numpy::PyArrayDyn<f64>>, bool, bool, bool);
@@ -1592,6 +1595,7 @@ fn step_tick<'py>(
             parallel: req(d, "parallel")?,
             boxes: req(d, "boxes")?,
             settle_cap: req(d, "settle_cap")?,
+            no_contact: dget(d, "no_contact", false)?,
         });
     }
     step_tick_native(py, ins, sleepers, groups, planets, scale, h, substeps, iters, impact_speed, soft)
@@ -1643,6 +1647,7 @@ pub fn step_tick_native(
             boxes: j.boxes,
             contact_rigid: j.kind == 1 || j.kind == 2,
             settle_cap: j.settle_cap,
+            no_contact: j.no_contact,
         });
     }
     let mut list = Vec::with_capacity(args.len());
@@ -1674,7 +1679,7 @@ pub fn step_tick_native(
                     parallel: ja.parallel,
                 };
                 need(s.rest.len() == 3 * nv && s.act_scale.len() == 3 * t.nvox && s.last_r.len() == 9 * t.nvox
-                     && s.quat.len() == 4 * t.nvox && s.angles.len() == t.rotors.len(), "step_tick ブロックごと")?;
+                     && s.quat.len() == 4 * t.nvox && (s.angles.len() == t.rotors.len() || s.angles.len() == 2 * t.rotors.len()), "step_tick ブロックごと")?;
                 tick::Part::Soft(s)
             }
             1 | 2 => {
@@ -1707,7 +1712,7 @@ pub fn step_tick_native(
                 };
                 let (nr, ne) = (at.ra.len(), at.exts.len());
                 need(at.vg.len() == nv && p.x.len() == 3 * at.g && p.r.len() == 9 * at.g && p.vl.len() == 3 * nv
-                     && p.vl0.len() == 3 * nv && p.applied.len() == nr && p.want.len() == nr && p.rot_speed.len() == nr
+                     && p.vl0.len() == 3 * nv && p.applied.len() == nr && p.want.len() == nr && (p.rot_speed.len() == nr || p.rot_speed.len() == 2 * nr)
                      && p.ext_applied.len() == ne && p.ext_want.len() == ne && p.ext_speed.len() == ne, "step_tick 関節つき剛体")?;
                 tick::Part::Art(p)
             }
@@ -1721,9 +1726,10 @@ pub fn step_tick_native(
             force,
             cav,
             part,
-            boxes: ja.boxes.clone(),
+            boxes: if ja.no_contact { Vec::new() } else { ja.boxes.clone() },
             contact_rigid: ja.contact_rigid,
             settle_cap: ja.settle_cap,
+            no_contact: ja.no_contact,
         });
     }
     let mut sl: Vec<(Bound<'_, Proxy>, RwF<'_>, RoF<'_>, bool, bool, bool)> = Vec::with_capacity(sleepers.len());

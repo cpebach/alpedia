@@ -372,11 +372,11 @@ def _house_voxels(k, ox, oz, base, low, stories, wall, rng, style, door_side, ba
     dx, dz = door_side
     if dz:
         zz = z1 if dz > 0 else z0
-        k.clear(x0 + 2, base, zz, x0 + 2, base + 1, zz)
+        k.door(x0 + 2, base, zz, x0 + 2, base + 1, zz)
         k.fill(x0 + 1, base + 2, zz, x0 + 3, base + 2, zz, accent)
     else:
         xx = x1 if dx > 0 else x0
-        k.clear(xx, base, z0 + 2, xx, base + 1, z0 + 2)
+        k.door(xx, base, z0 + 2, xx, base + 1, z0 + 2)
         k.fill(xx, base + 2, z0 + 1, xx, base + 2, z0 + 3, accent)
     if balcony:
         # 谷へ張り出すバルコニー（クエンカの宙づりの家）：上の階の外向き（+z）に木の床と手すり

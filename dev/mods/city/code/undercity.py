@@ -180,11 +180,11 @@ def _house(k, x0, z0, stories, wall, door, rng):
     dx, dz = door
     if dz:
         zz = z1 if dz > 0 else z0
-        k.clear(x0 + 2, 0, zz, x0 + 2, 1, zz)
+        k.door(x0 + 2, 0, zz, x0 + 2, 1, zz)
         k.fill(x0 + 1, 2, zz, x0 + 3, 2, zz, "wood")
     else:
         xx = x1 if dx > 0 else x0
-        k.clear(xx, 0, z0 + 2, xx, 1, z0 + 2)
+        k.door(xx, 0, z0 + 2, xx, 1, z0 + 2)
         k.fill(xx, 2, z0 + 1, xx, 2, z0 + 3, "wood")
 
 
@@ -207,7 +207,7 @@ def realize(city, entry):
         for y in range(3, h - 1, 4):
             for dx, dz in ((3, 0), (-3, 0), (0, 3), (0, -3)):
                 k.light(cx + dx, y, cz + dz, LAMP_C, None, None, None, "塔の明かり")
-        k.clear(cx - 2, 0, cz + 1, cx - 2, 1, cz + 1)
+        k.door(cx - 2, 0, cz + 1, cx - 2, 1, cz + 1)
     V = k.voxels()
     if not V:
         return None

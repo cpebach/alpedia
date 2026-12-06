@@ -112,6 +112,10 @@ pub fn solve(items: &mut [Item], n_active: usize) -> Outcome {
     if n_active == 0 {
         return out;
     }
+    // 動いている物がみな当たりを調べない物（レールの上の電車）なら、眠っている物の点も集めない（A-55）
+    if items[..n_active].iter().all(|it| matches!(it.pts, Some(x) if x.is_empty())) {
+        return out;
+    }
     let pts: Vec<Vec<f64>> = items.iter().map(|it| match it.pts {
         Some(x) => x.to_vec(),
         None => proxy_points(it),
@@ -123,7 +127,7 @@ pub fn solve(items: &mut [Item], n_active: usize) -> Outcome {
     let mut pr: Vec<(usize, usize, usize, usize)> = Vec::new();
     for k in 0..n_active {
         let n = items[k].p.n;
-        if n > 1 {
+        if n > 1 && pts[k].len() >= 3 * n {
             for (i, j) in pairs::within_set(&pts[k][..3 * n], 0.92 * items[k].p.size) {
                 pr.push((k, i, k, j));
             }

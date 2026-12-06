@@ -164,7 +164,7 @@ def realize(b, site, pl):
 # ---------------------------------------------------------------------------
 SEG_S = 0.5
 SEG_W = 18                 # 幅 9 m
-RAIL_X = (3, 7, 10, 14)    # レールのセル（真ん中から ±2.25 m の線路の左右 ±1 m）
+RAIL_X = (3, 6, 11, 14)    # レールのセル（真ん中から ±2.0 m の線路の左右 ±0.75 m。軌間 1.5 m。A-55）
 RAIL_TOP = 1.5             # 区間の原点からレールの上面まで（m）
 
 
@@ -174,20 +174,42 @@ TUN_IN = 4.55                         # 出入口の壁の穴の半径（m）
 PORTAL_R = 8.5                        # 出入口の壁の大きさ（m）
 
 
-def segment(n_len, pier_depth=0.0, ballast="rock", kind="ground", portal=(False, False)):
+RAIL = {"def": "rail", "dir": 4}        # レールのブロック（区間の前の向き。車輪はこの上を優先して通る。A-55）
+SHELF_BRACKET = 6                       # 張り出した線路：谷側の斜めの支えの間隔（セル）
+SHELF_WALL_MAX = 16                     # 山側の擁壁の高さの上限（セル）
+SHELF_DROP_MAX = 24                     # 谷側の支えの長さの上限（セル）
+
+
+def segment(n_len, pier_depth=0.0, ballast="rock", kind="ground", portal=(False, False), shelf=None):
     """長さ n_len セルの区間。pier_depth > 0 なら始まりに橋脚（m）。
-    kind：ground（地面）・viaduct（高架：欄干）・bridge（橋：鉄の欄干と桁・太い橋脚）・cut（切り通し）・tunnel（掘ったまま）。
-    portal：(始まり, 終わり) にトンネルの出入口の壁を付けるか（A-24）"""
+    kind：ground（地面）・viaduct（高架：欄干）・bridge（橋：鉄の欄干と桁・太い橋脚）・cut（切り通し）・tunnel（掘ったまま）・
+    shelf（斜面に張り出した線路。A-54）。shelf = (谷側 +1 右・-1 左, 谷側の床の縁から地面まで m, 山側の擁壁の高さ m)。
+    portal：(始まり, 終わり) にトンネルの出入口の壁を付けるか（A-24）。
+    レールはレールのブロック（車輪が乗る。枕木は作らない。A-55）"""
     from .transit import BORE_UP
     V = {}
     for i in range(n_len):
         for x in range(SEG_W):
             V[(x, 0, i)] = ballast
-        if i % 2 == 0:
-            for x in range(1, SEG_W - 1):
-                V[(x, 1, i)] = "wood"
         for x in RAIL_X:
-            V[(x, 2, i)] = "steel"
+            V[(x, 2, i)] = "rail"
+    if kind == "shelf" and shelf is not None:
+        down, drop, wall = shelf
+        xe, xw = (SEG_W - 1, 0) if down > 0 else (0, SEG_W - 1)
+        inward = -1 if down > 0 else 1
+        nw = min(int(np.ceil(max(wall, 0.0) / SEG_S)), SHELF_WALL_MAX)
+        nd = min(int(np.ceil(max(drop, 0.0) / SEG_S)), SHELF_DROP_MAX)
+        for i in range(n_len):
+            for y in (1, 2):
+                V[(xe, y, i)] = "concrete"              # 谷側の欄干
+            for y in range(1, nw + 1):
+                V[(xw, y, i)] = "concrete"              # 山側の擁壁
+            V[(xe, -1, i)] = "concrete"                 # 張り出した床の縁の梁
+            if i % SHELF_BRACKET < 2:
+                # 斜めの支え：床の谷側の縁から、下へ・山側へ斜めに斜面まで
+                for j in range(nd):
+                    V[(xe + inward * j, -1 - j, i)] = "concrete"
+                    V[(xe + inward * (j + 1), -1 - j, i)] = "concrete"
     if kind in ("viaduct", "bridge"):
         rail = "steel" if kind == "bridge" else "concrete"
         for i in range(n_len):
@@ -216,7 +238,7 @@ def segment(n_len, pier_depth=0.0, ballast="rock", kind="ground", portal=(False,
             for x in xs:
                 for i in range(0, 3):
                     V[(x, -j, i)] = "concrete"
-    return [(c, m, None) for c, m in V.items()]
+    return [(c, "steel", dict(RAIL)) if m == "rail" else (c, m, None) for c, m in V.items()]
 
 
 def segment_place(P0, P1, U0):
@@ -279,7 +301,7 @@ def _station_building(k, L, m):
         k.fill(x, 0, 0, x, H - 1, L - 1, "concrete")
         k.paint("glass", x, 4, 2, x, 7, L - 3)                          # 窓の帯
         for zc in (20, m, L - 21):                                      # 入口（ホームの高さ）
-            k.clear(x, 1, zc - 3, x, 3, zc + 3)
+            k.door(x, 1, zc - 3, x, 3, zc + 3)
             k.paint("hull_yellow", x, 4, zc - 3, x, 4, zc + 3)          # 入口の上の帯
     k.fill(-W, H, 0, W, H, L - 1, "hull_dark")                          # 屋根
     hz, th = STATION_TOWER
@@ -310,10 +332,18 @@ CAR_N = (6, 9, 38)          # 幅・高さ（車輪の段を含む）・長さ�
 CAR_LEN = CAR_N[2] * CAR_S
 CAR_SIGNS = {0: (0, CAR_N[1] - 3, CAR_N[2] // 2), 1: (CAR_N[0] - 1, CAR_N[1] - 3, CAR_N[2] // 2 + 1)}   # 向き → セル
 CAR_GAP = 1.0
+GAP_N = int(round(CAR_GAP / CAR_S))         # 車両の間のセルの数（連結器：トルク 0 のヒンジと受け。A-55）
+CAR_STRIDE = CAR_N[2] + GAP_N               # 車両ごとのセルのずれ（前へ）
+WHEEL_X = (1, 4)                            # 車輪のセル（軌間 1.5 m：車両の真ん中から ±0.75 m）
+AXLE_Z = (3, CAR_N[2] - 4)                   # 車軸（車両の前後に 1 本ずつ。軽くするため）
+COUPLER_X = 2
+BATTERY_CELL = (2, 1, CAR_N[2] // 2)        # 床の中
+WHEEL_LIFT = 0.25                           # 車輪の真ん中はセルの真ん中：レールの上面から車輪の半径（0.5 m）上になるように浮かせる
 
 
 def car(color, lead=False, tail=False):
-    """車両。セル (0, 0, 0) の下面がレールの上面（車輪の段が y=0、床が y=1）"""
+    """車両。y=0 は車輪の段、床が y=1。車輪はローターの先（駆動輪。A-55）：
+    車軸ごとに、真ん中の 2 つのローター（外向き）の先に車輪"""
     nx, ny, nz = CAR_N
     V = {}
     doors = set()
@@ -340,11 +370,6 @@ def car(color, lead=False, tail=False):
             for y in range(2, ny - 1):
                 front = (z == 0 and tail) or (z == nz - 1 and lead)
                 V[(x, y, z)] = "glass" if (front and 4 <= y <= 6) else ("aluminum" if 1 < x < nx - 2 or y > 3 else color)
-    # 台車と車輪
-    for zc in (3, nz - 4):
-        for z in (zc - 1, zc, zc + 1):
-            for x in (0, nx - 1):
-                V[(x, 0, z)] = "hull_black"
     # 座席（壁ぎわ。座れる）と車内の案内（コンピューターの表示。A-25）
     for cell in CAR_SIGNS.values():
         V.pop(cell, None)
@@ -355,13 +380,47 @@ def car(color, lead=False, tail=False):
         for x, d in ((1, 0), (nx - 2, 1)):
             out = [v for v in out if v[0] != (x, 2, z)]
             out.append(((x, 2, z), "steel", {"def": "seat", "dir": 4}))
+    # 台車：車軸ごとに 2 つのローター（左は -x、右は +x 向き）と、その先の車輪（大きな円盤。レールの上を走る）
+    a, b = WHEEL_X
+    holes = {(x, 1, z) for x in WHEEL_X for z in AXLE_Z}       # 車輪の上の床は空ける（車輪が車体とつながらないように）
+    out = [v for v in out if v[0] not in holes]
+    # 床の中のバッテリー（ローターを回す電気。走っている間は大都市圏の MOD が満たしておく：架線の代わり）
+    out = [v for v in out if v[0] != BATTERY_CELL]
+    out.append((BATTERY_CELL, "steel", {"def": "battery", "dir": 2, "name": "電車のバッテリー"}))
+    for z in AXLE_Z:
+        out.append(((a + 1, 0, z), "steel", {"def": "actuator", "dir": 1}))
+        out.append(((b - 1, 0, z), "steel", {"def": "actuator", "dir": 0}))
+        out.append(((a, 0, z), "steel", {"def": "wheel", "dir": 1}))
+        out.append(((b, 0, z), "steel", {"def": "wheel", "dir": 0}))
     return out
 
 
-def car_origin_local():
-    """車両の原点（セル (0,0,0) の角）の、車両の真ん中・レールの上面からのずれ（右・上・前）"""
+def train(color, n):
+    """n 両の編成（1 つの構築物。A-55）：車両 j はセル z を CAR_STRIDE·j ずらす（0 が後ろ、n-1 が先頭）。
+    車両の間は、トルク 0（自由に曲がる）の縦の軸のヒンジと連結器でつなぐ（ヒンジは前の車両、受けは後ろの車両。car_of_z）"""
+    out = []
+    for j in range(n):
+        z0 = j * CAR_STRIDE
+        for c, m, d in car(color, lead=(j == n - 1), tail=(j == 0)):
+            out.append(((c[0], c[1], c[2] + z0), m, d))
+        if j < n - 1:
+            ze = z0 + CAR_N[2]
+            out.append(((COUPLER_X, 1, ze), "steel", {"def": "hinge", "dir": 4, "name": "連結器",
+                                                      "state": {"hinge": 0, "torque": 0.0}}))
+            for k in range(1, GAP_N):
+                out.append(((COUPLER_X, 1, ze + k), "steel", None))
+    return out
+
+
+def car_of_z(z, n):
+    """編成のセル z が何両目の物か（ヒンジは前の車両、その先の受けは後ろの車両）"""
+    return min(n - 1, max(0, (int(z) + GAP_N - 1) // CAR_STRIDE))
+
+
+def car_origin_local(j=0):
+    """編成の原点（セル (0,0,0) の角）の、車両 j の真ん中・レールの上面からのずれ（右・上・前）"""
     nx, _, nz = CAR_N
-    return np.array([-nx * CAR_S / 2, 0.0, -nz * CAR_S / 2])
+    return np.array([-nx * CAR_S / 2, WHEEL_LIFT, -(j * CAR_STRIDE + nz / 2) * CAR_S])
 
 
 # ---------------------------------------------------------------------------

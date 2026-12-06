@@ -238,13 +238,18 @@ impl Construct {
         }
         Ok((w, s))
     }
+    /// (角度, 回転の速さ)。トルクに上限のあるジョイントがあれば、速さの後ろにトルク（N·m。上限なしは inf）を続ける（A-52）
     pub(crate) fn rot_targets(a: &Bound<'_, ArtState>) -> R<(Vec<f64>, Vec<f64>)> {
-        let (mut w, mut s) = (vec![], vec![]);
+        let (mut w, mut s, mut tq) = (vec![], vec![], vec![]);
         let devs = a.borrow().devs.clone_ref(a.py());
         for dv in devs.bind(a.py()).iter() {
             let st = dv.get_item("state")?;
             w.push(st.dget2("angle", 0.0)?.extract::<f64>()?);
             s.push(st.dget2("rot_speed", 90.0)?.extract::<f64>()?);
+            tq.push(crate::game::actuator::act_torque(&st)?);
+        }
+        if tq.iter().any(|t| t.is_finite()) {
+            s.extend(tq);
         }
         Ok((w, s))
     }

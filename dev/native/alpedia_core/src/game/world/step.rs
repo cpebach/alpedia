@@ -236,6 +236,16 @@ impl World {
         }
         prof_add(4, &mut pt);
         let gs = Self::gscale(slf)?;
+        let mut one_step = vec![];
+        if done > 0 && done < substeps {
+            // 当たりを調べない関節の物（レールの上の電車）は、Rust でティック分まとめて進めてある（残りのサブステップでは進めない。A-55）
+            let mut keep = vec![];
+            for c in cons.drain(..) {
+                let skip = { let b = con(&c)?.borrow(); b.no_contact && b.mode == "art" };
+                if skip { one_step.push(c) } else { keep.push(c) }
+            }
+            cons = keep;
+        }
         for _ in 0..(substeps - done).max(0) {
             let mut settling = vec![];
             for c in &cons {
@@ -291,6 +301,7 @@ impl World {
                 sleeping = Self::still_sleeping(sleeping, &anchored_ids)?;
             }
         }
+        cons.extend(one_step);
         prof_add(5, &mut pt);
         for c in &cons {
             Construct::update_sleep(con(&c)?, IntoPy::<PyObject>::into_py(dt, c.py()).extract::<f64>(c.py())?, 0.05, 1.0).map(|v| IntoPy::<PyObject>::into_py(v, c.py()).into_bound(c.py()))?;

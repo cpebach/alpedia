@@ -366,11 +366,18 @@ impl Construct {
         Ok(obj)
     }
 
+    /// 回転ジョイントの角度（ラジアン）。トルクに上限のあるジョイントがあれば、後ろにトルク（N·m。上限なしは inf）を続ける（A-52）
     pub(crate) fn _rotor_angles(slf: &Bound<'_, Self>) -> R<Vec<f64>> {
         let mut out = vec![];
+        let mut tq = vec![];
         for r in Self::g_rotors(slf)?.iter()? {
-            let a: f64 = r?.get_item("dev")?.get_item("state")?.dget2("angle", 0.0)?.extract()?;
+            let st = r?.get_item("dev")?.get_item("state")?;
+            let a: f64 = st.dget2("angle", 0.0)?.extract()?;
             out.push(a.to_radians());
+            tq.push(crate::game::actuator::act_torque(&st)?);
+        }
+        if tq.iter().any(|t| t.is_finite()) {
+            out.extend(tq);
         }
         Ok(out)
     }
@@ -535,6 +542,7 @@ impl Construct {
             parallel,
             boxes,
             settle_cap: 0.0,
+            no_contact: me.no_contact,
         }))
     }
 

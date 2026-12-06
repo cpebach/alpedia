@@ -46,7 +46,7 @@ def house(rng):
     wall = ["clay", "wood", "concrete", "hull_cream"][int(rng.integers(4))]
     roof = ["hull_red", "clay", "hull_dark", "hull_navy"][int(rng.integers(4))]
     k.shell(-w, 0, -d, w, 3, d, wall, "wood", None)
-    k.clear(0, 1, d, 0, 2, d)                                       # 扉
+    k.door(0, 1, d, 0, 2, d)                                       # 扉
     for x in (-w + 1, w - 1):
         k.paint("glass", x, 2, d, x, 2, d)
         k.paint("glass", x, 2, -d, x, 2, -d)
@@ -58,7 +58,7 @@ def house(rng):
 def barn(rng):
     k = buildkit.Kit()
     k.shell(-5, 0, -7, 5, 5, 7, "bar_red", "wood", None)
-    k.clear(-2, 1, 7, 2, 4, 7)
+    k.door(-2, 1, 7, 2, 4, 7)
     _roof(k, -6, 6, 6, -7, 7, "hull_dark")
     return k.voxels(), 1.0, "納屋", 9
 
@@ -79,14 +79,14 @@ def apartment(rng):
         for x in range(-w + 1, w, 2):
             k.paint("glass", x, y, d, x, y, d)
             k.paint("glass", x, y, -d, x, y, -d)
-    k.clear(0, 1, d, 0, 2, d)
+    k.door(0, 1, d, 0, 2, d)
     return k.voxels(), 1.0, "集合住宅", max(w, d) + 1
 
 
 def warehouse(rng):
     k = buildkit.Kit()
     k.shell(-8, 0, -11, 8, 6, 11, "hull_dark", "concrete", "steel")
-    k.clear(-3, 1, 11, 3, 5, 11)
+    k.door(-3, 1, 11, 3, 5, 11)
     k.crates(-6, 1, -9, 4)
     return k.voxels(), 1.0, "倉庫", 12
 
@@ -132,7 +132,7 @@ def headframe(rng):
         k.fill(-2, y, 2, 2, y, 2, "steel")
     k.cylinder(0, 12, 0, 2, 1, "hull_red", False)
     k.shell(4, 0, -3, 9, 4, 3, "wood", "wood", "hull_dark")
-    k.clear(6, 1, 3, 7, 2, 3)
+    k.door(6, 1, 3, 7, 2, 3)
     k.ellipsoid(-6, 0, 3, 3, 2, 3, "rock", 1.2, True)
     return k.voxels(), 1.0, "立て坑", 10
 

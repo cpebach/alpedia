@@ -88,6 +88,7 @@ pub struct Job<'a> {
     pub boxes: Vec<usize>,
     pub contact_rigid: bool,
     pub settle_cap: f64, // 1サブステップの速さの変化の上限（0 なら無し）
+    pub no_contact: bool, // 当たりを調べない（地面・ほかの構築物・自分どうし。重力は計算する。A-55）
 }
 
 pub struct Sleeper<'a> {
@@ -213,8 +214,18 @@ pub fn run(
     let mut o = Outcome { touch: vec![false; nj + ns], want_soft: vec![false; nj + ns], ..Default::default() };
     use rayon::prelude::*;
     // 固定された眠っている物の位置（押されても戻す）と、当たり判定の点はティックの間変わらない（構築物ごとに並べて作る。A-23）
-    let fixed0: Vec<Option<Vec<f64>>> = sleepers.par_iter().map(|s| if s.fixed { Some(s.pos.to_vec()) } else { None }).collect();
-    let spts: Vec<Vec<f64>> = sleepers.par_iter().map(|s| contacts::proxy_points_of(s.proxy, s.pos)).collect();
+    // 動いている物がみな当たりを調べない物（レールの上の電車）なら、眠っている物は押されないので用意しない（A-55）
+    let any_contact = jobs.iter().any(|j| !j.no_contact);
+    let fixed0: Vec<Option<Vec<f64>>> = if any_contact {
+        sleepers.par_iter().map(|s| if s.fixed { Some(s.pos.to_vec()) } else { None }).collect()
+    } else {
+        Vec::new()
+    };
+    let spts: Vec<Vec<f64>> = if any_contact {
+        sleepers.par_iter().map(|s| contacts::proxy_points_of(s.proxy, s.pos)).collect()
+    } else {
+        Vec::new()
+    };
     let mut arts: Vec<ArtState> = (0..nj).map(|_| ArtState::default()).collect();
     let mut pt = std::time::Instant::now();
     for step in 0..substeps {
@@ -222,6 +233,12 @@ pub fn run(
         let front: Vec<(bool, Vec<Hit>, Option<Vec<f64>>)> = jobs.par_iter_mut().zip(arts.par_iter_mut()).enumerate().map(|(k, (j, st))| {
             let mut hits: Vec<Hit> = Vec::new();
             let mut want = false;
+            // 当たりを調べない関節の物（レールの上の電車）は、ティックの初めに 1 回だけ、ティック分まとめて進める（A-55：大きな電車が重かった）
+            let one = j.no_contact && matches!(j.part, Part::Art(_));
+            if one && step > 0 {
+                return (false, hits, None);
+            }
+            let h = if one { h * substeps as f64 } else { h };
             let v0 = if j.settle_cap > 0.0 { Some(j.vel.to_vec()) } else { None };
             let t = j.t;
             match &mut j.part {
@@ -258,7 +275,7 @@ pub fn run(
                 Part::Art(a) => {
                     let (rows, d) = artstep::predict(
                         j.pos, j.vel, j.prev, j.force, t, a.at, a.x, a.r, a.vl, a.vl0, a.ext_applied, &a.ext_want, &a.ext_speed,
-                        planets, scale, h, &j.cav,
+                        planets, scale, h, &j.cav, j.no_contact,
                     );
                     let mut bx: Vec<artstep::Contact> = Vec::new();
                     for &g in &j.boxes {
@@ -267,7 +284,8 @@ pub fn run(
                         }
                     }
                     let (kept, cl, lam) = artstep::solve(
-                        j.pos, j.prev, t, a.at, a.x, a.r, a.vl, a.applied, &a.want, &a.rot_speed, planets, h, &bx,
+                        j.pos, j.prev, t, a.at, a.x, a.r, a.vl, a.applied, &a.want, &a.rot_speed,
+                        if j.no_contact { &[] } else { planets }, h, &bx,
                     );
                     st.defo = rows.into_iter().zip(d).collect();
                     st.cg = kept.iter().map(|c| a.at.vg[c.p]).collect();
@@ -289,7 +307,9 @@ pub fn run(
         let woke = {
             let mut items: Vec<contacts::Item> = Vec::with_capacity(nj + ns);
             for j in jobs.iter_mut() {
-                items.push(contacts::Item { p: j.proxy, pos: &mut *j.pos, vel: &*j.vel, active: true, rigid: j.contact_rigid, pts: None });
+                let none: &[f64] = &[];
+                items.push(contacts::Item { p: j.proxy, pos: &mut *j.pos, vel: &*j.vel, active: true, rigid: j.contact_rigid,
+                                            pts: if j.no_contact { Some(none) } else { None } });
             }
             for (s, sp) in sleepers.iter_mut().zip(spts.iter()) {
                 items.push(contacts::Item { p: s.proxy, pos: &mut *s.pos, vel: s.vel, active: false, rigid: s.rigid, pts: Some(sp) });
@@ -312,6 +332,11 @@ pub fn run(
         let ends: Vec<Option<(usize, Vec<i64>, Vec<i64>)>> = jobs.par_iter_mut().zip(v0s.par_iter()).enumerate().map(|(k, (j, v0))| {
             let t = j.t;
             let mut out = None;
+            let one = j.no_contact && matches!(j.part, Part::Art(_));
+            if one && step > 0 {
+                return out;
+            }
+            let h = if one { h * substeps as f64 } else { h };
             match &mut j.part {
                 Part::Soft(s) => {
                     let (br, rot) = body::soft_end(j.pos, j.vel, j.prev, s.rest, s.act_scale, s.last_r, t, h, &s.angles, s.crest);

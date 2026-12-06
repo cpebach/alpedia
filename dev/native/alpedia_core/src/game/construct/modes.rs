@@ -202,11 +202,21 @@ impl Construct {
         Ok(false)
     }
 
+    /// トルクに上限のある（0 なら自由に回る）回転・ヒンジがあるか（A-52）。あれば完全剛体モードでも丸ごと1つの剛体にしない
+    pub(crate) fn _has_free_joint(slf: &Bound<'_, Self>) -> R<bool> {
+        for r in Self::g_rotors(slf)?.iter()? {
+            if crate::game::actuator::act_torque(&r?.get_item("dev")?.get_item("state")?)?.is_finite() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// 完全剛体モード：構築物は丸ごと1つの剛体。アクチュエーターが動いている間は部分ごとの剛体を関節でつないで動かす（mode "art"）
     #[pyo3(signature = (world, phys, dt=0.0))]
     pub(crate) fn _update_full_rigid(slf: &Bound<'_, Self>, world: &Bound<'_, PyAny>, phys: &Bound<'_, PyAny>, dt: f64) -> R<()> {
         slf.borrow_mut().want_soft = false;          // 衝突などによる「ブロックごとに戻す」要求は無視する
-        if Self::_actuator_busy(slf)? {
+        if Self::_actuator_busy(slf)? || Self::_has_free_joint(slf)? {
             Self::cache_put(slf, |c| &mut c.art_hold, slf.get_type().getattr("ART_HOLD")?)?;
             if Self::mode_is(slf, &["rails"]) {
                 Self::leave_rails(slf)?;

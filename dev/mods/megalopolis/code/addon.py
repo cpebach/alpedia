@@ -20,7 +20,10 @@ L = log.get("megalopolis")
 
 NEAR_B, FAR_B = 320.0, 450.0       # 建物
 NEAR_T, FAR_T = 520.0, 680.0       # 線路の区間・駅
-NEAR_C, FAR_C = 800.0, 1000.0      # 電車の車両
+NEAR_C, FAR_C = 450.0, 600.0       # 電車（車輪で走る編成。線路の区間 NEAR_T・FAR_T の中だけ。A-55）
+TRAIN_KP, TRAIN_CORR = 0.3, 4.0    # 編成の速さ：時刻表の位置との差（m）× KP を足す（± CORR m/s まで）
+TRAIN_STOP_TOL = 0.5               # 駅で止まる：時刻表の位置との差がこれ（m）より小さければ止める
+TRAIN_LOST_M, LOST_SEC = 60.0, 5.0 # 時刻表から LOST_M m 離れた・レールから外れたまま LOST_SEC 秒たてば作り直す
 CHECK, CHECK_BUSY = 1.0, 0.15
 PER_CHECK = 4
 VOX_BUDGET = 4500                  # 1 回に置くブロックの数の目安（一度にたくさん置くと固まる）
@@ -83,7 +86,10 @@ class MegaAddon(Addon):
         self.pos = np.zeros((0, 3))
         self.made = {}            # ID → 作ったときの版（None：次の確認で覚える）
         self.kept, self.gone = set(), set()
-        self.cars = {}            # 車両の ID → (編成の番号, 何両目)
+        self.cars = {}            # 編成の構築物の ID → 編成の番号（A-55：編成は 1 つの構築物）
+        self._lost = {}           # 編成の ID → 時刻表から離れている秒
+        self._bats = {}           # 編成の ID → バッテリーの番号
+        self._swap = set()        # 終点で、着いた線路に止まっている編成（折り返す線路へ置き直す）
         self.trains = []          # 編成：[(路線の番号, 時刻のずれ)]（A-25：路線を各駅に止まりながら往復する）
         self.route_tracks = []    # 路線ごと：(線路 0, 線路 1, Timeline, 真ん中の長さ)
         self._dt_disp = 0.0
@@ -131,15 +137,10 @@ class MegaAddon(Addon):
                 pl.set_bores(*b)
         self.sites = {s["id"]: s for s in self.plan["sites"]}
         self._objects()
-        # 線路をレールの機能に登録・電車
-        ra = world.addon("rail")
+        # 電車の時刻表と、線路の真ん中の線（遠くの電車の位置。車輪が乗るのは区間のレールのブロック。A-55）
         from main.rail import Track
         for li, ln in enumerate(self.plan["lines"]):
-            trs = []
-            for ti, P in enumerate(ln["tracks"]):
-                key = f"mega:{ln['id']}:{ti}"
-                tr = ra.add_track(key, pl, P, ln["U"], ln["name"]) if ra is not None else None
-                trs.append(tr if tr is not None else Track(key, pl, P, ln["U"], ln["name"]))
+            trs = [Track(f"mega:{ln['id']}:{ti}", pl, P, ln["U"], ln["name"]) for ti, P in enumerate(ln["tracks"])]
             Lc = float(np.sum(np.linalg.norm(np.diff(ln["P"], axis=0), axis=1)))
             tl = trains.Timeline([st["s"] for st in ln["stations"]],
                                  [k for k, st in enumerate(ln["stations"]) if st.get("reverse")])
@@ -220,6 +221,7 @@ class MegaAddon(Addon):
         for b in self.plan["buildings"]:
             p = pc + b["dir"] * (b["g"] + b["h"] / 2)
             objs.append({"id": b["id"], "kind": "b", "b": b, "near": NEAR_B + b["h"] * 0.3, "far": FAR_B + b["h"] * 0.3, "p": p})
+        from . import transit
         for ln in self.plan["lines"]:
             P, U, g = ln["P"], ln["U"], ln["ground"]
             ks = ln.get("kinds") or ["ground"] * (len(P) - 1)
@@ -230,25 +232,28 @@ class MegaAddon(Addon):
                 pier = float(np.linalg.norm(P[i]) - g[i]) - build.RAIL_TOP if k not in ("cut", "tunnel") else 0.0
                 portal = (k == "tunnel" and (i == 0 or ks[i - 1] != "tunnel"),
                           k == "tunnel" and (i == len(ks) - 1 or ks[i + 1] != "tunnel"))
+                shelf = None
+                if k == "shelf" and ln.get("side") is not None:
+                    # 張り出した線路（A-54）：谷側・床の縁の下の深さ・山側の擁壁の高さ（横 BENCH_SIDE の地面から、床の縁の所へ比例で）
+                    gs = np.asarray(ln["side"][i], float)
+                    rr = float(np.linalg.norm(P[i]))
+                    down = 1 if gs[0] < gs[1] else -1
+                    f_ = (build.SEG_W * build.SEG_S / 2) / transit.BENCH_SIDE
+                    drop = (rr - float(gs.min())) * f_ - build.RAIL_TOP
+                    wall = (float(gs.max()) - rr) * f_ + build.RAIL_TOP
+                    shelf = (down, drop, wall)
                 objs.append({"id": f"ms-{ln['id']}-{i}", "kind": "s", "i": i, "line": ln, "pier": pier, "seg": k,
-                             "portal": portal, "near": NEAR_T, "far": FAR_T, "p": pc + P[i]})
-            # 駅：路線の各駅（A-25。両端と途中）。地下駅は地上へ出る階段も
-            from . import transit
+                             "portal": portal, "shelf": shelf, "near": NEAR_T, "far": FAR_T, "p": pc + P[i]})
+            # 駅：路線の各駅（A-25。両端と途中。地上の駅。A-54）
             S = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
             li = self.plan["lines"].index(ln)
             for si, st in enumerate(ln["stations"]):
                 if st.get("alias"):
                     continue                     # 折り返した後の同じ駅（建物は 1 つ）
                 p, T, u, r = transit.frame_at(P, U, S, st["s"])
-                big = (st["node"] in self.sites and self.sites[st["node"]]["kind"] in ("tokyo", "newyork")
-                       and not st["underground"])                                            # 都心の駅は駅ビル
+                big = st["node"] in self.sites and self.sites[st["node"]]["kind"] in ("tokyo", "newyork")   # 都心の駅は駅ビル
                 objs.append({"id": f"mst-{ln['id']}-{si}", "kind": "st", "P": p, "U": u, "T": T, "big": big,
                              "line": li, "si": si, "near": NEAR_T, "far": FAR_T, "p": pc + p})
-                for side, run in st.get("stairs", []):
-                    base = p + r * side * transit.STAIR_X + u * 1.0
-                    objs.append({"id": f"mus-{ln['id']}-{si}-{'r' if side > 0 else 'l'}", "kind": "stair", "base": base,
-                                 "U": u, "out": r * side, "run": run, "name": st["name"], "near": NEAR_T, "far": FAR_T,
-                                 "p": pc + base})
                 # 地上・高架の駅：町の側の地面から上る階段（A-45）
                 for side, run, legs in st.get("down", []):
                     base = p + r * side * (transit.STAIR_X + run) + u * (1.0 - transit.STAIR_RISE * run)
@@ -492,7 +497,8 @@ class MegaAddon(Addon):
             ln, i = o["line"], o["i"]
             P0, P1 = pc + ln["P"][i], pc + ln["P"][i + 1]
             org, rot, n = build.segment_place(P0, P1, ln["U"][i])
-            V = build.segment(n, o["pier"], kind=o.get("seg", "ground"), portal=o.get("portal", (False, False)))
+            V = build.segment(n, o["pier"], kind=o.get("seg", "ground"), portal=o.get("portal", (False, False)),
+                              shelf=o.get("shelf"))
             from main import buildkit
             V = buildkit.anchored(V, 4)
             return Construct.from_voxels(w.registry, V, org, rot, size=build.SEG_S, name=ln["name"] + "の線路", id_=o["id"])
@@ -541,57 +547,127 @@ class MegaAddon(Addon):
         return out, (li, d, at, nxt)
 
     def _trains_make(self, world, dt):
+        """プレイヤーの近く（NEAR_C。線路の区間がある所）の編成は、車輪で走る 1 つの構築物にする（A-55）。
+        遠ければ消す（時刻表だけで進む）"""
         self._ct += dt
         if self._ct < 0.5:
             return
         self._ct = 0.0
         pp = self.players()
         cons = world.constructs
-        live = {k for k, _ in self.cars.values()}
-        span = CARS * (build.CAR_LEN + build.CAR_GAP)
+        t = world.time
         for k, (li, off) in enumerate(self.trains):
-            if k not in live:
-                # 車両の無い編成は、真ん中の 1 点だけで遠いか見る（全部の車両の姿勢は近いときだけ。A-27）
-                tr0, tr1, tl, Lc = self.route_tracks[li]
-                sc = tl.state(world.time + off)[0]
-                _, xc, _ = tr0.frame(sc * tr0.length / Lc)
-                if not pp or min(float(np.linalg.norm(xc - p)) for p in pp) > NEAR_C + span:
+            cid = f"mt-{li}-{k}"
+            c = cons.get(cid)
+            if c is not None:
+                d = min(float(np.linalg.norm(c.center_of_mass() - p)) for p in pp) if pp else 1e9
+                if world.seated_in(c):
                     continue
-            poses, _ = self.car_poses(k, world.time)
-            col = build.LINE_COLORS[li % len(build.LINE_COLORS)]
-            for j, (R, x, vel) in enumerate(poses):
-                cid = f"mt-{li}-{k}-{j}"
-                d = min(float(np.linalg.norm(x - p)) for p in pp) if pp else 1e9
-                if cid in cons:
-                    if d > FAR_C and not world.seated_in(cons[cid]):
-                        del cons[cid]
-                        self.cars.pop(cid, None)
+                if cid in self._swap:
+                    # 終点：折り返す線路に時刻表の位置が移ったら、そこへ置き直す（物理の電車は隣の線路へは移れない）
+                    poses, (_, dd, _, _) = self.car_poses(k, t)
+                    if self._poses_ok(world, li, poses, dd):
+                        self._drop_train(cons, cid)
+                        self._make_train(world, cid, li, poses if dd > 0 else poses[::-1])
+                        self.cars[cid] = k
                     continue
-                if d > NEAR_C:
-                    continue
-                V = build.car(col, lead=(j == CARS - 1), tail=(j == 0))
-                org = x + R @ build.car_origin_local()
-                c = Construct.from_voxels(world.registry, V, org, R, size=build.CAR_S,
-                                          name=f"{self.plan['lines'][li]['name']}の電車 {j + 1} 両目", id_=cid)
-                world.add_construct(c)
-                c.hold_in_frame(R, x, vel, np.zeros(3))
-                self.cars[cid] = (k, j)
+                if d > FAR_C or self._lost.get(cid, 0.0) > LOST_SEC:
+                    # 遠い・時刻表から遅れすぎた・レールから外れた：消す（近ければ時刻表の所に作り直す）
+                    self._drop_train(cons, cid)
+                continue
+            tr0, tr1, tl, Lc = self.route_tracks[li]
+            sc = tl.state(t + off)[0]
+            _, xc, _ = tr0.frame(sc * tr0.length / Lc)
+            if not pp or min(float(np.linalg.norm(xc - p)) for p in pp) > NEAR_C:
+                continue
+            poses, (_, d, _, _) = self.car_poses(k, t)
+            if not self._poses_ok(world, li, poses, d):
+                continue                         # 線路の区間（レールのブロック）がまだ無い・終点で隣の線路へ移っている途中
+            self._make_train(world, cid, li, poses if d > 0 else poses[::-1])
+            self.cars[cid] = k
+
+    def _poses_ok(self, world, li, poses, d):
+        """車両の姿勢がみな、時刻表の向きの線路の上（レールのブロックの区間がある所）にあるか"""
+        ra = world.addon("rail")
+        if ra is None:
+            return False
+        tr0, tr1, _, _ = self.route_tracks[li]
+        tr = tr0 if d > 0 else tr1
+        return all(tr.nearest(x)[2] < 0.5 and ra.rail_near(x) for _, x, _ in poses)
+
+    def _drop_train(self, cons, cid):
+        """編成を消す"""
+        if cid in cons:
+            del cons[cid]
+        self.cars.pop(cid, None)
+        self._lost.pop(cid, None)
+        self._bats.pop(cid, None)
+        self._swap.discard(cid)
+
+    def _make_train(self, world, cid, li, poses):
+        """編成を作る：まっすぐに作ってから、車両ごとに線路の上の姿勢へ置き直す（カーブでも車輪がレールに乗る）"""
+        V = build.train(build.LINE_COLORS[li % len(build.LINE_COLORS)], CARS)
+        mid = CARS // 2
+        Rm, xm, _ = poses[mid]
+        org = xm + Rm @ build.car_origin_local(mid)
+        c = Construct.from_voxels(world.registry, V, org, Rm, size=build.CAR_S,
+                                  name=f"{self.plan['lines'][li]['name']}の電車", id_=cid)
+        pos = np.asarray(c.pos, float).reshape(-1, 3).copy()
+        vel = np.zeros_like(pos)
+        carj = np.array([build.car_of_z(z, CARS) for z in np.asarray(c.cells)[:, 2]])
+        for j, (R, x, v) in enumerate(poses):
+            vs = (np.nonzero(carj == j)[0][:, None] * 8 + np.arange(8)[None, :]).reshape(-1)
+            cj = org - Rm @ build.car_origin_local(j)          # まっすぐに作ったときの車両 j の真ん中
+            pos[vs] = x + ((pos[vs] - cj) @ Rm) @ np.asarray(R, float).T
+            vel[vs] = v
+        c.pos = pos
+        c.vel = vel
+        c.no_contact = True                      # 車輪とレールで支える（地面・線路のブロックとの当たりは調べない。速い）
+        world.add_construct(c)
+        return c
 
     def _trains_move(self, world):
+        """編成を時刻表どおりに走らせる（A-55）：時刻表の位置との差を速さに足して、駆動輪のローターの回る速さを決める。
+        物理計算はふつうにする（返す組には入れない）"""
         cons = world.constructs
-        out = set()
-        cache = {}
-        for cid, (k, j) in list(self.cars.items()):
+        ra = world.addon("rail")
+        t = world.time
+        dt = getattr(self, "_dt", 1 / 60)
+        for cid, k in list(self.cars.items()):
             c = cons.get(cid)
             if c is None:
-                del self.cars[cid]
+                self._drop_train(cons, cid)
                 continue
-            if k not in cache:
-                cache[k] = self.car_poses(k, world.time)[0]
-            R, x, vel = cache[k][j]
-            c.move_with_frame(R, x, vel, np.zeros(3))
-            out.add(cid)
-        return out
+            li, off = self.trains[k]
+            tr0, tr1, tl, Lc = self.route_tracks[li]
+            s, v, d, at, _, _ = tl.state(t + off)
+            bi = self._bats.get(cid)
+            if bi is None or (bi and bi[-1] >= len(c.devs)):
+                bi = self._bats[cid] = [i for i, dv in enumerate(c.devs) if dv and dv.get("def") == "battery"]
+            for i in bi:                                  # 架線の代わり：ローターを回す電気を満たしておく
+                dv = c.devs[i]
+                if dv:
+                    cap = float(((c.reg.device("battery") or {}).get("params") or {}).get("capacity", 2e7))
+                    dv.setdefault("state", {})["charge"] = cap
+            tr = tr0 if d > 0 else tr1
+            xm = np.asarray(c.center_of_mass(), float)
+            sa, h, side = tr.nearest(xm)
+            e = s - sa * Lc / tr.length
+            v_cmd = v + float(np.clip(TRAIN_KP * e, -TRAIN_CORR, TRAIN_CORR))
+            if at is not None and abs(e) < TRAIN_STOP_TOL:
+                v_cmd = 0.0                      # 駅で止まる
+            _, _, tv = tr.frame(min(max(sa, 0.0), tr.length))
+            if ra is not None:
+                ra.cruise(c, tv, float(np.clip(v_cmd, -VMAX, VMAX)), t)
+            # 終点では、着いた（隣の）線路にいる間もある
+            side_o = (tr1 if d > 0 else tr0).nearest(xm)[2]
+            if at is not None and side > 3.0 and side_o < 3.0:
+                self._swap.add(cid)              # 終点で、着いた線路にいる（折り返す線路へ置き直す）
+            else:
+                self._swap.discard(cid)
+            far = abs(e) > TRAIN_LOST_M or min(side, side_o) > 3.0 or h > 5.0 or h < -1.0
+            self._lost[cid] = self._lost.get(cid, 0.0) + dt if far else 0.0
+        return set()
 
     def train_positions(self):
         """画面・テスト用：[(路線の名前, 世界の点, 速さ)]（編成の真ん中）"""
@@ -668,7 +744,7 @@ class MegaAddon(Addon):
                     dv["state"]["display"] = core.display_payload(int(dv.get("dir", 0)), text, None, width,
                                                                   [0.95, 0.85, 0.3], [0.05, 0.05, 0.08])
         done = {}
-        for cid, (k, j) in self.cars.items():
+        for cid, k in self.cars.items():
             c = cons.get(cid)
             if c is not None:
                 if k not in done:

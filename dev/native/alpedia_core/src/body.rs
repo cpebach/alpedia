@@ -370,6 +370,35 @@ pub(crate) fn integrate_forces(
     }
 }
 
+/// MOD が支える物（Construct.no_contact。レールの上の電車）の力：重力は 1 点で求めて全部の頂点に、浮力は無し
+/// 空気の濃さも 1 点で求める（頂点ごとの重力・ブロックごとの水深を毎サブステップ求めると、大きな電車で重かった。A-55）
+pub(crate) fn integrate_forces_light(pos: &[f64], vel: &mut [f64], force: &[f64], t: &Topo, planets: &[PlanetCtx], scale: f64, h: f64) {
+    let nv = pos.len() / 3;
+    if nv == 0 {
+        return;
+    }
+    let g = gravity(planets, v3(pos, 0), scale);
+    let rho: f64 = planets.iter().map(|pl| pl.air_density(v3(pos, 0))).sum();
+    let drag = t.drag_area.len() == nv && rho > 0.0;
+    let one = |i: usize, v: &mut [f64]| {
+        for a in 0..3 {
+            v[a] += (g[a] + force[3 * i + a] * t.inv_mass[i]) * h;
+        }
+        if drag && t.inv_mass[i] > 0.0 {
+            let s = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            let f = (0.5 * rho * DRAG_CD * t.drag_area[i] * s * t.inv_mass[i] * h).min(0.9);
+            for a in 0..3 {
+                v[a] -= v[a] * f;
+            }
+        }
+    };
+    if nv >= crate::artstep::PAR_MIN {
+        vel[..3 * nv].par_chunks_mut(3).enumerate().with_min_len(2048).for_each(|(i, v)| one(i, v));
+    } else {
+        vel[..3 * nv].chunks_mut(3).enumerate().for_each(|(i, v)| one(i, v));
+    }
+}
+
 /// 空気の抵抗（大気のある惑星の近く）：F = ½ ρ Cd A |v| v を頂点ごとに。速さを逆向きにする前で止める
 /// （1サブステップで速さの 90% まで）。大気は惑星と一緒に止まっている（風は無い）
 pub(crate) const DRAG_CD: f64 = 1.0;
@@ -435,6 +464,98 @@ pub fn drag_areas(cells: &[i64], nvox: usize, size: f64) -> Vec<f64> {
     out
 }
 
+/// アクチュエーターのトルクの上限（N·m）。angles の後ろに回転ジョイントの数だけ続く（無ければ上限なし。A-52）
+fn rotor_torque(angles: &[f64], nr: usize, q: usize) -> f64 {
+    angles.get(nr + q).copied().unwrap_or(f64::INFINITY)
+}
+
+/// 回転ジョイントの今の角度（ラジアン。角度 0 の目標の位置から、出力面の4隅が軸のまわりに回った角度）
+fn rotor_measure(pos: &[f64], r: &Rotor) -> f64 {
+    let (m, o) = rotor_frame(pos, r);
+    let t0 = rotor_target(pos, r, 0.0);
+    let (mut sn, mut cs) = (0.0, 0.0);
+    for k in 0..4 {
+        let mut u = [t0[k][0] - o[0], t0[k][1] - o[1], t0[k][2] - o[2]];
+        let mut v = [pos[3 * r.b[k]] - o[0], pos[3 * r.b[k] + 1] - o[1], pos[3 * r.b[k] + 2] - o[2]];
+        let (du, dv) = (dot(u, m), dot(v, m));
+        for a in 0..3 {
+            u[a] -= m[a] * du;
+            v[a] -= m[a] * dv;
+        }
+        sn += dot(cross(u, v), m);
+        cs += dot(u, v);
+    }
+    sn.atan2(cs)
+}
+
+/// トルクの上限を入れた目標の角度（A-52）：トルク 0 は今の角度（自由に回る）。有限なら、1サブステップに直せる角度を
+/// τ h² / I（I：出力側の4隅の質量の、軸のまわりの慣性）までにする
+fn rotor_angle(pos: &[f64], t: &Topo, r: &Rotor, want: f64, tq: f64, h: f64) -> f64 {
+    if !tq.is_finite() {
+        return want;
+    }
+    let cur = rotor_measure(pos, r);
+    if tq <= 0.0 {
+        return cur;
+    }
+    let (m, o) = rotor_frame(pos, r);
+    let mut inertia = 0.0;
+    for k in 0..4 {
+        let v = [pos[3 * r.b[k]] - o[0], pos[3 * r.b[k] + 1] - o[1], pos[3 * r.b[k] + 2] - o[2]];
+        let c = cross(m, v);
+        let w = t.inv_mass[r.b[k]];
+        inertia += if w > 0.0 { dot(c, c) / w } else { 0.0 };
+    }
+    let lim = if inertia > 1e-12 { tq * h * h / inertia } else { f64::INFINITY };
+    let pi = std::f64::consts::PI;
+    let d = (want - cur + pi).rem_euclid(2.0 * pi) - pi;
+    cur + d.clamp(-lim, lim)
+}
+
+/// 回転ジョイントの (軸 m, 軸が通る点 o)。rotor_target と同じ
+fn rotor_frame(pos: &[f64], r: &Rotor) -> ([f64; 3], [f64; 3]) {
+    let pa: Vec<[f64; 3]> = r.a.iter().map(|&i| v3(pos, i)).collect();
+    let mut c = [0.0; 3];
+    for p in &pa {
+        for a in 0..3 {
+            c[a] += p[a];
+        }
+    }
+    for x in c.iter_mut() {
+        *x /= 4.0;
+    }
+    let mut va = [0.0; 3];
+    for k in 0..8 {
+        for a in 0..3 {
+            va[a] += pos[3 * (8 * r.a_vox + k) + a];
+        }
+    }
+    let mut n = [c[0] - va[0] / 8.0, c[1] - va[1] / 8.0, c[2] - va[2] / 8.0];
+    let nl = dot(n, n).sqrt().max(1e-9);
+    for x in n.iter_mut() {
+        *x /= nl;
+    }
+    let (mut m, mut o) = (n, c);
+    if r.hk[0] >= 0 {
+        let (k1, k2) = (r.hk[0] as usize, r.hk[1] as usize);
+        let mut s = [0.0; 3];
+        for a in 0..3 {
+            s[a] = (pa[k1][a] + pa[k2][a]) * 0.5 - c[a];
+        }
+        let sl = dot(s, s).sqrt().max(1e-9);
+        for x in s.iter_mut() {
+            *x /= sl;
+        }
+        m = cross(n, s);
+        let ml = dot(m, m).sqrt().max(1e-9);
+        for x in m.iter_mut() {
+            *x /= ml;
+        }
+        o = [va[0] / 8.0, va[1] / 8.0, va[2] / 8.0];
+    }
+    (m, o)
+}
+
 /// 回転ジョイントの目標の位置（construct._rotor_targets）
 fn rotor_target(pos: &[f64], r: &Rotor, angle: f64) -> [[f64; 3]; 4] {
     let pa: Vec<[f64; 3]> = r.a.iter().map(|&i| v3(pos, i)).collect();
@@ -490,9 +611,11 @@ fn rotor_target(pos: &[f64], r: &Rotor, angle: f64) -> [[f64; 3]; 4] {
     out
 }
 
-fn solve_rotors(pos: &mut [f64], t: &Topo, angles: &[f64]) {
+fn solve_rotors(pos: &mut [f64], t: &Topo, angles: &[f64], h: f64) {
+    let nr = t.rotors.len();
     for (q, r) in t.rotors.iter().enumerate() {
-        let tg = rotor_target(pos, r, angles[q]);
+        let ang = rotor_angle(pos, t, r, angles[q], rotor_torque(angles, nr, q), h);
+        let tg = rotor_target(pos, r, ang);
         let mut err = [[0.0; 3]; 4];
         let mut mean = [0.0; 3];
         for k in 0..4 {
@@ -574,7 +697,7 @@ pub fn soft_begin(
             kernels::solve_joints(pos, &t.ja, &t.jb, &t.jr, &t.jk, &t.inv_mass, &t.jcount);
         }
         if !t.rotors.is_empty() {
-            solve_rotors(pos, t, angles);
+            solve_rotors(pos, t, angles, h);
         }
         if !t.clusters.is_empty() {
             // 地面の押し返しも反復ごとに（まとまりの形合わせと交互に解いて、支えを全体に伝える）
@@ -615,8 +738,11 @@ pub fn soft_end(
     plasticity(pos, rest, act_scale, last_r, t, h);
     crate::cluster::plasticity(pos, crest, &t.clusters, t.size, h);
     let mut rot = Vec::new();
+    let nr = t.rotors.len();
     for (q, r) in t.rotors.iter().enumerate() {
-        let tg = rotor_target(pos, r, angles[q]);
+        // トルクに上限のあるジョイントは、今の角度のまわりで調べる（自由に回るヒンジがちぎれないように。A-52）
+        let ang = if rotor_torque(angles, nr, q).is_finite() { rotor_measure(pos, r) } else { angles[q] };
+        let tg = rotor_target(pos, r, ang);
         let mut m: f64 = 0.0;
         for k in 0..4 {
             let d = [pos[3 * r.b[k]] - tg[k][0], pos[3 * r.b[k] + 1] - tg[k][1], pos[3 * r.b[k] + 2] - tg[k][2]];

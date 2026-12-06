@@ -157,6 +157,81 @@ pub fn open_doors_v(c: &Bound<'_, PyAny>) -> R<Vec<bool>> {
     Ok(out)
 }
 
+/// 車輪（A-53）：(ボクセル, 車軸の向き 0..2)。ローターの先に付いた車輪の軸はローターの軸
+pub fn wheel_axes(c: &Bound<'_, PyAny>) -> R<Vec<(usize, usize)>> {
+    let reg = Construct::g_reg(con(&c)?)?;
+    let mut out = vec![];
+    for (i, d) in Construct::g_devs(con(&c)?)?.iter()?.enumerate() {
+        let d = d?;
+        if !d.is_truthy()? {
+            continue;
+        }
+        let dd = crate::game::registry::dev_dict(&reg, &d.get_item("def")?)?;
+        if dd.is_truthy()? && dd.dget1("type")?.eq("wheel")? {
+            let dir: i64 = d.dget2("dir", 4i64)?.extract().unwrap_or(4);
+            out.push((i, (dir.clamp(0, 5) / 2) as usize));
+        }
+    }
+    if out.is_empty() {
+        return Ok(out);
+    }
+    if let Some(rs) = opt(c, "rotors")? {
+        if rs.is_truthy()? {
+            for r in rs.iter()? {
+                let r = r?;
+                let (Ok(b), Ok(dr)) = (r.get_item("b").and_then(|x| x.extract::<i64>()), r.get_item("d").and_then(|x| x.extract::<i64>())) else { continue };
+                for w in out.iter_mut() {
+                    if w.0 as i64 == b {
+                        w.1 = (dr.clamp(0, 5) / 2) as usize;
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 車輪の円盤（半径 1 マス・厚さ 1.04 マス。ブロックの真ん中が中心）をメッシュに足す。頂点の持ち主は車輪のボクセル
+fn push_disks(cells: &[[i64; 3]], wheels: &[(usize, usize)], pall: &mut Vec<V3>, fall: &mut Vec<[i64; 3]>, oall: &mut Vec<usize>) -> usize {
+    const N: usize = 20;
+    let (rad, hw) = (1.0f64, 0.52f64);
+    let before = fall.len();
+    for &(i, a) in wheels {
+        let q = cells[i];
+        let cen = [q[0] as f64 + 0.5, q[1] as f64 + 0.5, q[2] as f64 + 0.5];
+        let (u, v) = ((a + 1) % 3, (a + 2) % 3);
+        let base = pall.len() as i64;
+        // 0..N：-a 側の縁、N..2N：+a 側の縁、2N：-a の真ん中、2N+1：+a の真ん中
+        for side in [-hw, hw] {
+            for k in 0..N {
+                let t = std::f64::consts::TAU * k as f64 / N as f64;
+                let mut p = cen;
+                p[a] += side;
+                p[u] += rad * t.cos();
+                p[v] += rad * t.sin();
+                pall.push(p);
+                oall.push(i);
+            }
+        }
+        for side in [-hw, hw] {
+            let mut p = cen;
+            p[a] += side;
+            pall.push(p);
+            oall.push(i);
+        }
+        let (n, cb, ct) = (N as i64, base + 2 * N as i64, base + 2 * N as i64 + 1);
+        for k in 0..n {
+            let k1 = (k + 1) % n;
+            let (b0, b1, t0, t1) = (base + k, base + k1, base + n + k, base + n + k1);
+            fall.push([ct, t0, t1]);
+            fall.push([cb, b1, b0]);
+            fall.push([b0, b1, t1]);
+            fall.push([b0, t1, t0]);
+        }
+    }
+    fall.len() - before
+}
+
 /// 形を作る図形の一覧: dict(points, segs, tris)（ボクセル番号の配列）
 #[pyfunction]
 pub fn shape_topology<'py>(py: Python<'py>, c: &Bound<'py, PyAny>) -> R<Bound<'py, PyDict>> {
@@ -446,6 +521,10 @@ fn flat_mesh<'py>(py: Python<'py>, c: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>
     if pall.is_empty() {
         return Ok(py.None().into_bound(py));
     }
+    let (mut pall, mut fall, mut oall, mut inner) = (pall, fall, oall, inner);
+    let wheels = wheel_axes(c)?;
+    let nd = push_disks(&cells, &wheels, &mut pall, &mut fall, &mut oall);
+    inner.extend(std::iter::repeat(false).take(nd));
     let np_ = pall.len();
     let mut w = vec![1.0f64; np_ * 8];
     for (q, p) in pall.iter().enumerate() {
@@ -823,6 +902,9 @@ pub fn shape_build_mesh<'py>(py: Python<'py>, c: &Bound<'py, PyAny>, k: Option<i
             }
         }
     }
+    // 車輪の円盤（A-53）
+    let wheels = wheel_axes(c)?;
+    push_disks(&cells, &wheels, &mut pall, &mut fall, &mut oall);
     // 各頂点をボクセルに割り当て、そのボクセルの8頂点で補間（スキニング）
     let np_ = pall.len();
     let mut w = vec![1.0f64; np_ * 8];
