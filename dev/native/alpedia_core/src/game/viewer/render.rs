@@ -161,12 +161,13 @@ impl Viewer {
             patch.setattr("cells", want)?;
             patch.setattr("anchor", py.None())?;
         }
-        let split = crate::game::render::planet_lod::detail_split(want.max(1));
+        // 遠くの地形を細かく描く距離（A-49）
+        let far_d = f64of(&get(&g, "terrain_far_detail", 360)?)?;
         patch.call_method1("update", (&npl, &ppos, origin, &carve))?;
         for pv in Self::ga_planet_views(slf)?.iter()? {
             let pv = pv?;
             if let Ok(v) = pv.downcast::<crate::game::render::planet_view::PlanetView>() {
-                crate::game::render::planet_view::PlanetView::set_split(v, split);
+                crate::game::render::planet_view::PlanetView::set_far_detail(v, far_d);
             }
             pv.call_method1("update", (origin, &ppos, patch.call_method1("frame_for", (ga(&pv, "p")?,))?))?;
         }

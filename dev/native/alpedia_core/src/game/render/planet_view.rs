@@ -141,10 +141,10 @@ impl PlanetView {
     pub(crate) fn lod_stats(slf: &Bound<'_, Self>) -> (usize, usize, usize, usize, u64, usize) {
         match slf.borrow().lod.as_ref() { Some(l) => l.stats(), None => (0, 0, 0, 0, 0, 0) }
     }
-    /// 遠景の細かさの範囲（区画の大きさ × k より近ければ分ける。基準は planet_lod::SPLIT_K。A-34）
-    pub(crate) fn set_split(slf: &Bound<'_, Self>, k: f64) {
+    /// 遠くの地形を細かく描く距離（m。A-49）
+    pub(crate) fn set_far_detail(slf: &Bound<'_, Self>, d: f64) {
         if let Some(l) = slf.borrow_mut().lod.as_mut() {
-            l.split_k = k.clamp(1.0, 12.0);
+            l.far_detail = d.clamp(0.0, super::planet_lod::MAX_FAR_DETAIL);
         }
     }
     /// patch_frame：この惑星の詳細な地表の範囲 (上, 接線1, 接線2, 半径, 半幅) か None

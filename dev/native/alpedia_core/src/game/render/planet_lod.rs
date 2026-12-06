@@ -18,7 +18,7 @@ use super::*;
 
 /// 区画の格子の数
 const G: usize = 16;
-/// 区画の大きさ × この距離より近ければ分ける（ふつうの値。設定の「細かい地形の範囲」で変わる。A-34）
+/// 区画の大きさ × この距離より近ければ分ける（遠くの地形を細かく描く距離の外の倍率。A-34・A-49）
 pub const SPLIT_K: f64 = 2.4;
 /// いちばん細かい区画の大きさの目安（m）
 const LEAF_M: f64 = 64.0;
@@ -31,11 +31,12 @@ const REGION_PAD: f64 = 60.0;
 /// 詳細な地表がこれだけ動いたら内側の範囲の中心を動かす（m）
 const MOVE: f64 = 40.0;
 
-/// 設定の「細かい地形の範囲」（掘れる地表の半幅のマス数。ふつう 48）→ 遠景の区画を分ける距離の倍率。
-/// マス数の平方根で広げる（遠景の区画の数は距離の 2 乗で増えるので）。48 で SPLIT_K、192 で 2 倍
-pub fn detail_split(cells: i64) -> f64 {
-    SPLIT_K * (cells.max(1) as f64 / 48.0).sqrt()
-}
+/// 設定の「遠くの地形を細かく描く距離」の上限（m。A-49）
+pub const MAX_FAR_DETAIL: f64 = 5000.0;
+/// 遠くの地形を細かく描く距離の中では、区画の大きさを「距離 ÷ これ」までにする（A-49）。
+/// 区画の数はこの値の 2 乗くらい（約 2000）で止まる。全部の区画を分ける倍率（split_k）を上げると、
+/// 区画の数が距離の 2 乗で増え、2 km で 1 万 4 千を超えて重く、5 km では GPU のバッファーに入らなかった
+const FAR_DIV: f64 = 25.0;
 
 type Mesh = (Vec<f32>, Vec<i64>);
 type Frame = ([f64; 3], [f64; 3], [f64; 3], f64, f64);
@@ -82,6 +83,8 @@ pub struct Lod {
     since: u32,
     /// 区画の大きさ × この距離より近ければ分ける（SPLIT_K が基準。大きいほど遠くまで細かい）
     pub split_k: f64,
+    /// 遠くの地形を細かく描く距離（m）：この中の区画は大きさ「距離 ÷ FAR_DIV」まで分ける（A-49）
+    pub far_detail: f64,
     /// 調べる用：作った区画の累計・前のフレームに選んだ区画の数・足りない区画の数
     built: u64,
     n_sel: usize,
@@ -258,7 +261,7 @@ impl Lod {
             let cp = [cd[0] * self.radius, cd[1] * self.radius, cd[2] * self.radius];
             let size = s * std::f64::consts::FRAC_PI_4 * self.radius * 1.2;
             let d = norm(sub(cam, cp));
-            if k.1 < self.max_level && d < size * self.split_k {
+            if k.1 < self.max_level && (d < size * self.split_k || (d < self.far_detail && size > self.far_detail / FAR_DIV)) {
                 let kids: Vec<Key> = (0..4u32).map(|c| (k.0, k.1 + 1, k.2 * 2 + c / 2, k.3 * 2 + c % 2)).collect();
                 let lack: Vec<Key> = kids.iter().copied().filter(|c| !self.chunks.contains_key(c)).collect();
                 if lack.is_empty() {
@@ -271,12 +274,12 @@ impl Lod {
             }
             out.push(k);
         }
-        // 近い区画から、1 フレームに BATCH 個まで
+        // 近い区画から、1 フレームに BATCH 個まで（遠くまで細かく描く設定では、区画の数が距離に比例して増えるので多めに。A-49）
         missing.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let pending = !missing.is_empty();
         self.n_missing = missing.len();
         self.n_sel = out.len();
-        let want: Vec<Key> = missing.iter().take(BATCH).map(|x| x.1).collect();
+        let want: Vec<Key> = missing.iter().take(((BATCH as f64) * (self.far_detail / 360.0).max(1.0).sqrt()).ceil() as usize).map(|x| x.1).collect();
         self.build_many(planet, &want)?;
         out.sort_unstable();
         Ok((out, pending))

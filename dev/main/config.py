@@ -4,6 +4,8 @@ from . import native
 DEFAULTS = {
     "window": {"width": 1280, "height": 720, "fullscreen": False, "vsync": True},
     "graphics": {"fov": 80, "terrain_patch_cells": 48, "terrain_patch_step": 1.0, "view_distance": 3000,
+                 # 遠くの地形を細かく描く距離（m。遠景の区画を分ける範囲。A-49）
+                 "terrain_far_detail": 360,
                  # 描画の読み込み距離（m）：これより遠い構築物は、それっぽい色の箱で描く（ブロックを読み込まない）。0 = 全部ブロック
                  "load_distance": 400.0,
                  "decal_distance": 30.0,

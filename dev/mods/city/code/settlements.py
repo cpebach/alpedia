@@ -4,7 +4,7 @@
 畑の畝・道・桟橋は軽い箱（街の箱と同じ。描くのは CityView）。村・港・鉱山・工業地帯には商人の店（citylife.build_shop）。
 
 場所の選び方（惑星の表面の候補地ごとに、高さ・水・傾き・気候・資源を調べる）：
-  港：水辺（まわり 150 m に水）の低い所／鉱山：山（高い・急）か硫黄の出る所／畑：平らで温かく、ほどよく湿った所／
+  港：海辺（まわり 150 m に海、1 km の輪の 2 割以上が海。小さな湖・池は海ではない。A-48）の低い所／鉱山：山（高い・急）か硫黄の出る所／畑：平らで温かく、ほどよく湿った所／
   村：住める所（寒すぎ・乾きすぎでない）／工業地帯：硫黄の出る所か大きな街のそば／住宅地：大きな街のそば
 """
 import numpy as np
@@ -323,14 +323,40 @@ def _probe(pl, dirs, ground_fn):
     return h, relief, wet.any(1), wet[:, [0] + list(range(1, 17, 2))].mean(1), t, m
 
 
-def classify(pl, d, h, relief, wet_any, wet_mid, t, m, near_city):
+SEA_RINGS = (60.0, 150.0, 1000.0)    # 海かどうか調べる輪（m）
+SEA_WIDE = 0.2                       # 1 km の輪のうち海の割合がこれ以上なら大きな海
+
+
+def sea_near(pl, dirs, ground_fn, n=12):
+    """向き dirs (k, 3) のそれぞれについて、SEA_RINGS の輪に海がある割合 (k, 3)。
+    海は水面が海面（sea_level）の高さの水。湖・池は海面より高いので入らない（A-48）"""
+    dirs = np.atleast_2d(np.asarray(dirs, float))
+    if not getattr(pl, "has_water", True) or len(dirs) == 0:
+        return np.zeros((len(dirs), len(SEA_RINGS)))
+    from .cities import _frame
+    sea_r = pl.radius + float(pl.defn.get("sea_level", 0.0) or 0.0)
+    a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    pts = []
+    for d in dirs:
+        f = _frame(d)
+        for rr in SEA_RINGS:
+            pts.append(d[None] + (f[0][None] * np.cos(a)[:, None] + f[2][None] * np.sin(a)[:, None]) * (rr / pl.radius))
+    P = np.concatenate(pts)
+    P /= np.linalg.norm(P, axis=1)[:, None]
+    r, w = ground_fn(pl, P)
+    sea = (w > r + 0.2) & (np.abs(w - sea_r) < 1.0)
+    return sea.reshape(len(dirs), len(SEA_RINGS), n).mean(2)
+
+
+def classify(pl, d, h, relief, wet_any, wet_mid, t, m, near_city, sea=None):
     """候補地の種類（無理なら None）"""
     if wet_mid > 0.3 or t < -0.05:
         return None                                       # 水の上・雪と氷
     air = float(pl.defn.get("atmosphere_pressure", 101.3) or 0.0) > 0
     if not air:
         return "mine" if relief < 25 else None            # 空気の無い月・小惑星：鉱山だけ
-    if wet_any and h < 20 and relief < 12:
+    # 港は大きな海の岸だけ（小さな湖・池のそばにはできない。A-48）
+    if sea is not None and (sea[0] > 0 or sea[1] > 0) and sea[2] >= SEA_WIDE and h < 20 and relief < 12:
         return "port"
     try:
         res = pl.resource_at(pl.center + d * (pl.radius + h - 0.5))
@@ -378,6 +404,7 @@ def generate(manager, pl, pi, seed, spawn, used_names, ground_fn, rng_fn, City):
             v = dc + (f[0] * np.cos(a) + f[2] * np.sin(a)) * rr
             cand.append((v / np.linalg.norm(v), True))
     H, REL, WA, WM, T, M = _probe(pl, np.array([c_[0] for c_ in cand]), ground_fn)
+    SEA = sea_near(pl, np.array([c_[0] for c_ in cand]), ground_fn)
     # 調べる順：水（海・湖・川）が 450 m 以内にある平らな候補を先に（村・畑・港・住宅地は水のそばにできる。A-35）。
     # 起伏の大きい所（鉱山になる）と残りは乱数の順（鉱山は山の中のまま）
     from .cities import water_near
@@ -396,7 +423,7 @@ def generate(manager, pl, pi, seed, spawn, used_names, ground_fn, rng_fn, City):
                 continue
         if not near and cities and float((np.array(placed[:len(cities)]) @ d).max()) > np.cos(500.0 / pl.radius):
             continue
-        st = classify(pl, d, H[oi], REL[oi], WA[oi], WM[oi], T[oi], M[oi], near)
+        st = classify(pl, d, H[oi], REL[oi], WA[oi], WM[oi], T[oi], M[oi], near, SEA[oi])
         if st is None or count[st] >= limit[st]:
             continue
         srng = rng_fn("settle", *seed, int(oi))

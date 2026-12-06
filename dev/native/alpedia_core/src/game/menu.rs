@@ -62,6 +62,9 @@ fn field_text<'py>(f: &B<'py>) -> R<B<'py>> {
     }
 }
 
+/// 設定の「遠くの地形を細かく描く距離」の選択肢（m。A-49）
+const FAR_DETAIL_STEPS: [i64; 8] = [360, 500, 750, 1000, 1500, 2000, 3000, 5000];
+
 #[pyfunction]
 pub fn menu_dist_text(py: Python<'_>, v: &B<'_>) -> R<String> {
     if !v.is_truthy()? {
@@ -1624,23 +1627,26 @@ impl MainMenu {
             &setter(py, &g, "load_distance")?, 0.0)?;
         Self::_slider(slf, &lab("機能処理の距離"), yy(7), &menu_mod(py)?.getattr("PROCESS_STEPS")?, &getdist(&ph, "process_distance")?, &dist,
             &setter(py, &ph, "process_distance")?, 0.0)?;
-        // 細かい地形の範囲（A-33・A-34）：掘れる地表（1 m 格子）の半幅と、その先の遠景の細かい区画（約 60 m 四方）の範囲。
+        // 細かい地形の範囲（A-33・A-34）：掘れる地表（1 m 格子）の半幅。
+        // 遠くの地形を細かく描く距離（A-49）：その先の遠景の区画を分ける範囲（前は掘れる地表の半幅から決まり、最大 720 m だった）。
         // 構築物の簡略化（描画距離・読み込み距離）とは別
         let pstep: f64 = g.dget2("terrain_patch_step", 1.0)?.extract().unwrap_or(1.0);
         Self::_stepper(slf, &lab("細かい地形の範囲（遠いほど重い）"), yy(8), PyList::new_bound(py, [32, 48, 64, 96, 128, 192]).as_any(),
             &geti(&g, "terrain_patch_cells", 48)?,
             &clos(py, move |v| {
                 let n: i64 = v.extract()?;
-                let far = crate::game::render::planet_lod::detail_split(n) * 150.0;
-                Ok(format!("{} m・遠景 {} m", (n as f64 * pstep).round() as i64, ((far / 50.0).round() * 50.0) as i64))
+                Ok(format!("{} m", (n as f64 * pstep).round() as i64))
             })?, &setter(py, &g, "terrain_patch_cells")?, 0.0)?;
-        Self::_stepper(slf, &lab("マウス感度"), yy(9), PyList::new_bound(py, (10..210).step_by(10).collect::<Vec<i64>>()).as_any(), &geti(&c, "mouse_sensitivity", 60)?,
+        Self::_stepper(slf, &lab("遠くの地形を細かく描く距離（遠いほど重い）"), yy(9),
+            PyList::new_bound(py, FAR_DETAIL_STEPS).as_any(), &geti(&g, "terrain_far_detail", 360)?,
+            &pf(" m")?, &setter(py, &g, "terrain_far_detail")?, 0.0)?;
+        Self::_stepper(slf, &lab("マウス感度"), yy(10), PyList::new_bound(py, (10..210).step_by(10).collect::<Vec<i64>>()).as_any(), &geti(&c, "mouse_sensitivity", 60)?,
             &pf("")?, &ms, 0.0)?;
-        Self::_stepper(slf, &lab("物理サブステップ（多いほど正確・重い）"), yy(10), PyList::new_bound(py, [1, 2, 3, 4, 6, 8]).as_any(), &geti(&ph, "substeps", 3)?,
+        Self::_stepper(slf, &lab("物理サブステップ（多いほど正確・重い）"), yy(11), PyList::new_bound(py, [1, 2, 3, 4, 6, 8]).as_any(), &geti(&ph, "substeps", 3)?,
             &pf("")?, &setter(py, &ph, "substeps")?, 0.0)?;
-        Self::_stepper(slf, &lab("物理反復回数（多いほど硬い・重い）"), yy(11), PyList::new_bound(py, [1, 2, 3, 4, 6]).as_any(), &geti(&ph, "iterations", 2)?,
+        Self::_stepper(slf, &lab("物理反復回数（多いほど硬い・重い）"), yy(12), PyList::new_bound(py, [1, 2, 3, 4, 6]).as_any(), &geti(&ph, "iterations", 2)?,
             &pf("")?, &setter(py, &ph, "iterations")?, 0.0)?;
-        Self::_toggle(slf, &lab("仮想ジョイスティック（タッチ操作）"), yy(12), &c.dget2("touch", false)?, &setter(py, &c, "touch")?, 0.0)?;
+        Self::_toggle(slf, &lab("仮想ジョイスティック（タッチ操作）"), yy(13), &c.dget2("touch", false)?, &setter(py, &c, "touch")?, 0.0)?;
         let (sk, ck) = (keep_(s), c.clone().unbind());
         let keys = clo0(py, move |py| {
             let s = sk.bind(py);
@@ -1660,7 +1666,7 @@ impl MainMenu {
         })?;
         b(s, "操作とキー設定", (0.62, -0.09), &keys, (0.2, 0.055), Some(rgb(s, 0.25, 0.35, 0.45)?), true)?;
         t(s, "フォントは config/settings.json で変更できます。読み込み距離より遠い構築物は色の箱で描き、\
-            機能処理の距離より遠い構築物は止まります（いちばん右で全部）", (0.0, y - 0.77), 0.55, C, Some(cn(s, "light_gray")?))?;
+            機能処理の距離より遠い構築物は止まります（いちばん右で全部）", (0.0, y - 0.83), 0.55, C, Some(cn(s, "light_gray")?))?;
         let (sk, cfk) = (keep_(s), cfg.clone().unbind());
         let save = clo0(py, move |py| {
             let s = sk.bind(py);
