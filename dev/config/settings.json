@@ -69,7 +69,7 @@
     "sfx": 0
   },
   "multiplayer": {
-    "name": "akiomi",
+    "name": "player1",
     "port": 47620
   },
   "log_level": "INFO"
