@@ -2,3 +2,4 @@
 //! Python はゲーム内のプログラム（コンピューターのスクリプト・ブロックプログラム）を動かすときだけ使う（`script`）。
 
 pub mod phys;
+pub mod view;
