@@ -318,7 +318,9 @@ fn guarded<T>(py: Python<'_>, f: impl FnOnce() -> R<T>) -> R<T> {
 
 /// 文を調べる：`_` で始まる属性・`__` で始まる名前・内側の属性・`_` で始まる名前の import は断る（SyntaxError）
 pub fn check_script(py: Python<'_>, src: &str, path: &str) -> R<()> {
-    let ast = module(py, "ast")?;
+    // サンドボックスの外で呼ばれるので、ふつうの import（モジュールのロックを待つ）で取る。
+    // sys.modules を直接見ると、別のスレッドが読み込み中の作りかけの ast を掴むことがある
+    let ast = py.import_bound("ast")?;
     let tree = ast.call_method1("parse", (src, path))?;
     let (attr_t, name_t, alias_t) = (ast.getattr("Attribute")?, ast.getattr("Name")?, ast.getattr("alias")?);
     for node in ast.call_method1("walk", (&tree,))?.iter()? {
