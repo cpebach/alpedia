@@ -2,7 +2,7 @@
 //!
 //! 部分（アクチュエーターの出力面の結合を除いてつながっているブロックのまとまり）ごとの剛体を、
 //! 関節（出力面の4隅を回転角だけ回した位置に合わせる）でつなぐ。部分ごとの姿勢 X・R、形 vl などは
-//! Python の numpy 配列のまま持ち、ここでその場で書き換える。街などの MOD の箱との接触は Python で集めて渡す。
+//! 呼ぶ側の配列のまま持ち、ここでその場で書き換える。街などの MOD の箱との接触は呼ぶ側で集めて渡す。
 
 use nalgebra::{Matrix3, Vector3};
 use rayon::prelude::*;
@@ -273,7 +273,7 @@ pub fn predict(
         art::rot_left(&mut r[9 * k..9 * k + 9], w[3 * k] * h, w[3 * k + 1] * h, w[3 * k + 2] * h);
     }
     write(pos, x, r, vl, at);
-    crate::prof::add(17, &mut pt);
+    crate::phys::prof::add(17, &mut pt);
     defo
 }
 
@@ -315,7 +315,7 @@ pub fn solve(
         let (_, hit) = body::collide_planet(pos, prev, &vz, &k, &t.fric, rad, pl, up, rs, false, 0.0, 1.0, false);
         cs.extend(hit.into_iter().map(|(i, d, n)| Contact { p: i, d: -d, n, vs: [0.0; 3], ci: -1 }));
     }
-    crate::prof::add(18, &mut pt);
+    crate::phys::prof::add(18, &mut pt);
     cs.extend_from_slice(boxes);
     if !at.fixed.is_empty() {
         // 固定の部分は地面にめり込んでいてよい（接触を解かない）
@@ -394,7 +394,7 @@ pub fn solve(
         &cmu, h, at.iters, &mut lam, &at.hk, rot_speed.get(nr..).unwrap_or(&[]),
     );
     write(pos, x, r, vl, at);
-    crate::prof::add(19, &mut pt);
+    crate::phys::prof::add(19, &mut pt);
     (kept, cl, lam)
 }
 

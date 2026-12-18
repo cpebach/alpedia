@@ -1,8 +1,8 @@
 //! 構築物1つの物理の1サブステップ（construct.py の substep_begin / substep_end と同じ計算）。
 //!
-//! 状態（頂点の位置・速度・基準形など）は Python の numpy 配列のまま持ち、ここではその場で書き換える。
-//! 結合・回転ジョイント・質量などの「形が変わるまで変わらない値」は Topo にまとめて持つ（Python の rebuild ごとに作り直す）。
-//! 街などの MOD が出す当たり判定の箱は Python 側で処理する（MOD のプログラムを呼ぶ必要があるため）。
+//! 状態（頂点の位置・速度・基準形など）は呼ぶ側の配列のまま持ち、ここではその場で書き換える。
+//! 結合・回転ジョイント・質量などの「形が変わるまで変わらない値」は Topo にまとめて持つ（構築物の rebuild ごとに作り直す）。
+//! 街などの MOD が出す当たり判定の箱は、呼ぶ側が接触点にして渡す。
 
 use std::sync::Arc;
 
@@ -77,7 +77,7 @@ impl PlanetCtx {
         if self.floods.is_empty() {
             base
         } else {
-            base.max(crate::flood_depth(&self.floods, q))
+            base.max(crate::phys::planet::flood_depth(&self.floods, q))
         }
     }
 }

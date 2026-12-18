@@ -2,9 +2,9 @@
 //!
 //! 動いている構築物（ブロックごと・剛体・完全剛体・関節つき剛体）それぞれのサブステップの前半、
 //! MOD の箱（街の建物など。止まっている物だけ）との接触、構築物どうしの押し出し、固定された物の戻し、
-//! 後半（速度）、結合した直後の速さのおさえ、を Python に戻らずにサブステップの数だけ繰り返す。
-//! 眠っていた物が起きた・ブロックごとの計算でちぎれた、など Python の処理が要ることが起きたら、
-//! そのサブステップで止めて Python に返す（残りのサブステップは Python が今までどおり進める）。
+//! 後半（速度）、結合した直後の速さのおさえ、を呼ぶ側に戻らずにサブステップの数だけ繰り返す。
+//! 眠っていた物が起きた・ブロックごとの計算でちぎれた、など世界の側の処理が要ることが起きたら、
+//! そのサブステップで止めて返す（残りのサブステップは呼ぶ側が進める）。
 
 use crate::phys::artstep::{self, ArtTopo};
 use crate::phys::body::{self, PlanetCtx, RContact, Topo};
@@ -302,7 +302,7 @@ pub fn run(
             o.hits.extend(hits);
             v0s.push(v0);
         }
-        crate::prof::add(13, &mut pt);
+        crate::phys::prof::add(13, &mut pt);
         // ---- 構築物どうしの押し出し（順に解く） ----
         let woke = {
             let mut items: Vec<contacts::Item> = Vec::with_capacity(nj + ns);
@@ -326,7 +326,7 @@ pub fn run(
                 s.pos.copy_from_slice(p0);
             }
         });
-        crate::prof::add(16, &mut pt);
+        crate::phys::prof::add(16, &mut pt);
         // ---- 後半（構築物ごとに並べて計算する） ----
         let arts_r = &arts;
         let ends: Vec<Option<(usize, Vec<i64>, Vec<i64>)>> = jobs.par_iter_mut().zip(v0s.par_iter()).enumerate().map(|(k, (j, v0))| {
@@ -364,7 +364,7 @@ pub fn run(
             o.broken.push(e);
             stop = true;
         }
-        crate::prof::add(14, &mut pt);
+        crate::phys::prof::add(14, &mut pt);
         o.done = step + 1;
         let woke: Vec<usize> = woke.into_iter().filter(|&q| q >= nj && sleepers[q - nj].can_wake).map(|q| q - nj).collect();
         if !woke.is_empty() {
