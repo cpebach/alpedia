@@ -1,8 +1,8 @@
 //! ワールド：ジェットパック・触る（E）・OBJ の書き出しと読み込み。担当：ワールド。
 
-use super::needs::{self, ConstructNeeds, PlanetNeeds};
+use super::pending::objio::{self, ImportData, Voxel};
 use super::World;
-use crate::core::construct::Construct;
+use crate::core::construct::{DevIn, VoxelIn};
 use crate::core::hooks::{Cost, Hit, Item};
 use crate::util::v3::{self, M3, V3};
 use crate::util::ValExt;
@@ -63,7 +63,7 @@ impl World {
                 return;
             }
             // ベッド・エレベーター（A-31）
-            if let Some(m) = needs::bedlift::interact(self, &cid, i, k) {
+            if let Some(m) = crate::core::bedlift::interact(self, &cid, i, k) {
                 self.message(&m);
                 return;
             }
@@ -90,11 +90,11 @@ impl World {
                 return;
             }
             if dtype.as_deref() == Some("actuator") {
-                let m = needs::actuator::act_execute_preset(self, &cid, i);
+                let m = crate::core::actuator::act_execute_preset(self, &cid, i);
                 self.message(&m);
                 return;
             }
-            if let Some(m) = needs::devices::dev_interact(self, &cid, i, k) {
+            if let Some(m) = crate::core::devices::dev_interact(self, &cid, i) {
                 if !m.is_empty() {
                     self.message(&m);
                 }
@@ -118,18 +118,18 @@ impl World {
         let safe: String = c.name.chars().map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' }).collect();
         let name = format!("{safe}_{}", c.id.chars().take(4).collect::<String>());
         let ed = self.dir.join("exports");
-        let path = needs::objio::export_construct(c, &ed, &name, &self.dir.join("scripts"))?;
+        let path = objio::export_construct(c, &ed, &name, Some(&self.dir.join("scripts")))?;
         self.message(&format!("OBJ 出力: exports/{}", path.file_name().and_then(|n| n.to_str()).unwrap_or("")));
         Ok(path)
     }
 
     /// ボクセル一覧を置くのに必要な資源（機器は機器の費用、それ以外は素材の費用）
-    pub fn voxels_cost(&self, voxels: &[needs::Vox]) -> Cost {
+    pub fn voxels_cost(&self, voxels: &[Voxel]) -> Cost {
         let mut total = Cost::new();
-        for (_, mat, dev) in voxels {
-            let item = match dev {
-                Some(d) => Item::Device(d.def.clone()),
-                None => Item::Material(mat.clone()),
+        for v in voxels {
+            let item = match v.dev.as_ref().and_then(DevIn::from_val) {
+                Some(d) => Item::Device(d.def),
+                None => Item::Material(v.mat.clone()),
             };
             for (k, x) in self.item_cost(&item) {
                 *total.entry(k).or_insert(0.0) += x;
@@ -140,7 +140,7 @@ impl World {
 
     /// OBJ・設計図を読み込んで置く
     pub fn import_obj(&mut self, path: &std::path::Path, position: Option<V3>, look_dir: Option<V3>) -> Option<String> {
-        match needs::objio::import_construct(&self.registry, path) {
+        match objio::import_construct(&self.registry, path, None, None, None, 200_000) {
             Ok(d) => self.place_import(d, position, look_dir),
             Err(e) => {
                 self.message(&format!("読み込めません: {e}"));
@@ -150,7 +150,7 @@ impl World {
     }
 
     /// 読み込んだ構築物をプレイヤーの前に置く。サバイバルでは資源を払う。置いた構築物の id
-    pub fn place_import(&mut self, data: needs::objio::Imported, position: Option<V3>, look_dir: Option<V3>) -> Option<String> {
+    pub fn place_import(&mut self, data: ImportData, position: Option<V3>, look_dir: Option<V3>) -> Option<String> {
         if data.voxels.is_empty() {
             self.message("ボクセルが0個でした");
             return None;
@@ -161,7 +161,8 @@ impl World {
         let size = data.size;
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
-        for (c, _, _) in &data.voxels {
+        for v in &data.voxels {
+            let c = v.cell;
             for k in 0..3 {
                 lo[k] = lo[k].min(c[k] as f64);
                 hi[k] = hi[k].max(c[k] as f64);
@@ -187,7 +188,8 @@ impl World {
         let lmin = v3::scl(lo, size);
         let co = [ext[0] / 2.0 + lmin[0], lmin[1], ext[2] / 2.0 + lmin[2]];
         let origin = v3::sub(position, v3::mv(&rm, co));
-        let mut c = Construct::from_voxels(self.registry.clone(), &data.voxels, origin, &rm, size, &data.name, data.links.as_deref());
+        let vox: Vec<VoxelIn> = data.voxels.iter().map(|v| VoxelIn { cell: v.cell, mat: v.mat.clone(), dev: v.dev.as_ref().and_then(DevIn::from_val) }).collect();
+        let mut c = super::edit::make_construct(self, &vox, origin, &rm, size, &data.name, data.links.clone());
         c.storage = data.storage.clone();
         let n = c.n();
         let cid = self.add_construct(c);

@@ -132,52 +132,8 @@ pub fn clear_voxels(c: &Construct) -> Vec<bool> {
         .collect()
 }
 
-/// 閉じた空洞（外とつながっていない空きマス）ごとのセル。
-// 要る：機器の担当の airtight::find_cavities（同じ中身。できたらそちらを使う）
-pub fn find_cavities(cells: &[Cell]) -> Vec<Vec<Cell>> {
-    if cells.len() < 6 {
-        return vec![];
-    }
-    let mut lo = [i64::MAX; 3];
-    let mut hi = [i64::MIN; 3];
-    for c in cells {
-        for a in 0..3 {
-            lo[a] = lo[a].min(c[a] - 1);
-            hi[a] = hi[a].max(c[a] + 1);
-        }
-    }
-    let dims = [(hi[0] - lo[0] + 1) as usize, (hi[1] - lo[1] + 1) as usize, (hi[2] - lo[2] + 1) as usize];
-    let n = dims[0] * dims[1] * dims[2];
-    if n > 4_000_000 {
-        return vec![]; // 大きすぎる場合は省略
-    }
-    let idx = |x: usize, y: usize, z: usize| (x * dims[1] + y) * dims[2] + z;
-    let mut solid = vec![false; n];
-    for c in cells {
-        solid[idx((c[0] - lo[0]) as usize, (c[1] - lo[1]) as usize, (c[2] - lo[2]) as usize)] = true;
-    }
-    let (lab, count) = crate::phys::geomx::label_empty(&solid, dims);
-    if count <= 1 {
-        return vec![];
-    }
-    let mut border = vec![false; count as usize + 1];
-    let mut out: Vec<Vec<Cell>> = vec![vec![]; count as usize + 1];
-    for x in 0..dims[0] {
-        for y in 0..dims[1] {
-            for z in 0..dims[2] {
-                let k = lab[idx(x, y, z)];
-                if k <= 0 {
-                    continue;
-                }
-                if x == 0 || y == 0 || z == 0 || x == dims[0] - 1 || y == dims[1] - 1 || z == dims[2] - 1 {
-                    border[k as usize] = true;
-                }
-                out[k as usize].push([x as i64 + lo[0], y as i64 + lo[1], z as i64 + lo[2]]);
-            }
-        }
-    }
-    out.into_iter().enumerate().filter(|(k, v)| *k > 0 && !border[*k] && !v.is_empty()).map(|(_, v)| v).collect()
-}
+/// 閉じた空洞（外とつながっていない空きマス）ごとのセル（機器の担当の airtight と同じ物）
+pub use crate::core::airtight::find_cavities;
 
 /// 形を作る図形の一覧（点・線・三角形。ボクセル番号）。開いている扉は入れない
 pub fn topology(c: &Construct) -> Topo {

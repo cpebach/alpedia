@@ -7,7 +7,6 @@
 //! - 機器の覚え（`DevCache`）は `crate::core::devices`。
 
 pub mod build;
-pub mod devlink;
 pub mod edit;
 pub mod modes;
 pub mod physstate;

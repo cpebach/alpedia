@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::core::construct::{joint_pairs, link_key, Cell, Construct, Device, DIRS, DIR_NAMES};
-use crate::core::devices::{self, need, vox_center, vox_frame};
+use crate::core::devices::{self, vox_center, vox_frame};
 use crate::core::registry::Registry;
 use crate::core::world::World;
 use crate::util::v3::{self, M3, V3};
@@ -253,7 +253,7 @@ pub fn act_cmd_rotate(c: &mut Construct, i: usize, angle: f64, speed: Option<f64
     if let Some(s) = speed {
         st.insert("rot_speed".into(), num(s.clamp(1.0, 3600.0)));
     }
-    need::wake(c, true);
+    c.wake(true);
 }
 
 /// 押し出す（amount ブロック。無ければ 1。absolute なら目標の伸びそのもの）
@@ -266,7 +266,7 @@ pub fn act_cmd_extend(c: &mut Construct, i: usize, amount: Option<f64>, speed: O
     if let Some(s) = speed {
         st.insert("ext_speed".into(), num(s.clamp(0.01, 10.0)));
     }
-    need::wake(c, true);
+    c.wake(true);
 }
 
 /// 引き込む
@@ -298,7 +298,7 @@ pub fn act_cmd_detach(c: &mut Construct, i: usize) -> bool {
         }
     }
     if found {
-        need::rebuild(c);
+        c.rebuild();
     }
     found
 }
@@ -383,13 +383,13 @@ pub fn act_output_angle(c: &Construct, i: usize, world: Option<&World>) -> f64 {
     let mut r = fr[row];
     let mut up = [0.0, 1.0, 0.0];
     if let Some(w) = world {
-        if let Some(pl) = devices::nearest_planet(w, ctr) {
-            up = devices::planet_up(w, pl, ctr);
+        if let Some(pl) = w.nearest_planet(ctr) {
+            up = w.planets[pl].up(ctr);
         }
     }
     let mut wv = up;
     if v3::dot(n, up).abs() > 0.7 {
-        let (rm, _) = need::rigid_fit(c);
+        let (rm, _) = c.rigid_fit(None);
         wv = [rm[0][2], rm[1][2], rm[2][2]];
     }
     r = v3::sub(r, v3::scl(n, v3::dot(r, n)));
@@ -462,7 +462,7 @@ pub fn act_execute_preset(world: &mut World, cid: &str, i: usize) -> String {
             }
         }
         "detach" => {
-            let ok = need::actuator_detach(world, cid, i);
+            let ok = world.actuator_detach(cid, i);
             format!("{name}: {}", if ok { "分離しました" } else { "結合しているものがありません" })
         }
         "attach" => {
@@ -537,7 +537,7 @@ pub fn act_step(c: &mut Construct, i: usize, dd: &Val, dt: f64, powered: bool, r
     let ext = gf(st, "ext", 0.0);
     st.insert("attached".into(), Val::Bool(attached));
     if moving {
-        need::wake(c, true);
+        c.wake(true);
     }
     if c.act_scale.len() < c.n() {
         c.act_scale.resize(c.n(), [1.0; 3]);
@@ -550,12 +550,12 @@ pub fn act_step(c: &mut Construct, i: usize, dd: &Val, dt: f64, powered: bool, r
 // ---------------------------------------------------------------- 結合（出力面の先のブロックとつなぐ）
 
 /// 頂点の並べ替えと回転（くっつけるときに other のボクセルを c の格子に合わせる）
-pub type XForm = HashMap<usize, ([usize; 8], M3)>;
+pub type XForm = HashMap<usize, crate::core::construct::edit::Reorient>;
 
 /// other のセルを c の格子に対応させる：(cell_map, xform)。各ボクセルが c の格子に（90°単位の回転も含めて）揃っていれば
 /// xform に頂点の並べ替えを入れて格子に合わせる。揃っていなければ離れたセル番号に置き、結合は頂点どうしで行う
 pub fn act_merge_map(c: &Construct, other: &Construct) -> (HashMap<Cell, Cell>, XForm) {
-    let (rm, t) = need::rigid_fit(c);
+    let (rm, t) = c.rigid_fit(None);
     let csize = c.size;
     let osize = other.size;
     let on = other.n();
@@ -614,7 +614,7 @@ pub fn act_merge_map(c: &Construct, other: &Construct) -> (HashMap<Cell, Cell>, 
                             broke = true;
                             break;
                         }
-                        xf.insert(k, (perm, mr[k]));
+                        xf.insert(k, crate::core::construct::edit::Reorient { perm, m: mr[k] });
                     }
                     if !broke {
                         return (mp, xf);
@@ -666,7 +666,9 @@ pub fn act_cmd_attach(world: &mut World, cid: &str, i: usize) -> String {
         let other = &world.constructs[&oid];
         let (cell_map, xform) = act_merge_map(&world.constructs[cid], other);
         let t = cell_map[&other.cells[k]];
-        need::merge_constructs(world, cid, &oid, &cell_map, &xform);
+        if let Err(e) = world.merge_constructs(cid, &oid, &cell_map, Some(&xform)) {
+            return e;
+        }
         t
     } else {
         world.constructs[cid].cells[k]
@@ -702,11 +704,11 @@ pub fn act_cmd_attach(world: &mut World, cid: &str, i: usize) -> String {
         }
         c.extras.insert(key, lst);
     }
-    need::rebuild(c);
+    c.rebuild();
     if adj {
         act_sync_angle(c, i);
     }
-    need::wake(c, true);
+    c.wake(true);
     format!("結合しました{}", if adj { "" } else { "（格子がずれているため回転・押し出しは伝わりません）" })
 }
 

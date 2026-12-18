@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::needs::{self, ConstructNeeds, PlanetNeeds};
+
 use super::{write_json, World};
 use crate::core::player::Player;
 use crate::util::v3::{self, V3};
@@ -57,7 +57,7 @@ impl World {
     pub fn respawn(&mut self, player: Option<usize>) {
         let k = player.unwrap_or(self.actor).min(self.players.len() - 1);
         // 休んだベッド（A-31）。無ければ MOD（自宅など）
-        let mut pos = needs::bedlift::bed_point(self, k);
+        let mut pos = crate::core::bedlift::bed_point(self, k);
         if pos.is_none() {
             pos = self.ask_addons(|a, w| a.respawn_point(w, k));
         }

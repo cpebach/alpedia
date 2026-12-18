@@ -257,6 +257,11 @@ pub trait Addon: Any {
         None
     }
 
+    /// この拡張の景色の箱（月の港など）。ワールドの公転の処理が毎ティック `Scenery::follow` を呼ぶ（元の addon.scenes）
+    fn scenes_mut(&mut self) -> Option<&mut Vec<crate::core::scenery::Scenery>> {
+        None
+    }
+
     // --- 地図 ---
     fn map_places(&mut self, world: &World) -> Vec<MapPlace> {
         vec![]

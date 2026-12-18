@@ -8,7 +8,7 @@
 //! どちらも MOD が先に断れる（interact_device。借りていない部屋のベッドなど）。
 
 use crate::core::construct::Device;
-use crate::core::devices::{self, need, vox_center, vox_frame};
+use crate::core::devices::{self, vox_center, vox_frame};
 use crate::core::registry::Registry;
 use crate::core::world::World;
 use crate::util::v3::{self, V3};
@@ -35,8 +35,8 @@ fn front(world: &World, cid: &str, i: usize) -> V3 {
 }
 
 fn up_at(world: &World, p: V3, player: usize) -> V3 {
-    if let Some(pl) = devices::nearest_planet(world, p) {
-        return devices::planet_up(world, pl, p);
+    if let Some(pl) = world.nearest_planet(p) {
+        return world.planets[pl].up(p);
     }
     v3::unit_or(world.players[player].up, [0.0, 1.0, 0.0])
 }
@@ -64,7 +64,7 @@ pub fn use_bed(world: &mut World, cid: &str, i: usize, player: usize) -> String 
     e.insert("cell".into(), i3_val(cell));
     obj_mut(&mut world.settings, "beds").insert(k, Val::Object(e));
     if world.net.as_ref().map_or(true, |n| n.can_save()) {
-        need::save(world);
+        world.save();
         return format!("{name} で休みました（保存しました）。ここからリスポーンします");
     }
     format!("{name} で休みました。ここからリスポーンします（保存はホストが行います）")
@@ -140,7 +140,7 @@ pub fn use_elevator(world: &mut World, cid: &str, i: usize, player: usize) -> St
         v3::madd(tp, v3::unit(f), tsize / 2.0 + 0.45)
     };
     // 床を探して、その上に立たせる（見つからなければその高さのまま）
-    let hit = need::raycast(world, v3::madd(out, tup, 0.4), v3::neg(tup), FLOOR_DROP + 0.4);
+    let hit = world.raycast(v3::madd(out, tup, 0.4), v3::neg(tup), FLOOR_DROP + 0.4);
     let foot = match hit {
         Some(h) => h.point,
         None => v3::madd(out, tup, -tsize / 2.0),

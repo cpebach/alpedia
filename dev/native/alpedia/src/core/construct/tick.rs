@@ -9,10 +9,10 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use super::devlink::{act_hinge_of, act_torque, st_f};
 use super::*;
+use crate::util::ValExt;
 use crate::core::hooks::Owner;
-use crate::phys::{BoxContact, BoxGroupIn, Body, BodyDesc, PlanetCtx, Proxy, TickJobIn, TickPartIn};
+use crate::phys::{BoxContact, BoxGroupIn, Body, BodyDesc, PlanetCtx, Proxy, PushItem, SleeperIn, TickJobIn, TickPartIn};
 use crate::util::v3::{add, dot, scl, sub, M3};
 
 /// 同じ持ち主の MOD の箱の集まり（ext_colliders の続いた物）
@@ -175,7 +175,7 @@ impl Construct {
         let hk: Vec<i64> = self
             .rotors
             .iter()
-            .flat_map(|r| match self.devs[r.dev].as_ref().and_then(|d| act_hinge_of(&self.reg, d)) {
+            .flat_map(|r| match self.devs[r.dev].as_ref().and_then(|d| crate::core::actuator::hinge_of(Some(d), Some(&self.reg))) {
                 Some((a, b)) => [a as i64, b as i64],
                 None => [-1, -1],
             })
@@ -226,7 +226,7 @@ impl Construct {
         self.devs
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.as_ref().map_or(false, |d| super::devlink::dev_kind(&self.reg, d) == Some("actuator")))
+            .filter(|(_, d)| d.as_ref().map_or(false, |d| self.reg.device_type(&d.def) == Some("actuator")))
             .map(|(i, _)| i)
             .collect()
     }
@@ -274,8 +274,8 @@ impl Construct {
         let mut tq = vec![];
         for r in &self.rotors {
             let st = self.devs[r.dev].as_ref().map(|d| &d.state);
-            out.push(st.map_or(0.0, |s| st_f(s, "angle", 0.0)).to_radians());
-            tq.push(st.map_or(f64::INFINITY, act_torque));
+            out.push(st.map_or(0.0, |s| s.f("angle", 0.0)).to_radians());
+            tq.push(st.map_or(f64::INFINITY, crate::core::actuator::act_torque));
         }
         if tq.iter().any(|t| t.is_finite()) {
             out.extend(tq);
@@ -289,9 +289,9 @@ impl Construct {
         let (mut w, mut s, mut tq) = (vec![], vec![], vec![]);
         for &i in &a.devs {
             let st = self.devs[i].as_ref().map(|d| &d.state);
-            w.push(st.map_or(0.0, |s| st_f(s, "angle", 0.0)));
-            s.push(st.map_or(90.0, |s| st_f(s, "rot_speed", 90.0)));
-            tq.push(st.map_or(f64::INFINITY, act_torque));
+            w.push(st.map_or(0.0, |s| s.f("angle", 0.0)));
+            s.push(st.map_or(90.0, |s| s.f("rot_speed", 90.0)));
+            tq.push(st.map_or(f64::INFINITY, crate::core::actuator::act_torque));
         }
         if tq.iter().any(|t| t.is_finite()) {
             s.extend(tq);
@@ -304,8 +304,8 @@ impl Construct {
         let (mut w, mut s) = (vec![], vec![]);
         for e in &a.exts {
             let st = self.devs[e.vox].as_ref().map(|d| &d.state);
-            w.push(st.map_or(e.e0, |s| st_f(s, "ext", e.e0)));
-            s.push(st.map_or(0.5, |s| st_f(s, "ext_speed", 0.5)));
+            w.push(st.map_or(e.e0, |s| s.f("ext", e.e0)));
+            s.push(st.map_or(0.5, |s| s.f("ext_speed", 0.5)));
         }
         (w, s)
     }
@@ -706,5 +706,69 @@ impl Construct {
             a.defo.clear();
             a.contacts = None;
         }
+    }
+
+    // ------------------------------------------------------------------ ワールドが使う口
+    /// 眠っている物として step_tick の当たりの相手にする（fixed：アンカーで固定（押されても戻す）、can_wake：押されたら起きる）。
+    /// 物理コアの形が作れなければ None
+    pub fn sleeper_in(&mut self, fixed: bool, can_wake: bool) -> Option<SleeperIn<'_>> {
+        if self.n() == 0 {
+            return None;
+        }
+        self.native_proxy().ok()?;
+        if self.vel.len() != self.pos.len() {
+            self.vel = vec![[0.0; 3]; self.pos.len()];
+        }
+        let rigid = self.mode == Mode::Rigid;
+        let Construct { pos, vel, phys, .. } = self;
+        let proxy: &Proxy = &phys.nproxy.as_ref()?.1;
+        Some(SleeperIn { proxy, pos: pos.as_flattened_mut(), vel: vel.as_flattened(), rigid, fixed, can_wake })
+    }
+
+    /// 構築物どうしの押し出し（phys::push_apart）の 1 つ分。物理コアの形が作れなければ None
+    pub fn push_item(&mut self) -> Option<PushItem<'_>> {
+        if self.n() == 0 {
+            return None;
+        }
+        self.native_proxy().ok()?;
+        if self.vel.len() != self.pos.len() {
+            self.vel = vec![[0.0; 3]; self.pos.len()];
+        }
+        let rigid = self.mode == Mode::Rigid;
+        let Construct { pos, vel, phys, .. } = self;
+        let proxy: &Proxy = &phys.nproxy.as_ref()?.1;
+        Some(PushItem { proxy, pos: pos.as_flattened_mut(), vel: vel.as_flattened(), rigid })
+    }
+
+    /// 構築物を d だけ平行に動かす（頂点・前の位置・剛体の重心・関節の部分の重心。元の world.con_translate）
+    pub fn translate(&mut self, d: V3) {
+        for p in self.pos.iter_mut() {
+            *p = add(*p, d);
+        }
+        for p in self.phys.prev.iter_mut() {
+            *p = add(*p, d);
+        }
+        if let Some(rb) = &mut self.phys.rb {
+            rb.x = add(rb.x, d);
+        }
+        if let Some(a) = &mut self.phys.art {
+            for x in a.x.iter_mut() {
+                *x = add(*x, d);
+            }
+        }
+        // 眠っている物の描画の基準は位置から取り直す
+        self.phys.sleep_anchor = None;
+    }
+
+    /// 速度に dv を足して起こす（元の world.con_add_vel）
+    pub fn add_velocity(&mut self, dv: V3) {
+        for v in self.vel.iter_mut() {
+            *v = add(*v, dv);
+        }
+        if let Some(rb) = &mut self.phys.rb {
+            rb.v = add(rb.v, dv);
+        }
+        self.asleep = false;
+        self.phys.sleep_epoch += 1;
     }
 }

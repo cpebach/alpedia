@@ -9,7 +9,6 @@
 //! 軌道マップ：KSP の軌道図のように、今の位置と速度から決まる軌道（円錐曲線）と、惑星の今の位置・公転の円を返す。
 //! 重力は全部の天体の和だが、軌道図は「いちばん効いている天体」1 つのまわりの二体問題として描く。
 
-use super::needs::{ConstructNeeds, OrbitNeeds, PlanetNeeds};
 use super::space::{frame_index, PData};
 use super::World;
 use crate::core::planet::Orbit;
@@ -103,7 +102,13 @@ impl World {
             return;
         }
         // MOD の景色の箱（月の港など）
-        super::needs::follow_scenery(self);
+        self.each_addon(|a, _| {
+            if let Some(sc) = a.scenes_mut() {
+                for s in sc.iter_mut() {
+                    s.follow();
+                }
+            }
+        });
         let vel_of = |f: i64| -> V3 { if f >= 0 { st[f as usize].1 } else { [0.0; 3] } };
         // 構築物
         for c in self.constructs.values_mut() {

@@ -2,7 +2,10 @@
 
 use std::collections::HashMap;
 
-use super::needs::{self, ConstructNeeds, Xform};
+use crate::core::construct::edit::Reorient;
+
+/// くっつけるときの向きの揃え方：ボクセルの番号 → 並べ替えと回転
+pub type Xform = HashMap<usize, Reorient>;
 use super::World;
 use crate::core::construct::{Cell, Construct};
 use crate::util::v3::{self, V3};
@@ -177,13 +180,13 @@ impl World {
     /// アクチュエーター i の出力面の結合を外し、分かれた部分を別の構築物にする
     pub fn actuator_detach(&mut self, cid: &str, i: usize) -> bool {
         let Some(c) = self.constructs.get_mut(cid) else { return false };
-        if !needs::actuator::act_cmd_detach(c, i) {
+        if !crate::core::actuator::act_cmd_detach(c, i) {
             return false;
         }
         let parts = c.split();
-        c.wake();
+        c.wake(false);
         for mut part in parts {
-            part.wake();
+            part.wake(false);
             self.add_construct(part);
         }
         true

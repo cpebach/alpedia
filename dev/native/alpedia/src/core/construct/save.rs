@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 
 use super::build::{DevIn, Spawn, VoxelIn};
-use super::devlink::clean_dev;
 use super::*;
 use crate::util::v3::{add, mv, sub, vm};
 use crate::util::val::{as_f64, as_i3, as_i64, as_v3, i3_val, num, truthy};
@@ -28,6 +27,20 @@ fn as_m3(v: &Val) -> Option<M3v> {
 }
 type M3v = [[f64; 3]; 3];
 
+/// 保存する形の機器（devstate の表で保存する項目だけ。計算中だけの `_` で始まる項目は除く）
+pub fn saved_dev(reg: &Registry, d: &Device) -> Val {
+    let st = match reg.device_type(&d.def) {
+        Some(t) => crate::core::devstate::to_saved(t, &d.state),
+        None => d.state.iter().filter(|(k, _)| !k.starts_with('_')).map(|(k, v)| (k.clone(), v.clone())).collect(),
+    };
+    let mut o = Dict::new();
+    o.insert("def".into(), Val::from(d.def.clone()));
+    o.insert("dir".into(), Val::from(d.dir as i64));
+    o.insert("name".into(), Val::from(d.name.clone()));
+    o.insert("state".into(), Val::Object(st));
+    Val::Object(o)
+}
+
 impl Construct {
     /// 保存の形（constructs.json の 1 つ）
     pub fn to_save(&self) -> Val {
@@ -41,7 +54,7 @@ impl Construct {
             .zip(&self.mats)
             .zip(&self.devs)
             .map(|((c, m), d)| {
-                Val::Array(vec![Val::from(c[0]), Val::from(c[1]), Val::from(c[2]), Val::from(m.clone()), d.as_ref().map_or(Val::Null, clean_dev)])
+                Val::Array(vec![Val::from(c[0]), Val::from(c[1]), Val::from(c[2]), Val::from(m.clone()), d.as_ref().map_or(Val::Null, |d| saved_dev(&self.reg, d))])
             })
             .collect();
         o.insert("voxels".into(), Val::Array(vox));

@@ -8,10 +8,10 @@
 
 use std::sync::Arc;
 
-use super::build::{mean_pts, wmean};
-use super::devlink::{act_busy, act_hinge_of, dev_kind, st_f};
+use super::build::mean_pts;
 use super::query::find;
 use super::*;
+use crate::util::ValExt;
 use crate::phys::{ArtTopo, ArtTopoDesc, PlanetCtx};
 use crate::util::v3::{self, add, cross, dot, mm, mv, norm, scl, sub, vm, M3};
 
@@ -39,7 +39,7 @@ impl Construct {
         if self.phys.v_stiff.iter().any(|x| *x < 0.5) || self.phys.v_rebond.iter().any(|x| *x) {
             return false;
         }
-        !self.devs.iter().flatten().any(|d| dev_kind(&self.reg, d) == Some("actuator") && act_busy(&d.state))
+        !self.devs.iter().flatten().any(|d| self.reg.device_type(&d.def) == Some("actuator") && crate::core::actuator::act_busy(&d.state))
     }
     /// 重力以外の力による全体の加速度 (m/s²)
     pub fn body_acceleration(&self) -> f64 {
@@ -245,7 +245,7 @@ impl Construct {
         let mut exts = vec![];
         for (i, d) in self.devs.iter().enumerate() {
             let Some(d) = d else { continue };
-            if dev_kind(&self.reg, d) != Some("actuator") {
+            if self.reg.device_type(&d.def) != Some("actuator") {
                 continue;
             }
             let jp = joint_pairs(d.dir % 6);
@@ -253,7 +253,7 @@ impl Construct {
             let face: Vec<V3> = rows.iter().map(|&r| pos[r]).collect();
             let nb = v3::unit_or(sub(mean_pts(&face), mean_pts(&pos[8 * i..8 * i + 8])), [0.0; 3]);
             let nb = if norm(nb) == 0.0 { [0.0; 3] } else { nb };
-            exts.push(ArtExt { vox: i, rows, nb, e0: st_f(&d.state, "ext", 0.0) });
+            exts.push(ArtExt { vox: i, rows, nb, e0: d.state.f("ext", 0.0) });
         }
         // アンカーのある部分は固定（動かない）。固定どうしをつなぐアクチュエーターは動かせない
         let mut fixed = vec![false; gn];
@@ -277,8 +277,8 @@ impl Construct {
             }
             cv.push(c8);
             let dv = self.devs[r.dev].as_ref();
-            applied.push(dv.map_or(0.0, |d| st_f(&d.state, "angle", 0.0)));
-            hk.push(match dv.and_then(|d| act_hinge_of(&self.reg, d)) {
+            applied.push(dv.map_or(0.0, |d| d.state.f("angle", 0.0)));
+            hk.push(match dv.and_then(|d| crate::core::actuator::hinge_of(Some(d), Some(&self.reg))) {
                 Some((p, q)) => [p as i64, q as i64],
                 None => [-1, -1],
             });

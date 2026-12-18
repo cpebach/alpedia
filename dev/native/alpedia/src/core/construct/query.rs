@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 
 use super::build::{mean_pts, solve3, wmean, pw_sum};
-use super::devlink::{dev_kind, mat_def, output_cell};
 use super::physstate::{PoseKey, VKey};
 use super::*;
 use crate::util::v3::{self, cross, dot, norm, sub, M3};
@@ -58,7 +57,7 @@ impl Construct {
     }
     /// アンカーのブロックの番号（覚えを使わない）
     pub fn anchor_index_now(&self) -> Vec<usize> {
-        self.devs.iter().enumerate().filter(|(_, d)| d.as_ref().map_or(false, |d| dev_kind(&self.reg, d) == Some("anchor"))).map(|(i, _)| i).collect()
+        self.devs.iter().enumerate().filter(|(_, d)| d.as_ref().map_or(false, |d| self.reg.device_type(&d.def) == Some("anchor"))).map(|(i, _)| i).collect()
     }
     /// アンカーで固定されているか
     pub fn anchored(&self) -> bool {
@@ -86,7 +85,7 @@ impl Construct {
             for (i, d) in self.devs.iter().enumerate() {
                 if let Some(d) = d {
                     all.push(i);
-                    by.entry(dev_kind(&self.reg, d).unwrap_or("").to_string()).or_default().push(i);
+                    by.entry(self.reg.device_type(&d.def).unwrap_or("").to_string()).or_default().push(i);
                 }
             }
             self.phys.devid = Some((key, all, by));
@@ -106,17 +105,17 @@ impl Construct {
             }
         }
         let v: Vec<usize> =
-            self.devs.iter().enumerate().filter(|(_, d)| d.as_ref().map_or(false, |d| dev_kind(&self.reg, d) == Some("actuator"))).map(|(i, _)| i).collect();
+            self.devs.iter().enumerate().filter(|(_, d)| d.as_ref().map_or(false, |d| self.reg.device_type(&d.def) == Some("actuator"))).map(|(i, _)| i).collect();
         self.phys.act = Some((key, v.clone()));
         v
     }
     /// 動いている途中のアクチュエーターがあるか
     pub fn actuator_busy(&mut self) -> bool {
-        self.actuator_indices().iter().any(|&i| self.devs[i].as_ref().map_or(false, |d| super::devlink::act_busy(&d.state)))
+        self.actuator_indices().iter().any(|&i| self.devs[i].as_ref().map_or(false, |d| crate::core::actuator::act_busy(&d.state)))
     }
     /// トルクに上限のある（0 なら自由に回る）回転・ヒンジがあるか（A-52）
     pub fn has_free_joint(&self) -> bool {
-        self.rotors.iter().any(|r| self.devs[r.dev].as_ref().map_or(false, |d| super::devlink::act_torque(&d.state).is_finite()))
+        self.rotors.iter().any(|r| self.devs[r.dev].as_ref().map_or(false, |d| crate::core::actuator::act_torque(&d.state).is_finite()))
     }
     /// 機器があるか
     pub fn has_devices(&mut self) -> bool {
@@ -138,7 +137,8 @@ impl Construct {
         if anc.is_empty() {
             return false;
         }
-        let oc = output_cell(self.cells[i], d);
+        let _ = d;
+        let oc = crate::core::actuator::output_cell(self, i);
         let Some(&j) = self.index.get(&oc) else { return false };
         let label = self.part_labels();
         let fixed: HashSet<usize> = anc.iter().map(|a| label[*a]).collect();
@@ -262,7 +262,7 @@ impl Construct {
             let (mut passive, mut slow, mut comps) = (true, true, vec![]);
             for (i, d) in self.devs.iter().enumerate() {
                 let Some(d) = d else { continue };
-                let t = dev_kind(&self.reg, d).unwrap_or("");
+                let t = self.reg.device_type(&d.def).unwrap_or("");
                 let inp = PASSIVE_DEVICES.contains(&t);
                 passive &= inp;
                 slow &= inp || SLOW_DEVICES.contains(&t);
@@ -324,7 +324,7 @@ impl Construct {
         for (m, d) in self.mats.iter().zip(&self.devs) {
             let src = match d {
                 Some(d) => self.reg.get("devices", &d.def),
-                None => mat_def(&self.reg, m),
+                None => Some(self.reg.material_val(m)),
             };
             cols.push(src.and_then(|s| s.get("color")).and_then(as_v3).unwrap_or(grey));
             mid.push((m.clone(), d.as_ref().map(|d| d.def.clone()).unwrap_or_default()));

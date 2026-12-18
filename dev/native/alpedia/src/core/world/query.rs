@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use super::needs::{ConstructNeeds, PlanetNeeds};
 use super::{Bounds, World};
 use crate::core::hooks::{Hit, Push};
 use crate::util::v3::{self, V3};
@@ -17,7 +16,7 @@ impl World {
         let n = self.constructs.len();
         if self.cache.bnd.as_ref().map_or(true, |b| b.n != n) {
             let mut b = Bounds { n, ..Default::default() };
-            for (id, c) in &self.constructs {
+            for (id, c) in self.constructs.iter_mut() {
                 if c.n() == 0 {
                     continue;
                 }
@@ -42,7 +41,7 @@ impl World {
             return;
         }
         for id in moved {
-            let (Some(&k), Some(c)) = (b.at.get(id), self.constructs.get(id)) else {
+            let (Some(&k), Some(c)) = (b.at.get(id), self.constructs.get_mut(id)) else {
                 self.cache.bnd = None;
                 return;
             };
@@ -78,12 +77,12 @@ impl World {
         let mut out = vec![];
         let mut ctr = center;
         for id in self.constructs_near(center, radius + 1.0) {
-            let Some(c) = self.constructs.get(&id) else { continue };
+            let Some(c) = self.constructs.get_mut(&id) else { continue };
             if c.n() == 0 {
                 continue;
             }
             for _ in 0..2 {
-                let Some((dist, q, vi)) = c.closest_on_shape(ctr, radius) else { break };
+                let Some((dist, q, vi)) = crate::core::shape::closest_on_shape(c, ctr, radius) else { break };
                 if dist >= radius {
                     break;
                 }
@@ -92,7 +91,7 @@ impl World {
                 let n = if l > 1e-9 {
                     v3::scl(v, 1.0 / l)
                 } else {
-                    let vc = super::needs::mean8(&c.pos[8 * vi..8 * vi + 8]);
+                    let vc = c.voxel_center(vi);
                     let d = v3::sub(ctr, vc);
                     v3::scl(d, 1.0 / v3::norm(d).max(1e-9))
                 };
@@ -111,11 +110,12 @@ impl World {
         let mut best: Option<Hit> = None;
         let bt = |b: &Option<Hit>| b.as_ref().map(|h| h.t);
         for id in self.constructs_on_ray(o, d, max_dist) {
-            let Some(c) = self.constructs.get(&id) else { continue };
+            let Some(c) = self.constructs.get_mut(&id) else { continue };
             if c.n() == 0 {
                 continue;
             }
-            let hit = crate::phys::voxel_raycast(&c.centers_cached(), &c.frames_cached(), o, d, c.size, max_dist).ok().flatten();
+            let (cc, ff) = (c.centers_cached(), c.frames_cached());
+            let hit = crate::phys::voxel_raycast(&cc, &ff, o, d, c.size, max_dist).ok().flatten();
             if let Some((t, i, f)) = hit {
                 if bt(&best).map_or(true, |b| t < b) {
                     best = Some(Hit {
@@ -131,7 +131,7 @@ impl World {
             }
             if let Some((t, p1)) = pl.raycast(o, d, max_dist) {
                 if bt(&best).map_or(true, |b| t < b) {
-                    best = Some(Hit { kind: "terrain".into(), t, point: p1, normal: pl.normal(p1), planet: Some(pi), ..Default::default() });
+                    best = Some(Hit { kind: "terrain".into(), t, point: p1, normal: pl.normal(&[p1])[0], planet: Some(pi), ..Default::default() });
                 }
             }
             // 水面（海・池）：地面や構築物より手前にあれば水を指す
@@ -209,7 +209,7 @@ impl World {
         let mut ac = vec![];
         let mut ar = vec![];
         for id in cons {
-            let Some(c) = self.constructs.get(id) else { continue };
+            let Some(c) = self.constructs.get_mut(id) else { continue };
             let (ctr, r) = c.bounds();
             let vmax = c.vel.iter().flat_map(|v| v.iter()).fold(0.0f64, |a, b| a.max(b.abs()));
             ac.push(ctr);
@@ -222,7 +222,7 @@ impl World {
             for id in &sleeping {
                 match b.at.get(id) {
                     Some(&k) => bs.push((b.c[k], b.r0[k])),
-                    None => bs.push(self.constructs.get(id).map_or(([0.0; 3], 0.0), |c| c.bounds())),
+                    None => bs.push(self.constructs.get(id).map_or(([0.0; 3], 0.0), |c| c.bounds_now())),
                 }
             }
         }

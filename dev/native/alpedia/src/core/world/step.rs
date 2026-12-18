@@ -1,28 +1,27 @@
 //! ワールド：1 ティック（step）・物理のまとめ・自動削除・拡張の呼び出し。担当：ワールド。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
-use super::needs::{self, ConstructNeeds, PlanetNeeds};
+use super::pending::runner;
 use super::{NetRole, World};
-use crate::core::construct::{Construct, ExtEvent, Mode, CONTACT_SOFT, IMPACT_SPEED};
-use crate::core::hooks::Owner;
+use crate::core::construct::modes::ModeEnv;
+use crate::core::construct::tick::{apply_tick_hits, BoxGroups};
+use crate::core::construct::{Construct, Mode, CONTACT_SOFT, IMPACT_SPEED};
 use crate::core::player::Player;
-use crate::phys::{BoxGroupIn, PlanetCtx, PushItem};
+use crate::phys::{PlanetCtx, PushItem};
 use crate::util::v3::{self, V3};
 use crate::util::{Val, ValExt};
 
 /// まとめて進めた物理の結果：(進めたサブステップの数, 起きた物, ちぎれた構築物)
 type NativeOut = (usize, Vec<String>, HashSet<String>);
 
-/// MOD の箱のまとまり（持ち主ごと）
-#[derive(Default)]
-struct Groups {
-    key: HashMap<(String, String), usize>,
-    owner: Vec<Owner>,
-    c: Vec<Vec<f64>>,
-    a: Vec<Vec<f64>>,
-    e: Vec<Vec<f64>>,
-    part: Vec<Vec<i64>>,
+/// ids の順に、map の中の構築物を借りる（無い物は飛ばす）
+fn borrow_in_order<'a>(map: &'a mut indexmap::IndexMap<String, Construct>, ids: &[String]) -> Vec<(String, &'a mut Construct)> {
+    let rank: HashMap<&String, usize> = ids.iter().enumerate().map(|(k, id)| (id, k)).collect();
+    let mut v: Vec<(usize, String, &'a mut Construct)> =
+        map.iter_mut().filter_map(|(id, c)| rank.get(id).map(|&k| (k, id.clone(), c))).collect();
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|x| (x.1, x.2)).collect()
 }
 
 impl World {
@@ -78,7 +77,7 @@ impl World {
                 cdt = c.slow_dt;
                 c.slow_dt = 0.0;
             }
-            needs::devices::dev_update(c, cdt, air);
+            crate::core::devices::dev_update(c, cdt, air);
             self.fire_decouplers(cid); // 切り離し（多段式）
             if let Some(c) = self.constructs.get_mut(cid) {
                 let notes = std::mem::take(&mut c.notes);
@@ -86,7 +85,7 @@ impl World {
                     self.message(&m);
                 }
             }
-            needs::script::runner_tick(self, cid, cdt);
+            runner::tick(self, cid, cdt);
         }
         let actor = self.actor.min(self.players.len() - 1);
         Player::update(self, actor, dt, mv, jump, thrust_dir);
@@ -130,6 +129,19 @@ impl World {
         let mut cons: Vec<String> = vec![];
         let mut sleeping: Vec<String> = vec![];
         let mut map = std::mem::take(&mut self.constructs);
+        let ph = self.phys_cfg().clone();
+        let planets_ctx: Vec<PlanetCtx> = self.planets.iter().map(|p| p.ctx()).collect();
+        let gs = self.gscale();
+        let pdist = |x: V3| self.player_distance(x);
+        let alt = |x: V3| self.nearest_planet(x).map(|i| self.planets[i].sdf(&[x])[0]);
+        let env = ModeEnv {
+            full_rigid: self.settings.get("full_rigid").map_or(false, crate::util::val::truthy),
+            rigid_enabled: ph.b("rigid_enabled", true),
+            rails_enabled: ph.b("rails_enabled", true),
+            rails_distance: ph.f("rails_distance", 400.0),
+            player_distance: &pdist,
+            altitude: &alt,
+        };
         for (cid, c) in map.iter_mut() {
             if c.n() == 0 {
                 continue;
@@ -140,17 +152,17 @@ impl World {
             }
             if c.mode == Mode::Rigid && c.anchored() && !c.actuator_busy() {
                 // アンカーで固定されて止まっている物（建物など）：物理計算しない（ほかの物には当たる）
-                c.set_touch_moving(false);
+                c.phys.touch_moving = false;
                 anchored.insert(cid.clone());
                 c.settle_vel();
                 sleeping.push(cid.clone());
                 continue;
             }
             if c.asleep && c.force_nonzero() {
-                c.wake();
+                c.wake(false);
             }
-            c.set_touch_moving(false);
-            c.update_mode(dt, self); // 軽量化：剛体化・レール（遠方）の切り替え
+            c.phys.touch_moving = false;
+            c.update_mode(dt, &env); // 軽量化：剛体化・レール（遠方）の切り替え
             if c.is_static() {
                 // アンカーで固定（アクチュエーターが止まっている間）
                 anchored.insert(cid.clone());
@@ -160,9 +172,7 @@ impl World {
                 sleeping.push(cid.clone());
             } else if c.mode == Mode::Rails {
                 // レールに乗っている構築物は重心の軌道だけを進める
-                let pd = self.planet_data();
-                let gs = self.gscale();
-                c.rails_step(dt, &|x| super::space::grav_at(&pd, x, gs), 4);
+                c.rails_step(dt, &planets_ctx, gs, 4);
                 moved.push(cid.clone());
             } else {
                 cons.push(cid.clone());
@@ -292,8 +302,8 @@ impl World {
     fn wake_in(&mut self, woke: &[String], dt: f64) {
         for cid in woke {
             if let Some(c) = self.constructs.get_mut(cid) {
-                c.wake();
-                c.reset_prev();
+                c.wake(false);
+                c.phys.prev = c.pos.clone();
             }
             self.prep_ext(cid, dt);
         }
@@ -310,53 +320,28 @@ impl World {
         if cons.is_empty() {
             return None;
         }
-        let planets: Vec<PlanetCtx> = self.planets.iter().map(|p| p.phys_ctx()).collect();
-        // MOD の箱を持ち主ごとのまとまりに
-        let mut g = Groups::default();
-        let cset: HashSet<&String> = cons.iter().collect();
-        let mut boxes: HashMap<String, Vec<usize>> = HashMap::new();
-        for cid in cons {
-            let c = self.constructs.get(cid)?;
-            let mut bs = vec![];
-            for col in &c.ext_colliders {
-                if col.owner.is_moving() {
-                    return None; // 動いている街：サブステップごとに進めて押した反動を拡張に渡す
-                }
-                let key = (col.owner.addon.clone(), col.owner.id.clone());
-                let k = *g.key.entry(key).or_insert_with(|| {
-                    g.owner.push(col.owner.clone());
-                    g.c.push(vec![]);
-                    g.a.push(vec![]);
-                    g.e.push(vec![]);
-                    g.part.push(vec![]);
-                    g.owner.len() - 1
-                });
-                if bs.last() != Some(&k) && !bs.contains(&k) {
-                    bs.push(k);
-                }
-                g.c[k].extend_from_slice(&col.c);
-                g.a[k].extend(col.a.iter().flat_map(|r| r.iter().copied()));
-                g.e[k].extend_from_slice(&col.e);
-                g.part[k].push(col.part);
-            }
-            boxes.insert(cid.clone(), bs);
-        }
-        let sset: HashSet<&String> = sleeping.iter().collect();
+        let planets: Vec<PlanetCtx> = self.planets.iter().map(|p| p.ctx()).collect();
         let substeps = self.substeps.max(1);
         let iters = self.iters as i64;
         let gs = self.gscale();
         let mut map = std::mem::take(&mut self.constructs);
+        let mut groups = BoxGroups::default();
         let mut job_ids: Vec<String> = vec![];
         let mut sl_ids: Vec<String> = vec![];
         let res = {
+            // 動く物は cons の順、眠っている物は sleeping の順（元と同じ並び）
+            let mut all: Vec<String> = cons.to_vec();
+            all.extend(sleeping.iter().cloned());
+            let mut list = borrow_in_order(&mut map, &all);
+            let nc = cons.len();
             let mut jobs = vec![];
             let mut sl = vec![];
             let mut ok = true;
-            for (cid, c) in map.iter_mut() {
-                if cset.contains(cid) {
+            for (k, (cid, c)) in list.iter_mut().enumerate() {
+                let rank = all.iter().position(|x| x == cid).unwrap_or(k);
+                if rank < nc {
                     let cap = if c.settle > 0.0 && c.vel.len() == c.pos.len() { settle_acc * h } else { 0.0 };
-                    let bs = boxes.remove(cid).unwrap_or_default();
-                    match c.tick_job(bs, &planets) {
+                    match c.tick_job(&mut groups, &planets) {
                         Some(mut j) => {
                             j.settle_cap = cap;
                             jobs.push(j);
@@ -367,9 +352,9 @@ impl World {
                             break;
                         }
                     }
-                } else if sset.contains(cid) {
-                    let fx = fixed.contains_key(cid);
-                    if let Some(s) = c.sleeper_in(fx, !anchored.contains(cid)) {
+                } else {
+                    let fx = fixed.contains_key(cid.as_str());
+                    if let Some(s) = c.sleeper_in(fx, !anchored.contains(cid.as_str())) {
                         sl.push(s);
                         sl_ids.push(cid.clone());
                     }
@@ -378,7 +363,7 @@ impl World {
             if !ok {
                 None
             } else {
-                let gl: Vec<BoxGroupIn> = (0..g.owner.len()).map(|k| BoxGroupIn { c: &g.c[k], a: &g.a[k], e: &g.e[k], part: &g.part[k] }).collect();
+                let gl = groups.inputs();
                 match crate::phys::step_tick(jobs, sl, &gl, &planets, gs, h, substeps, iters, IMPACT_SPEED, CONTACT_SOFT) {
                     Ok(o) => Some(o),
                     Err(e) => {
@@ -393,19 +378,19 @@ impl World {
             return None;
         };
         let nj = job_ids.len();
-        for (k, id) in job_ids.iter().chain(sl_ids.iter()).enumerate() {
-            let (t, w) = (out.touch.get(k).copied().unwrap_or(false), out.want_soft.get(k).copied().unwrap_or(false));
-            let Some(c) = map.get_mut(id) else { continue };
-            if k < nj {
-                c.native_tick_done(t, w);
-            } else {
-                if t {
-                    c.set_touch_moving(true);
+        {
+            let all: Vec<String> = job_ids.iter().chain(sl_ids.iter()).cloned().collect();
+            let mut list = borrow_in_order(&mut map, &all);
+            for (k, (_, c)) in list.iter_mut().enumerate() {
+                if out.touch.get(k).copied().unwrap_or(false) {
+                    c.phys.touch_moving = true;
                 }
-                if w {
-                    c.mark_want_soft();
+                if out.want_soft.get(k).copied().unwrap_or(false) {
+                    c.phys.want_soft = true;
                 }
             }
+            let mut jobs: Vec<&mut Construct> = list.into_iter().take(nj).map(|x| x.1).collect();
+            apply_tick_hits(&mut jobs, &groups, &out.hits);
         }
         let mut broke = HashSet::new();
         for (k, joints, rotors) in &out.broken {
@@ -416,15 +401,9 @@ impl World {
                 broke.insert(id.clone());
             }
         }
-        // 建物の損傷：(構築物, まとまり, サブステップ) ごとに {部分: 速さ}
-        let mut ev: BTreeMap<(usize, usize, usize), BTreeMap<i64, f64>> = BTreeMap::new();
-        for &(k, gk, part, speed, stp) in &out.hits {
-            ev.entry((stp, k, gk)).or_default().insert(part, speed);
-        }
-        for ((_, k, gk), best) in ev {
-            let (Some(id), Some(owner)) = (job_ids.get(k), g.owner.get(gk)) else { continue };
+        for id in &job_ids {
             if let Some(c) = map.get_mut(id) {
-                c.ext_events.push(ExtEvent { owner: owner.clone(), impulses: vec![], points: vec![], best });
+                c.tick_done();
             }
         }
         self.constructs = map;
@@ -436,45 +415,50 @@ impl World {
     #[allow(clippy::too_many_arguments)]
     fn substep_fallback(&mut self, cons: &mut Vec<String>, sleeping: &mut Vec<String>, anchored: &HashSet<String>,
                         fixed: &HashMap<String, Vec<V3>>, broken: &mut HashSet<String>, h: f64, settle_acc: f64, dt: f64) {
-        let planets: Vec<PlanetCtx> = if cons.is_empty() { vec![] } else { self.planets.iter().map(|p| p.phys_ctx()).collect() };
+        let planets: Vec<PlanetCtx> = if cons.is_empty() { vec![] } else { self.planets.iter().map(|p| p.ctx()).collect() };
         let gs = self.gscale();
-        let iters = self.iters as i64;
+        let iters = self.iters;
         // 結合した直後の物：速さの変化をおさえる
         let mut settling: Vec<(String, Vec<V3>, Option<(V3, V3)>)> = vec![];
         for cid in cons.iter() {
             let Some(c) = self.constructs.get_mut(cid) else { continue };
             if c.settle > 0.0 && c.vel.len() == c.pos.len() {
-                settling.push((cid.clone(), c.vel.clone(), c.rigid_vw()));
+                settling.push((cid.clone(), c.vel.clone(), c.phys.rb.as_ref().map(|r| (r.v, r.w))));
             }
-            c.substep_begin(h, iters, &planets, gs);
+            if let Err(e) = c.substep_begin(h, iters, &planets, gs) {
+                log::error!(target: "world", "物理の計算に失敗（{}）: {e}", c.name);
+            }
         }
         // 構築物どうしの押し出し
         let mut wk = vec![];
         if !cons.is_empty() {
             let mut map = std::mem::take(&mut self.constructs);
-            let order: Vec<&String> = cons.iter().chain(sleeping.iter()).collect();
-            let pos_of: HashMap<&String, usize> = order.iter().enumerate().map(|(k, id)| (*id, k)).collect();
-            let mut items: Vec<(usize, String, PushItem)> = vec![];
-            for (cid, c) in map.iter_mut() {
-                let Some(&k) = pos_of.get(cid) else { continue };
-                if let Some((proxy, pos, vel, rigid)) = c.push_parts() {
-                    items.push((k, cid.clone(), PushItem { proxy, pos, vel, rigid }));
+            let order: Vec<String> = cons.iter().chain(sleeping.iter()).cloned().collect();
+            let nc = cons.len();
+            let mut ids: Vec<String> = vec![];
+            let mut na = 0;
+            let r = {
+                let mut list: Vec<PushItem> = vec![];
+                for (cid, c) in borrow_in_order(&mut map, &order) {
+                    let active = order.iter().position(|x| *x == cid).map_or(false, |k| k < nc);
+                    if let Some(it) = c.push_item() {
+                        if active {
+                            na += 1;
+                        }
+                        list.push(it);
+                        ids.push(cid);
+                    }
                 }
-            }
-            items.sort_by_key(|x| x.0);
-            let na = items.iter().filter(|x| x.0 < cons.len()).count();
-            let ids: Vec<String> = items.iter().map(|x| x.1.clone()).collect();
-            let mut list: Vec<PushItem> = items.into_iter().map(|x| x.2).collect();
-            let r = crate::phys::push_apart(&mut list, na);
-            drop(list);
+                crate::phys::push_apart(&mut list, na)
+            };
             if let Ok((woke, touch, want)) = r {
                 for (k, id) in ids.iter().enumerate() {
                     if let Some(c) = map.get_mut(id) {
                         if touch.get(k) == Some(&true) {
-                            c.set_touch_moving(true);
+                            c.phys.touch_moving = true;
                         }
                         if want.get(k) == Some(&true) {
-                            c.mark_want_soft();
+                            c.phys.want_soft = true;
                         }
                     }
                 }
@@ -497,8 +481,12 @@ impl World {
         }
         for cid in cons.iter() {
             if let Some(c) = self.constructs.get_mut(cid) {
-                if c.substep_end(h) {
-                    broken.insert(cid.clone());
+                match c.substep_end(h) {
+                    Ok(true) => {
+                        broken.insert(cid.clone());
+                    }
+                    Ok(false) => {}
+                    Err(e) => log::error!(target: "world", "物理の計算に失敗（{}）: {e}", c.name),
                 }
             }
         }
@@ -586,8 +574,9 @@ pub fn limit_dv(c: &mut Construct, v0: &[V3], rb0: Option<(V3, V3)>, cap: f64) {
         *v = v3::add(*a, v3::scl(v3::sub(*v, *a), k));
     }
     if let (Some((v_0, w_0)), true) = (rb0, c.mode == Mode::Rigid) {
-        if let Some((v, w)) = c.rigid_vw() {
-            c.set_rigid_vw(v3::add(v_0, v3::scl(v3::sub(v, v_0), k)), v3::add(w_0, v3::scl(v3::sub(w, w_0), k)));
+        if let Some(rb) = c.phys.rb.as_mut() {
+            rb.v = v3::add(v_0, v3::scl(v3::sub(rb.v, v_0), k));
+            rb.w = v3::add(w_0, v3::scl(v3::sub(rb.w, w_0), k));
         }
     }
 }

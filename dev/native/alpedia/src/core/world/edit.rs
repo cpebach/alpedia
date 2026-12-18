@@ -2,9 +2,8 @@
 
 use std::collections::HashSet;
 
-use super::needs::{self, ConstructNeeds, PlanetNeeds, Vox};
 use super::World;
-use crate::core::construct::{Construct, Device, CORNER_BITS, DIRS, DIR_NAMES};
+use crate::core::construct::{Construct, DevIn, Device, Spawn, VoxelIn, CORNER_BITS, DIRS, DIR_NAMES};
 use crate::core::hooks::{Cost, Hit, Item};
 use crate::util::v3::{self, M3, V3};
 use crate::util::{Dict, Val, ValExt};
@@ -17,6 +16,23 @@ fn cost_of(d: Option<&Val>) -> Cost {
             c.insert(k.clone(), crate::util::val::as_f64(v).unwrap_or(0.0));
         }
     }
+    c
+}
+
+/// 上方向 up に立てた回転（列がローカルの x, y, z の世界の向き。元の content.rot_for）
+pub fn rot_for(up: V3) -> M3 {
+    let u = v3::unit(up);
+    let f = v3::unit(v3::cross([1.0, 0.0, 0.0], u));
+    let r = v3::cross(u, f);
+    [[r[0], u[0], f[0]], [r[1], u[1], f[1]], [r[2], u[2], f[2]]]
+}
+
+/// ボクセルの並びから構築物を作る（origin：格子の原点、rot：列がローカルの軸、name：名前）
+pub fn make_construct(world: &World, vox: &[VoxelIn], origin: V3, rot: &M3, size: f64, name: &str,
+                      links: Option<std::collections::BTreeSet<crate::core::construct::LinkKey>>) -> Construct {
+    let sp = Spawn { origin, rotation: *rot, ..Default::default() };
+    let mut c = Construct::from_voxels(world.registry.clone(), vox, &sp, size, links, false);
+    c.name = name.to_string();
     c
 }
 
@@ -105,11 +121,11 @@ impl World {
             self.message("それは今はまだ使えません（物語が進むと使えるようになります）");
             return false;
         }
-        let (mat, mut dev): (String, Option<Device>) = match item {
+        let (mat, mut dev): (String, Option<DevIn>) = match item {
             Item::Material(id) => (id.clone(), None),
             Item::Device(id) => {
                 let m = self.registry.get("devices", id).map(|d| d.s("material", "steel").to_string()).unwrap_or_else(|| "steel".into());
-                (m, Some(Device { def: id.clone(), dir: dir_index.min(5), name: String::new(), state: Dict::new() }))
+                (m, Some(DevIn::new(id, dir_index.min(5) as i64)))
             }
         };
         let look = look_dir;
@@ -127,10 +143,10 @@ impl World {
                 self.message("そこには既にボクセルがあります");
                 return false;
             }
-            let fm = c.voxel_frames()[i];
+            let fm = crate::core::devices::vox_frame(c, i);
             let size = c.size;
             let (axis, sign) = (face / 2, if face % 2 == 0 { 1.0 } else { -1.0 });
-            let m = needs::mean8(&c.pos[8 * i..8 * i + 8]);
+            let m = c.voxel_center(i);
             let ctr = v3::madd(m, fm[axis], sign * size);
             let mut verts = [[0.0; 3]; 8];
             for (k, cb) in CORNER_BITS.iter().enumerate() {
@@ -145,8 +161,7 @@ impl World {
                 return false;
             }
             let c = self.constructs.get_mut(&cid).unwrap();
-            c.add_voxel(cell, &mat, dev, Some(verts));
-            if let Some(&ni) = c.index.get(&cell) {
+            if let Some(ni) = c.add_voxel(cell, &mat, dev.as_ref(), &verts) {
                 self.device_placed(&cid, ni);
             }
             return true;
@@ -171,8 +186,8 @@ impl World {
             return false;
         }
         let origin = v3::sub(ctr, v3::mv(&rm, [0.5 * size; 3]));
-        let vox: Vec<Vox> = vec![([0, 0, 0], mat, dev)];
-        let c = Construct::from_voxels(self.registry.clone(), &vox, origin, &rm, size, "構築物", None);
+        let vox = vec![VoxelIn { cell: [0, 0, 0], mat, dev }];
+        let c = make_construct(self, &vox, origin, &rm, size, "構築物", None);
         let cid = self.add_construct(c);
         self.device_placed(&cid, 0);
         if let Some(h) = hit.filter(|_| placeable) {
@@ -183,13 +198,15 @@ impl World {
     }
 
     /// ヒンジを置くとき：曲がる側を、置くときに見ている向きで決める（frame の行がローカルの軸）
-    fn hinge_side(&mut self, dev: Option<&mut Device>, frame: &M3, look: V3) {
+    fn hinge_side(&mut self, dev: Option<&mut DevIn>, frame: &M3, look: V3) {
         let Some(dev) = dev else { return };
-        if !needs::actuator::act_is_hinge_dev(dev, &self.registry) {
+        let dir = dev.dir.unwrap_or(2).rem_euclid(6) as usize;
+        let probe = Device { def: dev.def.clone(), dir, name: String::new(), state: Dict::new() };
+        if !crate::core::actuator::is_hinge_dev(Some(&probe), Some(&self.registry)) {
             return;
         }
-        let side = needs::actuator::act_side_toward(frame, dev.dir, look).min(5);
-        dev.state.insert("hinge".into(), Val::from(side as i64));
+        let side = crate::core::actuator::act_side_toward(frame, dir, look).min(5);
+        dev.state.get_or_insert_with(Dict::new).insert("hinge".into(), Val::from(side as i64));
         self.message(&format!("ヒンジ：+ の角度で {} 側へ倒れます（置くときに見ていた側。-90〜+90°。R で出力の向き）", DIR_NAMES[side]));
     }
 
@@ -235,7 +252,7 @@ impl World {
             }
         }
         let c = self.constructs.get_mut(&cid).unwrap();
-        c.remove_voxels(&[i]);
+        c.remove_voxels(&[i as i64]);
         let parts = if c.n() == 0 { None } else { Some(c.split()) };
         let cost = self.item_cost(&item);
         self.refund(&cost);
@@ -344,7 +361,7 @@ impl World {
         let per = if big { 8 } else { 1 };
         let edge = if big { 1.0 } else { 0.5 };
         let n_chunk = ((solid + per - 1) / per).clamp(1, 8);
-        let rot = needs::rot_for(up);
+        let rot = rot_for(up);
         let soil = if self.registry.get("materials", "soil").is_some() { "soil" } else { "clay" };
         let h0 = rc - radius * 0.5;
         for q in 0..n_chunk {
@@ -357,15 +374,15 @@ impl World {
             let off = v3::mv(&rot, [half; 3]);
             let o = v3::sub(v3::madd(ctr, up, h), off);
             let k = if big { 2 } else { 1 };
-            let mut vox: Vec<Vox> = vec![];
+            let mut vox: Vec<VoxelIn> = vec![];
             for x in 0..k {
                 for y in 0..k {
                     for z in 0..k {
-                        vox.push(([x, y, z], soil.to_string(), None));
+                        vox.push(VoxelIn::new([x, y, z], soil));
                     }
                 }
             }
-            let cn = Construct::from_voxels(self.registry.clone(), &vox, o, &rot, 0.5, "崩れた土", None);
+            let cn = make_construct(self, &vox, o, &rot, 0.5, "崩れた土", None);
             self.add_construct(cn);
         }
         self.message("掘った穴の上が崩れた");

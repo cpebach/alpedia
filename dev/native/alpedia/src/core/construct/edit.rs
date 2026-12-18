@@ -23,7 +23,7 @@ impl Construct {
         }
         self.cells.push(cell);
         self.mats.push(mat.to_string());
-        let d = dev.map(|d| super::devlink::init_device(&self.reg, &d.def, d.dir, d.name.as_deref(), d.state.as_ref()));
+        let d = dev.map(|d| super::build::init_device(&self.reg, &self.name, &d.def, d.dir, d.name.as_deref(), d.state.as_ref()));
         self.devs.push(d);
         let n = self.n();
         let mut v = [0.0; 3];

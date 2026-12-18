@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use super::needs::{self, ConstructNeeds, PlanetNeeds, RegistryNeeds};
+use super::pending::{content, modmeta, objio};
 use super::{default_settings, missing_references, read_json, write_json, World, WorldCache};
 use crate::core::construct::Construct;
 use crate::core::hooks::AddonRef;
@@ -93,7 +93,7 @@ impl World {
         let mods0: Vec<String> = read_json(&dir.join("mods.json"), serde_json::json!({"enabled": []}))
             .list("enabled").iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
         // 依存する MOD（mod.json の requires）を足す
-        let (mods, added, missing) = needs::modmeta::resolve(&mods0);
+        let modmeta::Resolved { order: mods, added, missing } = modmeta::resolve(&mods0, None);
         if !added.is_empty() && !given {
             log::info!(target: "world", "依存する MOD を足しました: {added:?}");
             let _ = write_json(&dir.join("mods.json"), &serde_json::json!({"enabled": mods}));
@@ -102,7 +102,7 @@ impl World {
         // MOD はここで一括で読み込む（定義・プログラム）。エラーがあればワールドを始めない
         let mut reg = Registry::load(&mods);
         for (mid, parent) in &missing {
-            reg.errors.push(format!("MOD '{}' に必要な MOD '{mid}' が mods/ にありません", needs::modmeta::name_of(parent)));
+            reg.errors.push(format!("MOD '{}' に必要な MOD '{mid}' が mods/ にありません", modmeta::name_of(parent, None)));
         }
         let mut errors = std::mem::take(&mut reg.errors);
         let loaded = reg.loaded_mods.clone();
@@ -116,12 +116,14 @@ impl World {
             },
         }
         let sd = s.as_object().cloned().unwrap_or_default();
-        if needs::survival::mode_of(&sd) == "survival" && !w.has_addon("survival") {
-            w.addons.insert(0, needs::survival::rules()); // 本体の遊び方（MOD ではない）
+        if crate::core::survival::mode_of(&sd) == "survival" && !w.has_addon("survival") {
+            let r: AddonRef = std::rc::Rc::new(std::cell::RefCell::new(crate::core::survival::SurvivalRules::new()));
+            w.addons.insert(0, r); // 本体の遊び方（MOD ではない）
         }
         if !w.has_addon("rail") {
             // レールと車輪（本体の機能。MOD ではない）：車輪のある構築物をレールに沿って走らせる
-            w.addons.push(needs::rail::addon());
+            let r: AddonRef = std::rc::Rc::new(std::cell::RefCell::new(crate::core::rail::RailAddon::new()));
+            w.addons.push(r);
         }
         let mut extra: Vec<String> = vec![];
         for a in &w.addons {
@@ -161,12 +163,7 @@ impl World {
             let ov = pd.get("override").cloned().unwrap_or(Val::Null);
             let pos = pd.v3("position").unwrap_or([0.0; 3]);
             let mut p = Planet::make(&base, pos, &ov).map_err(err)?;
-            p.craters = pd.list("craters").iter().filter_map(|c| {
-                let a = c.as_array()?;
-                (a.len() >= 4).then(|| [a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0), a[2].as_f64().unwrap_or(0.0),
-                                        a[3].as_f64().unwrap_or(0.0)])
-            }).collect();
-            p.defn_override = ov;
+            p.load_craters(pd.get("craters").unwrap_or(&Val::Null));
             w.planets.push(p);
         }
         w.setup_orbits(&entries);
@@ -211,7 +208,7 @@ impl World {
         log::info!(target: "world", "ワールド '{}' を読み込み: 構築物 {}, 惑星 {}, MOD {:?}", w.name, w.constructs.len(), w.planets.len(), w.mods);
         w.message(&format!("ワールド「{}」を読み込みました", w.name));
         if !added.is_empty() && !given {
-            let names: Vec<String> = added.iter().map(|m| needs::modmeta::name_of(m)).collect();
+            let names: Vec<String> = added.iter().map(|m| modmeta::name_of(m, None)).collect();
             w.message(&format!("必要な MOD を足しました: {}", names.join("、")));
         }
         Ok(w)
@@ -232,7 +229,10 @@ impl World {
 
     /// scripts/README.txt を今の版の説明に合わせる（古いワールドに古い説明が残らないように）
     pub fn refresh_script_readme(&self) {
-        let Some(text) = needs::content::script_readme() else { return };
+        let text = content::SCRIPT_README;
+        if text.is_empty() {
+            return;
+        }
         let p = self.dir.join("scripts").join("README.txt");
         if !p.parent().map_or(false, |d| d.is_dir()) {
             return;
@@ -250,7 +250,7 @@ impl World {
         if !bp.exists() {
             return;
         }
-        let data = match needs::objio::import_construct(&self.registry, &bp) {
+        let data = match objio::import_construct(&self.registry, &bp, None, None, None, 200_000) {
             Ok(d) => d,
             Err(e) => {
                 log::error!(target: "world", "見本のロケットを置けません: {e}");

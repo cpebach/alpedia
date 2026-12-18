@@ -4,7 +4,7 @@
 //! プレイヤーはワールドの中（`world.players`）にいるので、update はワールドと番号を受け取る。
 
 use crate::core::hooks::Item;
-use crate::core::world::needs::{mean8, ConstructNeeds, PlanetNeeds};
+use crate::core::construct::build::mean_pts as mean8;
 use crate::core::world::World;
 use crate::util::v3::{self, V3};
 use crate::util::val::{as_f64, as_i3, v3_val};
@@ -183,7 +183,7 @@ impl Player {
                 }
                 let ctr = mean8(&c.pos[8 * i..8 * i + 8]);
                 let vv = mean8(&c.vel[8 * i..8 * i + 8]);
-                let f1 = c.voxel_frames()[i][1];
+                let f1 = crate::core::devices::vox_frame(c, i)[1];
                 Some((v3::madd(ctr, f1, c.size * 0.5 + radius), vv, f1))
             });
             let p = &mut world.players[k];
@@ -207,7 +207,7 @@ impl Player {
         let mut in_water = 0.0;
         let on_ground_prev = world.players[k].on_ground;
         if let Some(pi) = pl.filter(|&i| world.planets[i].has_water()) {
-            let wd = world.planets[pi].water_depth(pos);
+            let wd = world.planets[pi].water_depth(&[pos])[0];
             let frac = ((wd + radius) / (height * 0.8)).clamp(0.0, 1.0);
             in_water = frac;
             if frac > 0.0 {
@@ -255,7 +255,7 @@ impl Player {
         let r = radius;
         // 惑星
         for p in &world.planets {
-            let (d, n) = p.sdf_grad(&[pos]);
+            let (d, n) = p.sdf_grad(&[pos], crate::phys::shape_api::SDF_EPS);
             let (dd, n) = (d[0], n[0]);
             if dd < r {
                 pos = v3::madd(pos, n, r - dd);

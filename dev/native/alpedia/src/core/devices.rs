@@ -21,121 +21,6 @@ use crate::util::val::{num, obj_mut};
 use crate::util::{Dict, Val, ValExt};
 
 // ---------------------------------------------------------------------------
-// ほかの担当に要る物（ここにまとめる。仮の実装は「仮」と書いた物）
-// ---------------------------------------------------------------------------
-pub(crate) mod need {
-    use super::*;
-
-    /// 要る：Construct::rebuild()（トポロジ（ボクセル・結合）が変わったら呼ぶ）
-    pub fn rebuild(c: &mut Construct) {
-        let _ = c;
-        todo!("構築物: Construct::rebuild")
-    }
-
-    /// 要る：Construct::refresh_shape()（扉の開け閉め：形・当たり判定を作り直す）。
-    /// 仮：描き直しの番号・気密の数え直し・起こすところだけ（形の作り直しは構築物の担当）
-    pub fn refresh_shape(c: &mut Construct) {
-        c.door_ver += 1;
-        c.dirty = true;
-        wake(c, true);
-    }
-
-    /// 要る：Construct::wake(soft)。仮：眠りを解き、soft なら剛体を解く（物理の覚えは構築物の担当）
-    pub fn wake(c: &mut Construct, soft: bool) {
-        c.asleep = false;
-        c.sleep_t = 0.0;
-        if soft && c.mode == crate::core::construct::Mode::Rigid {
-            c.mode = crate::core::construct::Mode::Soft;
-        }
-    }
-
-    /// 要る：Construct::refresh_mass()（タンクの中身が変わったとき頂点の質量を計算し直す）。
-    /// 仮：タンクのボクセルの頂点の質量に、前に数えた時からの中身の重さの差を足す（剛体の重心・慣性の取り直しは構築物の担当）
-    pub fn refresh_mass(c: &mut Construct) {
-        if c.mode == crate::core::construct::Mode::Art {
-            return;
-        }
-        let reg = c.reg.clone();
-        for i in 0..c.n().min(c.devs.len()) {
-            let Some(d) = &c.devs[i] else { continue };
-            if reg.device_type(&d.def) != Some("tank") {
-                continue;
-            }
-            let cm = d.state.get("contents").and_then(|v| v.as_object()).map_or(0.0, |o| reg.contents_mass(o));
-            let old = c.devc.tank_cm.insert(i, cm).unwrap_or(cm);
-            let dm = (cm - old) / 8.0;
-            if dm != 0.0 && c.mass.len() >= 8 * i + 8 {
-                for k in 8 * i..8 * i + 8 {
-                    c.mass[k] = (c.mass[k] + dm).max(1e-3 / 8.0);
-                    if c.inv_mass.len() > k && c.inv_mass[k] > crate::core::construct::FIXED_INV {
-                        c.inv_mass[k] = 1.0 / c.mass[k];
-                    }
-                }
-            }
-        }
-    }
-
-    /// 要る：Construct::rigid_fit()（今の頂点にいちばん合う剛体の向き R と位置 t）
-    pub fn rigid_fit(c: &Construct) -> (M3, V3) {
-        let _ = c;
-        todo!("構築物: Construct::rigid_fit")
-    }
-
-    /// 要る：World::message(text)。仮：メッセージの列に入れる（8 個まで）
-    pub fn message(world: &mut World, text: &str) {
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-        world.msgs.push_back((t, text.to_string()));
-        while world.msgs.len() > 8 {
-            world.msgs.pop_front();
-        }
-    }
-
-    /// 要る：World::save()
-    pub fn save(world: &mut World) {
-        let _ = world;
-        todo!("ワールド: World::save")
-    }
-
-    /// 要る：World::raycast(o, d, max_t)
-    pub fn raycast(world: &mut World, o: V3, d: V3, max_t: f64) -> Option<crate::core::hooks::Hit> {
-        let _ = (world, o, d, max_t);
-        todo!("ワールド: World::raycast")
-    }
-
-    /// 要る：World::actuator_detach(cid, i)（分離して、分かれた部分を別の構築物にする）
-    pub fn actuator_detach(world: &mut World, cid: &str, i: usize) -> bool {
-        let _ = (world, cid, i);
-        todo!("ワールド: World::actuator_detach")
-    }
-
-    /// 要る：World::merge_constructs(cid, other, cell_map, xform)（other を cid にくっつける）
-    pub fn merge_constructs(world: &mut World, cid: &str, other: &str, cell_map: &HashMap<Cell, Cell>,
-                            xform: &HashMap<usize, ([usize; 8], M3)>) {
-        let _ = (world, cid, other, cell_map, xform);
-        todo!("ワールド: World::merge_constructs")
-    }
-
-    /// 要る：World::gravity(p)。仮：惑星ごとの引力の和 × 重力倍率（公転する惑星の影響圏の補正は無し）
-    pub fn gravity(world: &World, p: V3) -> V3 {
-        let gs = world.settings.f("gravity_scale", 1.0);
-        let mut g = [0.0; 3];
-        for pl in &world.planets {
-            let q = v3::sub(pl.center, p);
-            let r2 = v3::dot(q, q).max((pl.radius * 0.5).powi(2));
-            let k = pl.gm / (r2 * r2.sqrt());
-            g = v3::madd(g, q, k * gs);
-        }
-        g
-    }
-
-    /// 要る：Planet::sdf(pts)（地面までの距離）。仮：まるい球（半径 radius）までの距離
-    pub fn planet_sdf(world: &World, planet: usize, pts: &[V3]) -> Vec<f64> {
-        let pl = &world.planets[planet];
-        pts.iter().map(|p| v3::dist(*p, pl.center) - pl.radius).collect()
-    }
-}
-
-// ---------------------------------------------------------------------------
 // 構築物の小さな問い合わせ（機器の計算で使う）
 // ---------------------------------------------------------------------------
 
@@ -222,34 +107,6 @@ pub fn part_roots(c: &Construct) -> Vec<usize> {
     (0..n).map(|i| find(&mut parent, i)).collect()
 }
 
-/// 部分の番号（0 から、根の小さい順）。要る：Construct::art_groups()（仮：ここで数える）
-pub fn art_groups(c: &Construct) -> Vec<usize> {
-    let roots = part_roots(c);
-    let mut u = roots.clone();
-    u.sort_unstable();
-    u.dedup();
-    roots.iter().map(|r| u.binary_search(r).unwrap_or(0)).collect()
-}
-
-/// 点にいちばん近い惑星（表面からの距離を重力の強さで割った値で）。要る：World::nearest_planet（仮：同じ計算）
-pub fn nearest_planet(world: &World, p: V3) -> Option<usize> {
-    let mut best: Option<(f64, usize)> = None;
-    for (k, pl) in world.planets.iter().enumerate() {
-        let d = (v3::dist(p, pl.center) - pl.radius) / pl.gm.max(1e-9).sqrt();
-        if best.map_or(true, |b| d < b.0) {
-            best = Some((d, k));
-        }
-    }
-    best.map(|b| b.1)
-}
-
-/// 惑星の上向き（中心から外へ）。要る：Planet::up（仮：同じ計算）
-pub fn planet_up(world: &World, planet: usize, p: V3) -> V3 {
-    let v = v3::sub(p, world.planets[planet].center);
-    let l = v3::norm(v).max(1e-9);
-    v3::scl(v, 1.0 / l)
-}
-
 // ---------------------------------------------------------------------------
 // 構築物ごとの覚え
 // ---------------------------------------------------------------------------
@@ -297,10 +154,6 @@ pub struct DevCache {
     pub bytype: Option<((u64, usize), Vec<(String, Vec<usize>)>)>,
     /// 機器の計画：((版, ボクセル数, 配管の回, 扉の版), 計画)
     pub plan: Option<((u64, usize, u64, u64), Plan)>,
-    /// タンクの中身の重さ（頂点の質量に入れた分）：ボクセル → kg
-    pub tank_cm: HashMap<usize, f64>,
-    /// tank_cm を数えた版
-    pub tank_ver: Option<u64>,
 }
 
 /// 配管のつながり・空洞を数え直す（形が変わったとき）
@@ -418,20 +271,15 @@ pub fn dev_rebuild_networks(c: &mut Construct) {
         net.cavities.push(Cavity { cells: cs, rep, volume });
     }
     c.cavity_air = new_air;
+    // 物理（浮力）にも空洞を渡す
+    c.set_cavities(net.cavities.iter().map(|cv| cv.cells.clone()).collect());
     c.devc.net = Some(net);
     c.devc.net_gen += 1;
     c.dirty = false;
 }
 
 /// ボクセルごとの「開いている扉」（形・当たり判定・気密から外す。A-14）
-pub fn open_doors(c: &Construct) -> Vec<bool> {
-    (0..c.n())
-        .map(|i| match c.devs.get(i).and_then(|d| d.as_ref()) {
-            Some(d) if c.reg.device_type(&d.def) == Some("door") => num_of(d.state.get("open")).unwrap_or(0.0) > 0.5,
-            _ => false,
-        })
-        .collect()
-}
+pub use crate::core::shape::open_doors;
 
 fn ensure_net(c: &mut Construct) {
     if c.dirty || c.devc.net.is_none() {
@@ -470,7 +318,7 @@ pub fn door_set(c: &mut Construct, i: usize, open: bool) -> usize {
             d.state.insert("open".into(), num(v));
         }
     }
-    need::refresh_shape(c);
+    c.refresh_shape();
     group.len()
 }
 
@@ -1469,23 +1317,15 @@ pub fn dev_update(c: &mut Construct, dt: f64, ambient_kpa: f64) {
     // タンクの中身の重さ（A-01）：使った・入れた分が全体の重さの 2% を超えたら、頂点の質量を計算し直す
     if let Some((_, tanks)) = types.iter().find(|x| x.0 == "tank") {
         let reg = c.reg.clone();
-        let mut cms: Vec<(usize, f64)> = vec![];
+        let mut m = 0.0;
         for &i in tanks {
             if let Some(d) = c.devs.get(i).and_then(|d| d.as_ref()) {
-                let cm = d.state.get("contents").and_then(|v| v.as_object()).map_or(0.0, |o| reg.contents_mass(o));
-                cms.push((i, cm));
+                m += d.state.get("contents").and_then(|v| v.as_object()).map_or(0.0, |o| reg.contents_mass(o));
             }
         }
-        if c.devc.tank_ver != Some(c.version) {
-            // 形を作り直した直後：頂点の質量には今の中身が入っている
-            c.devc.tank_ver = Some(c.version);
-            c.devc.tank_cm = cms.iter().copied().collect();
-        }
-        let m: f64 = cms.iter().map(|x| x.1).sum();
-        let r: f64 = c.devc.tank_cm.values().sum();
-        let tot: f64 = c.mass.iter().sum();
+        let (r, tot) = (c.phys.mass_ref, c.phys.mass_total);
         if (m - r).abs() > (tot * 0.02).max(1.0) {
-            need::refresh_mass(c);
+            c.refresh_mass();
         }
     }
 }

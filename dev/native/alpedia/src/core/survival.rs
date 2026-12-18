@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 
-use crate::core::devices::{self, need};
+use crate::core::devices;
 use crate::core::hooks::{Addon, Cost, Hit};
 use crate::core::world::World;
 use crate::util::v3::{self, V3};
@@ -72,7 +72,7 @@ impl SurvivalRules {
         let s = goals(world);
         if !s.b(g, false) {
             s.insert(g.into(), Val::Bool(true));
-            need::message(world, &format!("◎ 目標達成：{}", first_part(goal_text(g))));
+            world.message(&format!("◎ 目標達成：{}", first_part(goal_text(g))));
         }
     }
 
@@ -114,7 +114,7 @@ impl SurvivalRules {
         }
         let p = world.player();
         if world.planets.len() > 1 && p.on_ground && seated.is_none() {
-            if let Some(pl) = devices::nearest_planet(world, p.pos) {
+            if let Some(pl) = world.nearest_planet(p.pos) {
                 if pl != 0 {
                     let name = &world.planets[pl].name;
                     if name.contains("ルナ") || name.contains("月") {
@@ -131,7 +131,7 @@ impl SurvivalRules {
         let total = inv.get(res).copied().unwrap_or(0.0) + amount;
         inv.insert(res.to_string(), total);
         let name = world.registry.res_name(res);
-        need::message(world, &format!("{name} +{amount:.0}（所持 {total:.0}）"));
+        world.message(&format!("{name} +{amount:.0}（所持 {total:.0}）"));
     }
 
     fn give_starter(world: &mut World, player: usize) {
@@ -144,7 +144,7 @@ impl SurvivalRules {
             p.inventory.insert(k.to_string(), cur.max(v));
         }
         p.starter_given = true;
-        need::message(world, "サバイバル開始: 最初の資材を受け取りました（I でインベントリ）");
+        world.message("サバイバル開始: 最初の資材を受け取りました（I でインベントリ）");
     }
 }
 
@@ -169,7 +169,7 @@ fn com_vel(c: &crate::core::construct::Construct) -> (V3, V3) {
 
 /// 要る：World::orbit_info(pos, vel)。仮：同じ二体問題の計算のうち (高さ, 近点, 遠点)（地表からの高さ）だけ
 fn orbit_brief(world: &World, pos: V3, vel: V3) -> Option<(f64, f64, f64)> {
-    let pl = devices::nearest_planet(world, pos)?;
+    let pl = world.nearest_planet(pos)?;
     let pl = &world.planets[pl];
     let mu = pl.gm * world.settings.f("gravity_scale", 1.0);
     let rad = pl.radius;
@@ -325,7 +325,7 @@ impl Addon for SurvivalRules {
         }
         if !short.is_empty() {
             let t = world.registry.res_text(&short, ", ");
-            need::message(world, &format!("資源が足りません（不足: {t}）"));
+            world.message(&format!("資源が足りません（不足: {t}）"));
             return false;
         }
         let inv = &mut world.player_mut().inventory;
@@ -384,7 +384,7 @@ impl Addon for SurvivalRules {
         if v3::norm(thrust_dir) > 0.0 {
             if have <= 0.0 {
                 if !p.out_of_fuel {
-                    need::message(world, "燃料がないのでジェットパックが使えません（硫黄鉱石や水を精錬して燃料に）");
+                    world.message("燃料がないのでジェットパックが使えません（硫黄鉱石や水を精錬して燃料に）");
                 }
                 world.players[player].out_of_fuel = true;
                 return Some((false, thrust_dir));

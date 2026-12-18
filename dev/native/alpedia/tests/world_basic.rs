@@ -1,11 +1,11 @@
 //! ワールドのテスト（ほかの担当が無くても動く所）：1 ティック・プレイヤー・重力・公転・保存・マップ・拡張の呼び出し。
-//! 惑星は、なめらかな球（地形の計算が無い間の仮の計算）で作る。
+//! 惑星は、起伏の無いなめらかな球で作る。
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use alpedia::core::hooks::{Addon, AddonRef, MapPlace};
-use alpedia::core::planet::{Planet, PlanetTerrain};
+use alpedia::core::planet::Planet;
 use alpedia::core::player::Player;
 use alpedia::core::registry::Registry;
 use alpedia::core::world::{self, World};
@@ -26,30 +26,11 @@ fn tmpdir(tag: &str) -> std::path::PathBuf {
     d
 }
 
-/// 半径 r・表面重力 g の球の惑星
+/// 半径 r・表面重力 g のなめらかな球の惑星（起伏 0）
 fn sphere(id: &str, center: [f64; 3], r: f64, g: f64) -> Planet {
-    Planet {
-        defn: json!({"id": id, "name": id, "radius": r, "surface_gravity": g, "atmosphere_pressure": 101.3, "dig_resource": "ore"}),
-        defn_override: Val::Null,
-        id: id.into(),
-        name: id.into(),
-        center,
-        center0: center,
-        radius: r,
-        gm: g * r * r,
-        amp: 0.0,
-        freq: 0.0,
-        seed: 0,
-        craters: vec![],
-        version: 0,
-        bound: r + 2.0,
-        lipschitz: 1.0,
-        orbit: None,
-        ovel: [0.0; 3],
-        oacc: [0.0; 3],
-        soi: 0.0,
-        terrain: PlanetTerrain::default(),
-    }
+    let d = json!({"id": id, "name": id, "terrain": "sphere", "radius": r, "surface_gravity": g, "noise_amp": 0.0, "noise_freq": 0.01,
+                   "seed": 0, "atmosphere_pressure": 101.3, "dig_resource": "ore"});
+    Planet::make(&d, center, &Val::Null).unwrap()
 }
 
 fn world_with(planets: Vec<Planet>, tag: &str) -> World {
@@ -295,7 +276,7 @@ fn call_addon_and_hooks() {
     // 掘る：資源は MOD が受け取る
     let hit = w.raycast([0.0, 510.0, 0.0], [0.0, -1.0, 0.0], 20.0).expect("地面に当たる");
     assert_eq!(hit.kind, "terrain");
-    assert!((hit.t - 10.0).abs() < 1e-6);
+    assert!((hit.t - 10.0).abs() < 0.02, "t = {}", hit.t); // 地形の光線は距離場をたどるので少しずれる
     assert!(w.dig(Some(&hit), 0.8));
     assert_eq!(w.planets[0].craters.len(), 1);
     assert_eq!(w.addon_ref::<Town>("town").unwrap().dug, vec!["ore".to_string()]);

@@ -4,7 +4,7 @@
 //! 操縦席からいちばん遠い 1 つ（同じ名前の切り離しはまとめて）が、出力面の結合を外す。外れた部分は別の構築物になり、
 //! 互いに少し離れる向きに押される。1 回きり（使った切り離しはそのまま残る）。プログラムからは state["fire"] = True でも外せる。
 
-use super::needs::{self, ConstructNeeds};
+
 use super::World;
 use crate::core::construct::Construct;
 use crate::util::v3;
@@ -66,7 +66,7 @@ pub fn fire_decouplers_in(c: &mut Construct) -> Option<Vec<Construct>> {
     let mut any = false;
     for i in fire {
         c.devs[i].as_mut().unwrap().state.insert("fired".into(), Val::Bool(true));
-        any |= needs::actuator::act_cmd_detach(c, i);
+        any |= crate::core::actuator::act_cmd_detach(c, i);
     }
     if !any {
         return None;
@@ -81,9 +81,9 @@ pub fn fire_decouplers_in(c: &mut Construct) -> Option<Vec<Construct>> {
             part.add_velocity(dv);
             c.add_velocity(v3::scl(dv, -0.3));
         }
-        part.wake();
+        part.wake(false);
     }
-    c.wake();
+    c.wake(false);
     Some(parts)
 }
 

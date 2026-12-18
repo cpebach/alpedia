@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use super::needs;
+use super::pending::runner;
 use super::World;
 use crate::util::{Val, ValExt};
 
@@ -221,14 +221,14 @@ impl World {
             "actuator" => {
                 let mut last = String::new();
                 for &i in &ids {
-                    last = self.as_player(pk, |w| needs::actuator::act_execute_preset(w, &cid, i));
+                    last = self.as_player(pk, |w| crate::core::actuator::act_execute_preset(w, &cid, i));
                 }
                 Some(last)
             }
             _ => {
                 let mut last = None;
                 for &i in &ids {
-                    last = self.as_player(pk, |w| needs::devices::dev_interact(w, &cid, i, pk));
+                    last = self.as_player(pk, |w| crate::core::devices::dev_interact(w, &cid, i));
                 }
                 last
             }
@@ -256,7 +256,7 @@ impl World {
             }
         }
         for name in scripts {
-            let Ok(path) = needs::script::script_path(&self.dir, &name) else { continue };
+            let Ok(path) = runner::script_path(&self.dir, &name) else { continue };
             let Ok(mtime) = std::fs::metadata(&path).and_then(|m| m.modified()) else { continue };
             let ks = match self.cache.script_keys.get(&path) {
                 Some((t, ks)) if *t == mtime => ks.clone(),

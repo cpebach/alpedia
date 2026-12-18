@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexMap;
 
 use crate::core::construct::{Construct, Mode};
-use crate::core::devices::{self, need, vox_center, vox_frame};
+use crate::core::devices::{self, vox_center, vox_frame};
 use crate::core::hooks::Addon;
 use crate::core::planet::Planet;
 use crate::core::world::World;
@@ -406,7 +406,7 @@ impl RailAddon {
             self.links.clear();
             let pre = format!("v:{cid}:");
             self.vox.retain(|k, _| !k.starts_with(&pre));
-            let Some(pl) = devices::nearest_planet(world, vox_center(c, ids[0])) else { continue };
+            let Some(pl) = world.nearest_planet(vox_center(c, ids[0])) else { continue };
             let pc = world.planets[pl].center;
             for (n, pts) in tracks_from_voxels(c, pc, &ids).into_iter().enumerate() {
                 let key = format!("v:{cid}:{n}");
@@ -638,7 +638,7 @@ impl RailAddon {
         let a = rs.f("angle", 0.0);
         rs.insert("angle_target".into(), num(a + thr * sg * (spd * 0.25).max(10.0)));
         self.driving.insert(key);
-        need::wake(c, false);
+        c.wake(false);
     }
 
     // ------------------------------------------------------------------ 電気
@@ -673,7 +673,7 @@ impl RailAddon {
                 return g.clone();
             }
         }
-        let g = Some(devices::art_groups(c));
+        let g = Some(c.art_groups());
         self.gcache.insert(c.id.clone(), (c.version, g.clone()));
         g
     }
@@ -768,7 +768,7 @@ impl RailAddon {
             let c = world.constructs.get_mut(cid).unwrap();
             if let Some(x) = cr {
                 if x.1.abs() > 0.05 && c.asleep {
-                    need::wake(c, true);
+                    c.wake(true);
                 }
             }
             let busy = info.iter().any(|w| w.rot.map_or(false, |r| rotor_busy(c, r)));
@@ -793,9 +793,9 @@ impl RailAddon {
             }
             v3::scl(s, 1.0 / 8.0)
         }).collect();
-        let Some(pl) = devices::nearest_planet(world, cen[0]) else { return };
+        let Some(pl) = world.nearest_planet(cen[0]) else { return };
         let r = WHEEL_R * c.size;
-        let g: Vec<V3> = cen.iter().map(|p| need::gravity(world, *p)).collect();
+        let g: Vec<V3> = cen.iter().map(|p| world.gravity(*p)).collect();
         let up: Vec<V3> = g.iter().map(|x| v3::neg(unit(*x))).collect();
         let m_w = c.mass.iter().sum::<f64>().max(1.0) / info.len() as f64;
         // 地面：真ん中と横 2 か所の距離から、面の向きを出す
@@ -805,7 +805,7 @@ impl RailAddon {
         let mut q: Vec<V3> = cen.clone();
         q.extend(cen.iter().zip(&t1).map(|(p, t)| v3::madd(*p, *t, hh)));
         q.extend(cen.iter().zip(&t2).map(|(p, t)| v3::madd(*p, *t, hh)));
-        let sd = need::planet_sdf(world, pl, &q);
+        let sd = world.planets[pl].sdf(&q);
         let nw = info.len();
         let all_off = info.iter().all(|w| c.devs[w.i].as_ref().map_or(false, |d| d.state.b("off", false)));
         let rails: Vec<Option<(String, f64, OnRail)>> = {
@@ -972,7 +972,7 @@ impl Addon for RailAddon {
                 }
             }
         }
-        need::wake(c, true); // 止まって眠っていても、すぐ乗る
+        c.wake(true); // 止まって眠っていても、すぐ乗る
         if on {
             return Some("車輪: レールに乗ります（レールの上ではレールに沿って走る）".into());
         }

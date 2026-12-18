@@ -3,7 +3,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::devlink::{self, dev_kind, mat_of};
 use super::*;
 use crate::util::v3::{self, add, cross, dot, mv, sub, M3};
 use crate::util::val::{as_f64, as_i64};
@@ -148,6 +147,26 @@ pub fn new_id() -> String {
     format!("{:010x}", x & 0xff_ffff_ffff)
 }
 
+/// 置く機器の情報を決まった形にする。名前が無ければ定義の名前、それも無ければ def。
+/// 状態は devstate の表のとおりにそろえる（定義の無い機器は渡された状態のまま）。cname：構築物の名前（ログ用）
+pub fn init_device(reg: &Registry, cname: &str, def: &str, dir: Option<i64>, name: Option<&str>, state: Option<&Dict>) -> Device {
+    let dd = reg.device(def);
+    let nm = match name.filter(|s| !s.is_empty()) {
+        Some(n) => n.to_string(),
+        None => dd.and_then(|x| x.get("name")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or(def).to_string(),
+    };
+    let empty = Dict::new();
+    let st = match dd {
+        Some(dd) => {
+            let t = dd.get("type").and_then(|x| x.as_str()).unwrap_or("");
+            let params = crate::core::devices::params_of(dd);
+            crate::core::devstate::normalize(t, params, state.unwrap_or(&empty), &format!("（{cname}/{nm}）"))
+        }
+        None => state.cloned().unwrap_or_default(),
+    };
+    Device { def: def.to_string(), dir: dir.unwrap_or(2).rem_euclid(6) as usize, name: nm, state: st }
+}
+
 /// 格子の座標（セル × 大きさ）の頂点の位置
 pub fn lattice_corner(c: Cell, k: usize, size: f64) -> V3 {
     let b = CORNER_BITS[k];
@@ -232,7 +251,7 @@ impl Construct {
         for v in voxels {
             c.cells.push(v.cell);
             c.mats.push(v.mat.clone());
-            let d = v.dev.as_ref().map(|d| devlink::init_device(&c.reg, &d.def, d.dir, d.name.as_deref(), d.state.as_ref()));
+            let d = v.dev.as_ref().map(|d| init_device(&c.reg, &c.name, &d.def, d.dir, d.name.as_deref(), d.state.as_ref()));
             c.devs.push(d);
         }
         let n = c.cells.len();
@@ -273,7 +292,7 @@ impl Construct {
 
     fn mat_arrays(&self) -> MatArrays {
         let size = self.size;
-        let defs: Vec<_> = self.mats.iter().map(|m| mat_of(&self.reg, m)).collect();
+        let defs: Vec<_> = self.mats.iter().map(|m| self.reg.material(m).clone()).collect();
         let clip = |x: f64| x.clamp(0.0, 1.0);
         MatArrays {
             stiff: defs.iter().map(|m| clip(m.stiffness)).collect(),
@@ -345,7 +364,7 @@ impl Construct {
         let mut rotor_of: HashMap<LinkKey, (usize, usize)> = HashMap::new();
         for (i, dv) in self.devs.iter().enumerate() {
             if let Some(dv) = dv {
-                if dev_kind(&self.reg, dv) == Some("actuator") {
+                if self.reg.device_type(&dv.def) == Some("actuator") {
                     let d = dv.dir % 6;
                     let c = self.cells[i];
                     let du = DIRS[d];
