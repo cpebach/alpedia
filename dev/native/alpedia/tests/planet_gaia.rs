@@ -2,7 +2,7 @@
 //! 同じ池・洞窟・地表ができるかを調べる。参照の値は前の作りで次のようにして出した：
 //! `make_planet(base.json の gaia, [0, 0, 0], None)`（ワールドの既定の設定。override なし）。
 
-use alpedia::core::planet::{fib_sphere, np_normal, seg_dist, smoothstep, tangent_frame, Planet};
+use alpedia::core::planet::{fib_sphere, seg_dist, smoothstep, tangent_frame, Planet};
 use alpedia::util::nprand::Rng;
 use alpedia::util::{Val, ValExt};
 
@@ -22,7 +22,7 @@ fn numpy_normal_matches() {
     let want = [-0.2966304300976585, 0.023989886481001185, -0.4378240907013205, -0.5542728419963505, 0.22136015454411168, -0.16438638615977155];
     let mut r = Rng::new(777);
     for w in want {
-        assert_eq!(np_normal(&mut r, 0.0, 0.35), w);
+        assert_eq!(r.normal(0.0, 0.35), w);
     }
 }
 
@@ -102,7 +102,7 @@ fn dug_hole_floods_from_nearby_water() {
     let mut rng = alpedia::util::nprand::Rng::new(1);
     let dirs: Vec<[f64; 3]> = (0..8000)
         .map(|_| {
-            let v = [np_normal(&mut rng, 0.0, 1.0), np_normal(&mut rng, 0.0, 1.0), np_normal(&mut rng, 0.0, 1.0)];
+            let v = [rng.normal(0.0, 1.0), rng.normal(0.0, 1.0), rng.normal(0.0, 1.0)];
             let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             [v[0] / l, v[1] / l, v[2] / l]
         })

@@ -1,6 +1,8 @@
 //! numpy の `np.random.default_rng(seed)`（PCG64 と SeedSequence）と同じ並びの乱数。
 //! 地形（池・洞窟）・街・路線などの配置は、前の版（Python と numpy）と同じ種から同じ物ができるように、ここで作る。
-//! 同じになるのは random・uniform・integers・choice・permutation・shuffle。normal は同じ並びではない（同じ分布）。
+//! 同じになるのは random・uniform・integers・choice・permutation・shuffle・normal（normal は ziggurat 法の表を zig.rs に写した）。
+
+mod zig;
 
 const INIT_A: u32 = 0x43b0d7e5;
 const MULT_A: u32 = 0x931e8875;
@@ -80,7 +82,6 @@ pub struct Rng {
     inc: u128,
     has_u32: bool,
     u32buf: u32,
-    gauss: Option<f64>,
 }
 
 impl Rng {
@@ -93,7 +94,7 @@ impl Rng {
         let v = generate_state_u64(&pool, 4);
         let s = ((v[0] as u128) << 64) | v[1] as u128;
         let i = ((v[2] as u128) << 64) | v[3] as u128;
-        let mut r = Rng { state: 0, inc: (i << 1) | 1, has_u32: false, u32buf: 0, gauss: None };
+        let mut r = Rng { state: 0, inc: (i << 1) | 1, has_u32: false, u32buf: 0 };
         r.step();
         r.state = r.state.wrapping_add(s);
         r.step();
@@ -238,19 +239,36 @@ impl Rng {
         self.shuffle(&mut v);
         v
     }
-    /// 正規分布（`rng.normal(mean, sd)`。numpy と同じ並びではない）
+    /// numpy の `rng.normal(mean, sd)`（Generator の ziggurat 法。numpy と同じ並び）
     pub fn normal(&mut self, mean: f64, sd: f64) -> f64 {
-        if let Some(g) = self.gauss.take() {
-            return mean + sd * g;
-        }
+        mean + sd * self.standard_normal()
+    }
+    /// numpy の `rng.standard_normal()`（random_standard_normal）
+    pub fn standard_normal(&mut self) -> f64 {
+        use zig::*;
         loop {
-            let x1 = 2.0 * self.random() - 1.0;
-            let x2 = 2.0 * self.random() - 1.0;
-            let r2 = x1 * x1 + x2 * x2;
-            if r2 < 1.0 && r2 != 0.0 {
-                let f = (-2.0 * r2.ln() / r2).sqrt();
-                self.gauss = Some(f * x1);
-                return mean + sd * f * x2;
+            let mut r = self.next_u64();
+            let idx = (r & 0xff) as usize;
+            r >>= 8;
+            let sign = r & 1;
+            let rabs = (r >> 1) & 0x000f_ffff_ffff_ffff;
+            let mut x = rabs as f64 * WI[idx];
+            if sign == 1 {
+                x = -x;
+            }
+            if rabs < KI[idx] {
+                return x; // ほとんどはここで返る
+            }
+            if idx == 0 {
+                loop {
+                    let xx = -NOR_INV_R * (-self.random()).ln_1p();
+                    let yy = -(-self.random()).ln_1p();
+                    if yy + yy > xx * xx {
+                        return if (rabs >> 8) & 1 == 1 { -(NOR_R + xx) } else { NOR_R + xx };
+                    }
+                }
+            } else if (FI[idx - 1] - FI[idx]) * self.random() + FI[idx] < (-0.5 * x * x).exp() {
+                return x;
             }
         }
     }
@@ -273,6 +291,10 @@ mod tests {
         assert_eq!(r.choice_p(&[0.1, 0.2, 0.3, 0.4]), 3);
         assert_eq!(r.random(), 0.9418028652699372);
         assert_eq!(Rng::from_u128((1u128 << 70) + 5).random(), 0.19448009399688115);
+        // np.random.default_rng(5).normal(size=3)
+        let mut r = Rng::new(5);
+        let v: Vec<f64> = (0..3).map(|_| r.standard_normal()).collect();
+        assert_eq!(v, vec![-0.8019314252534474, -1.324358995628145, -0.24836162209524854]);
         assert_eq!(Rng::new(0).random(), 0.6369616873214543);
     }
 }
