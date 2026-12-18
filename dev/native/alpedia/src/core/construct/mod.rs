@@ -7,6 +7,7 @@
 //! - 機器の覚え（`DevCache`）は `crate::core::devices`。
 
 pub mod build;
+pub mod devlink;
 pub mod edit;
 pub mod modes;
 pub mod physstate;
@@ -22,7 +23,9 @@ use crate::core::registry::Registry;
 use crate::util::v3::V3;
 use crate::util::Dict;
 
-pub use physstate::PhysState;
+pub use physstate::{ArtExt, ArtState, Csr, JointKey, PhysState, RigidState, Topo};
+pub use build::{pw_sum, DevIn, Spawn, VoxelIn};
+pub use tick::BoxSet;
 
 pub type Cell = [i64; 3];
 /// 結合（隣のセルどうし）の鍵。小さい方が先（`link_key`）
@@ -149,6 +152,8 @@ pub struct ExtEvent {
     /// 力積（N·s）と、当たった点（世界座標）
     pub impulses: Vec<V3>,
     pub points: Vec<V3>,
+    /// 強く当たった箱の部分の番号 → いちばん強く当たった速さ（m/s。建物の損傷。無ければ空）
+    pub damage: BTreeMap<i64, f64>,
 }
 
 /// アクチュエーターの出力面の結合（回る関節として扱う）
@@ -162,8 +167,8 @@ pub struct Rotor {
     /// アクチュエーターのボクセル
     pub dev: usize,
     pub key: LinkKey,
-    /// b 側がアクチュエーターの出力面か
-    pub br: bool,
+    /// ちぎれる距離（m）
+    pub br: f64,
 }
 
 /// 構築物
