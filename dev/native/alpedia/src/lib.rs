@@ -3,5 +3,6 @@
 
 pub mod util;
 pub mod phys;
+pub mod view;
 pub mod core;
 pub mod script;
