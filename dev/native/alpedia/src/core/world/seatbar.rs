@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use super::pending::runner;
+use crate::script::runner;
 use super::World;
 use crate::util::{Val, ValExt};
 

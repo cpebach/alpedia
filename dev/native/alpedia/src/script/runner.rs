@@ -42,7 +42,6 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PySet, PyString, PyTup
 
 use crate::core::world::World;
 use crate::script::control::{DevInfo, Port, PortFail};
-use crate::script::needs;
 use crate::util::val::num;
 use crate::util::{Dict, Val, ValExt};
 
@@ -1447,7 +1446,7 @@ impl ScriptRunner {
         push_log(st, format!("[{time:.1}] エラー: {msg}"));
         st.remove("_env");
         log::error!(target: "script", "スクリプトエラー [{cname}/{}]: {msg}（{sname}）", d.name);
-        needs::message(world, &format!("スクリプトエラー: {msg}"));
+        world.message(&format!("スクリプトエラー: {msg}"));
     }
 }
 

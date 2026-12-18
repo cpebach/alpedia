@@ -34,13 +34,10 @@ fn parse_args() -> Result<Args, String> {
 
 /// 画面なしでワールドを読み込んで steps ティック進める（元の app_run_headless）
 fn run_headless(name: &str, new: bool, steps: i64, cfg: serde_json::Value) -> Result<(), String> {
-    let dir = paths::world_dir(name);
-    if !dir.join("world.json").exists() {
-        if !new {
-            log::info!(target: "headless", "ワールド '{name}' が無いので新しく作ります");
-        }
-        World::create_empty(&dir, name)?;
+    if !paths::world_dir(name).join("world.json").exists() && !new {
+        log::info!(target: "headless", "ワールド '{name}' が無いので新しく作ります");
     }
+    alpedia::core::newworld::prepare_world(name, new)?;
     let mut w = World::load(name, cfg.clone()).map_err(|e| e.to_string())?;
     let rate = cfg.get("physics").map_or(60.0, |p| p.f("tick_rate", 60.0)).max(1.0);
     let dt = 1.0 / rate;

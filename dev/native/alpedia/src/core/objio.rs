@@ -22,7 +22,6 @@ use serde_json::json;
 use crate::core::construct::{Construct, LinkKey};
 use crate::core::modmeta;
 use crate::core::registry::Registry;
-use crate::script::needs;
 use crate::util::val::{as_f64, as_i64, num, read_json};
 use crate::util::v3::{self, V3};
 use crate::util::{paths, Dict, Val, ValExt};
@@ -109,17 +108,19 @@ fn dev_states(c: &Construct) -> impl Iterator<Item = &Dict> {
 /// 構築物を出力する。戻り値：.obj のパス
 pub fn export_construct(c: &Construct, out_dir: &Path, name: &str, scripts_dir: Option<&Path>) -> Result<PathBuf, String> {
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
-    let (rot, t) = needs::rigid_fit(c, None);
+    // rigid_fit の R は列がローカルの軸（pos ≒ R·格子 + t）。ここでは行がローカルの軸にして使う
+    let (rf, t) = c.rigid_fit(None);
+    let rot = v3::transpose(&rf);
     let mut lines = vec![format!("# Alpedia construct: {}", c.name), format!("mtllib {name}.mtl"), format!("o {name}")];
     let mut used: Vec<String> = Vec::new();
     let mut n_faces = 0;
-    if let Some(mesh) = needs::build_mesh(c) {
+    if let Some(mesh) = crate::core::shape::build_mesh(c, true) {
         // 見た目どおりの丸い形（球＋結合部を埋めた形）で出力
         let pos: Vec<f64> = c.pos.iter().flat_map(|p| p.iter().copied()).collect();
-        let nv = mesh.vidx.len() / 8;
+        let nv = mesh.vidx.len();
         let mut sk = vec![0.0; nv * 3];
-        crate::phys::kernels::skin(&pos, &mesh.vidx, &mesh.w, &mut sk);
-        let face_mat: Vec<&str> = mesh.faces.iter().map(|f| c.mats.get(mesh.owner[f[0] as usize] as usize).map_or("", |s| s.as_str())).collect();
+        crate::phys::kernels::skin(&pos, mesh.vidx.as_flattened(), mesh.w.as_flattened(), &mut sk);
+        let face_mat: Vec<&str> = mesh.faces.iter().map(|f| c.mats.get(mesh.owner[f[0] as usize]).map_or("", |s| s.as_str())).collect();
         let set: BTreeSet<&str> = face_mat.iter().copied().collect();
         used = set.into_iter().map(String::from).collect();
         for k in 0..nv {
@@ -159,7 +160,7 @@ pub fn export_construct(c: &Construct, out_dir: &Path, name: &str, scripts_dir: 
     let vox: Vec<Val> = (0..c.n())
         .map(|i| {
             let cl = c.cells[i];
-            let dev = if c.devs.get(i).map_or(false, |d| d.is_some()) { needs::clean_dev(c, i) } else { Val::Null };
+            let dev = if c.devs.get(i).map_or(false, |d| d.is_some()) { crate::core::construct::save::saved_dev(&c.reg, c.devs[i].as_ref().unwrap()) } else { Val::Null };
             json!([cl[0], cl[1], cl[2], c.mats[i], dev])
         })
         .collect();
@@ -384,7 +385,7 @@ pub fn import_construct(reg: &Registry, obj_or_json: &Path, voxel_size: Option<f
                 .filter_map(|l| {
                     let a = crate::util::val::as_i3(l.get(0)?)?;
                     let b = crate::util::val::as_i3(l.get(1)?)?;
-                    Some(needs::link_key(a, b))
+                    Some(crate::core::construct::link_key(a, b))
                 })
                 .collect::<BTreeSet<_>>()
         });

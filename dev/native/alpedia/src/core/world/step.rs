@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::pending::runner;
 use super::{NetRole, World};
 use crate::core::construct::modes::ModeEnv;
 use crate::core::construct::tick::{apply_tick_hits, BoxGroups};
@@ -85,7 +84,7 @@ impl World {
                     self.message(&m);
                 }
             }
-            runner::tick(self, cid, cdt);
+            crate::script::ScriptRunner::tick(self, cid, cdt);
         }
         let actor = self.actor.min(self.players.len() - 1);
         Player::update(self, actor, dt, mv, jump, thrust_dir);

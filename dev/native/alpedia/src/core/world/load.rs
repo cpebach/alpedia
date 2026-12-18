@@ -1,19 +1,19 @@
 //! ワールド：作る・読み込む（MOD・定義・惑星・構築物・プレイヤー）。担当：ワールド。
 
 use std::collections::{HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use super::pending::{content, modmeta, objio};
+use crate::core::modmeta;
 use super::{default_settings, missing_references, read_json, write_json, World, WorldCache};
 use crate::core::construct::Construct;
 use crate::core::hooks::AddonRef;
 use crate::core::planet::Planet;
 use crate::core::player::Player;
 use crate::core::registry::Registry;
-use crate::util::v3::{self, V3};
+
 use crate::util::{Dict, Val, ValExt};
 
 /// 読み込みの失敗（MOD・定義のエラーの一覧。1 つでもあればワールドを始めない）
@@ -212,67 +212,6 @@ impl World {
             w.message(&format!("必要な MOD を足しました: {}", names.join("、")));
         }
         Ok(w)
-    }
-
-    /// 中身の無いワールドを作る（惑星＋月＋小惑星、クリエイティブ、MOD 無し）。
-    /// 要る：新しいワールドの作り方の本体は newworld（スクリプトの担当。MOD の world の設定も使う）
-    pub fn create_empty(dir: &Path, name: &str) -> Result<(), String> {
-        std::fs::create_dir_all(dir.join("scripts")).map_err(|e| e.to_string())?;
-        let mut s = default_settings();
-        s.insert("name".into(), Val::from(name));
-        s.insert("format".into(), Val::from(crate::core::savefmt::FORMAT));
-        s.insert("planets".into(), Val::Array(super::default_bodies("terra", true, true)));
-        s.insert("starter_sample".into(), Val::Bool(true));
-        write_json(&dir.join("world.json"), &Val::Object(s))?;
-        write_json(&dir.join("mods.json"), &serde_json::json!({"enabled": []}))
-    }
-
-    /// scripts/README.txt を今の版の説明に合わせる（古いワールドに古い説明が残らないように）
-    pub fn refresh_script_readme(&self) {
-        let text = content::SCRIPT_README;
-        if text.is_empty() {
-            return;
-        }
-        let p = self.dir.join("scripts").join("README.txt");
-        if !p.parent().map_or(false, |d| d.is_dir()) {
-            return;
-        }
-        if std::fs::read_to_string(&p).ok().as_deref() != Some(text) {
-            if let Err(e) = std::fs::write(&p, text) {
-                log::warn!(target: "world", "README.txt を更新できません: {e}");
-            }
-        }
-    }
-
-    /// 新しく始めたクリエイティブ：出現地点のそばに見本の「はじめのロケット」を置く
-    pub fn place_starter_sample(&mut self) {
-        let bp = crate::util::paths::sauce().join("blueprints").join("starter_rocket.alp.json");
-        if !bp.exists() {
-            return;
-        }
-        let data = match objio::import_construct(&self.registry, &bp, None, None, None, 200_000) {
-            Ok(d) => d,
-            Err(e) => {
-                log::error!(target: "world", "見本のロケットを置けません: {e}");
-                return;
-            }
-        };
-        let ppos = self.player().pos;
-        let pl = self.nearest_planet(ppos);
-        let up = pl.map_or([0.0, 1.0, 0.0], |i| self.planets[i].up(ppos));
-        let mut side = v3::cross(up, [0.0, 0.0, 1.0]);
-        if v3::norm(side) < 1e-6 {
-            side = v3::cross(up, [1.0, 0.0, 0.0]);
-        }
-        let side = v3::unit(side);
-        let mut pos: V3 = [ppos[0] + side[0] * 4.0, ppos[1] + side[1] * 4.0, ppos[2] + side[2] * 4.0 + 3.0];
-        if let Some(i) = pl {
-            let d = self.planets[i].sdf(&[pos])[0];
-            pos = v3::add(v3::madd(pos, up, -d), v3::scl(up, 0.3));
-        }
-        if self.place_import(data, Some(pos), None).is_some() {
-            self.message("見本の「はじめのロケット」を置きました。座って Space で点火（F8 の設計図にもあります）");
-        }
     }
 }
 

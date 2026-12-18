@@ -1,6 +1,6 @@
 //! ワールド：ジェットパック・触る（E）・OBJ の書き出しと読み込み。担当：ワールド。
 
-use super::pending::objio::{self, ImportData, Voxel};
+use crate::core::objio::{self, ImportData, Voxel};
 use super::World;
 use crate::core::construct::{DevIn, VoxelIn};
 use crate::core::hooks::{Cost, Hit, Item};

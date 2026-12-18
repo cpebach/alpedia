@@ -10,7 +10,6 @@
 
 use crate::core::construct::{Construct, DIR_NAMES};
 use crate::core::world::World;
-use crate::script::needs;
 use crate::util::v3::{self, M3, V3};
 use crate::util::val::{num, truthy, v3_val};
 use crate::util::{Dict, Val, ValExt};
@@ -162,17 +161,24 @@ impl Port {
         }
         let c = self.con(w)?;
         let use_part = self.frame.filter(|&k| !c.rotors.is_empty() && k < c.n());
-        let (rot, _) = match use_part {
-            Some(k) => needs::rigid_fit(c, Some(&needs::part_of(c, k))),
-            None => needs::rigid_fit(c, None),
+        // rigid_fit の R は列がローカルの軸。Pose は行がローカルの軸なので転置する（元の pose の R.T）
+        let (rf, _) = match use_part {
+            Some(k) => {
+                let part: Vec<usize> = {
+                    let lab = c.art_groups();
+                    (0..c.n()).filter(|&i| lab[i] == lab[k]).collect()
+                };
+                c.rigid_fit(Some(&part))
+            }
+            None => c.rigid_fit(None),
         };
-        let p = Pose { com: needs::center_of_mass(c), rot, vel: needs::velocity(c), ang_vel: needs::angular_velocity(c) };
+        let p = Pose { com: c.center_of_mass(), rot: v3::transpose(&rf), vel: c.velocity(), ang_vel: c.angular_velocity() };
         self.pose_cache = Some(p);
         Ok(p)
     }
 
     pub fn mass(&self, w: &World) -> PR<f64> {
-        Ok(needs::total_mass(self.con(w)?))
+        Ok(self.con(w)?.total_mass())
     }
 
     /// {"production", "demand", "stored", "capacity", "ratio"}
@@ -186,19 +192,21 @@ impl Port {
     }
 
     pub fn storage(&self, w: &World) -> PR<Dict> {
-        Ok(needs::storage_total(self.con(w)?))
+        Ok(crate::core::devices::dev_storage_total(self.con(w)?).into_iter().map(|(k, v)| (k, num(v))).collect())
     }
 
     /// [{"cells", "pressure_kpa"}]
-    pub fn cavities(&self, w: &World) -> PR<Vec<Val>> {
-        Ok(needs::cavity_report(self.con(w)?).into_iter()
-            .map(|c| serde_json::json!({"cells": c.cells, "pressure_kpa": num(c.pressure_kpa)})).collect())
+    pub fn cavities(&self, w: &mut World) -> PR<Vec<Val>> {
+        Ok(crate::core::devices::dev_cavity_report(self.con_mut(w)?).into_iter()
+            .map(|(_, cells, kpa)| serde_json::json!({"cells": cells, "pressure_kpa": num(kpa)})).collect())
     }
 
     /// 操縦席に座っている間に押されているキー（座っていなければ空）
     pub fn input_keys(&self, w: &World) -> PR<Vec<String>> {
         self.con(w)?;
-        Ok(needs::keys_for(w, &self.cid))
+        let mut ks: Vec<String> = w.keys_for(&self.cid).into_iter().collect();
+        ks.sort();
+        Ok(ks)
     }
 
     /// この構築物の操縦席に誰かが座っているか
@@ -212,13 +220,13 @@ impl Port {
     // ------------------------------------------------------------------
     fn planet_index(&mut self, w: &World) -> PR<Option<usize>> {
         let p = self.pose(w)?.com;
-        Ok(needs::nearest_planet(w, p))
+        Ok(w.nearest_planet(p))
     }
 
     pub fn up(&mut self, w: &World) -> PR<V3> {
         let p = self.pose(w)?.com;
         Ok(match self.planet_index(w)? {
-            Some(k) => needs::planet_up(&w.planets[k], p),
+            Some(k) => w.planets[k].up(p),
             None => [0.0, 1.0, 0.0],
         })
     }
@@ -226,7 +234,7 @@ impl Port {
     pub fn altitude(&mut self, w: &World) -> PR<f64> {
         let p = self.pose(w)?.com;
         Ok(match self.planet_index(w)? {
-            Some(k) => needs::planet_sdf(&w.planets[k], p),
+            Some(k) => w.planets[k].sdf(&[p])[0],
             None => f64::INFINITY,
         })
     }
@@ -234,7 +242,7 @@ impl Port {
     /// 重心の場所の重力加速度（すべての天体の分を足したもの）m/s²
     pub fn gravity(&mut self, w: &World) -> PR<V3> {
         let p = self.pose(w)?.com;
-        Ok(needs::gravity(w, p))
+        Ok(w.gravity(p))
     }
 
     /// {"name", "center", "radius", "mu", "surface_gravity"}（惑星が無ければ None）
@@ -253,7 +261,7 @@ impl Port {
 
     pub fn orbit(&mut self, w: &World) -> PR<Val> {
         let p = self.pose(w)?;
-        Ok(needs::orbit_info(w, p.com, p.vel))
+        Ok(w.orbit_info(p.com, p.vel).map_or(Val::Null, |o| o.to_val()))
     }
 
     // ------------------------------------------------------------------
@@ -313,7 +321,7 @@ impl Port {
         };
         let t = Self::dev_type(c, i).map(String::from);
         if let Some(t) = &t {
-            if !needs::devstate_field_names(t).contains(&key) {
+            if !crate::core::devstate::fields(t).iter().any(|f| f.name == key) {
                 return Ok(()); // その機器には無い項目（例：推進機の enabled）：何もしない
             }
         }
@@ -327,7 +335,7 @@ impl Port {
         }
         if key == "open" && t.as_deref() == Some("door") {
             // 扉：となりの扉ごと開け閉めして、形・気密を作り直す（A-14）
-            needs::door_set(c, i, v.as_f64().unwrap_or(0.0) > 0.5);
+            crate::core::devices::door_set(c, i, v.as_f64().unwrap_or(0.0) > 0.5);
             return Ok(());
         }
         st.insert(key.into(), v);
@@ -358,7 +366,7 @@ impl Port {
     pub fn device_offset(&mut self, w: &World, i: i64) -> PR<V3> {
         let i = Self::check_dev(self.con(w)?, i)?;
         let pose = self.pose(w)?;
-        let p = needs::voxel_center(self.con(w)?, i);
+        let p = self.con(w)?.voxel_center(i);
         Ok(pose.to_local(v3::sub(p, pose.com)))
     }
 
@@ -406,72 +414,76 @@ impl Port {
         if Self::dev_type(c, i) != Some("actuator") {
             return perr(format!("{} はアクチュエーターではありません", c.devs[i].as_ref().unwrap().name));
         }
-        let params = c.dev_def(i).and_then(|d| d.get("params")).cloned();
-        needs::devstate_fill("actuator", params.as_ref(), &mut c.devs[i].as_mut().unwrap().state);
+        let params = c.dev_def(i).map(|d| crate::core::devices::params_of(d).clone()).unwrap_or(Val::Object(Dict::new()));
+        crate::core::devstate::fill("actuator", &params, &mut c.devs[i].as_mut().unwrap().state);
         Ok(i)
     }
 
     fn can(&self, w: &World, i: usize, action: &str) -> PR<()> {
-        needs::act_check_action(self.con(w)?, i, action).map_err(PortFail::Port)
+        crate::core::actuator::act_check_action(self.con(w)?, i, action).map_err(PortFail::Port)
     }
 
     pub fn act_can(&self, w: &World, i: i64, action: &str) -> PR<bool> {
         let c = self.con(w)?;
         let i = Self::check_dev(c, i)?;
-        Ok(Self::dev_type(c, i) == Some("actuator") && needs::act_actions_for(needs::act_motion(c, i)).contains(&action))
+        Ok(Self::dev_type(c, i) == Some("actuator") && crate::core::actuator::actions_for(crate::core::actuator::motion(c.devs[i].as_ref(), Some(&c.reg))).contains(&action))
     }
 
     pub fn act_motion(&self, w: &mut World, i: i64) -> PR<&'static str> {
         let i = self.act_dev(w, i)?;
-        Ok(needs::act_motion(self.con(w)?, i))
+        let c = self.con(w)?;
+        Ok(crate::core::actuator::motion(c.devs[i].as_ref(), Some(&c.reg)))
     }
 
     pub fn act_rotate(&self, w: &mut World, i: i64, angle: f64, speed: Option<f64>, absolute: bool) -> PR<()> {
         let i = self.act_dev(w, i)?;
         self.can(w, i, "rotate")?;
-        needs::act_cmd_rotate(self.con_mut(w)?, i, angle, speed, absolute).map_err(PortFail::Value)
+        crate::core::actuator::act_cmd_rotate(self.con_mut(w)?, i, angle, speed, absolute);
+        Ok(())
     }
 
     pub fn act_extend(&self, w: &mut World, i: i64, amount: f64, speed: Option<f64>, absolute: bool) -> PR<()> {
         let i = self.act_dev(w, i)?;
         self.can(w, i, "extend")?;
-        needs::act_cmd_extend(self.con_mut(w)?, i, amount, speed, absolute).map_err(PortFail::Value)
+        crate::core::actuator::act_cmd_extend(self.con_mut(w)?, i, Some(amount), speed, absolute);
+        Ok(())
     }
 
     pub fn act_retract(&self, w: &mut World, i: i64, amount: f64, speed: Option<f64>) -> PR<()> {
         let i = self.act_dev(w, i)?;
         self.can(w, i, "retract")?;
-        needs::act_cmd_extend(self.con_mut(w)?, i, -amount, speed, false).map_err(PortFail::Value)
+        crate::core::actuator::act_cmd_retract(self.con_mut(w)?, i, amount, speed);
+        Ok(())
     }
 
     pub fn act_detach(&self, w: &mut World, i: i64) -> PR<bool> {
         let i = self.act_dev(w, i)?;
-        needs::actuator_detach(w, &self.cid, i).map_err(PortFail::Value)
+        Ok(w.actuator_detach(&self.cid, i))
     }
 
     pub fn act_attach(&self, w: &mut World, i: i64) -> PR<String> {
         let i = self.act_dev(w, i)?;
-        needs::actuator_attach(w, &self.cid, i).map_err(PortFail::Value)
+        Ok(crate::core::actuator::act_cmd_attach(w, &self.cid, i))
     }
 
     pub fn act_execute(&self, w: &mut World, i: i64) -> PR<String> {
         let i = self.act_dev(w, i)?;
-        needs::actuator_execute(w, &self.cid, i).map_err(PortFail::Value)
+        Ok(crate::core::actuator::act_execute_preset(w, &self.cid, i))
     }
 
     pub fn act_attached(&self, w: &mut World, i: i64) -> PR<bool> {
         let i = self.act_dev(w, i)?;
-        Ok(needs::act_is_attached(self.con(w)?, i))
+        Ok(crate::core::actuator::is_attached(self.con(w)?, i))
     }
 
     pub fn act_output_angle(&self, w: &mut World, i: i64) -> PR<f64> {
         let i = self.act_dev(w, i)?;
-        Ok(needs::act_output_angle(w, self.con(w)?, i))
+        Ok(crate::core::actuator::act_output_angle(self.con(w)?, i, Some(w)))
     }
 
     pub fn act_busy(&self, w: &mut World, i: i64) -> PR<bool> {
         let i = self.act_dev(w, i)?;
-        Ok(needs::act_busy(&self.con(w)?.devs[i].as_ref().unwrap().state))
+        Ok(crate::core::actuator::act_busy(&self.con(w)?.devs[i].as_ref().unwrap().state))
     }
 
     // ------------------------------------------------------------------
@@ -479,26 +491,36 @@ impl Port {
     // ------------------------------------------------------------------
     /// (届く距離, 位置) か None
     pub fn antenna(&self, w: &World) -> PR<Option<(f64, V3)>> {
-        Ok(needs::radio_antenna(w, self.con(w)?))
+        Ok(crate::core::radio::antenna(self.con(w)?))
     }
 
     pub fn radio_send(&self, w: &mut World, channel: &str, data: Val) -> PR<Val> {
         self.con(w)?;
-        needs::radio_send(w, &self.cid, channel, data).map_err(PortFail::Radio)
+        let World { constructs, radio, time, .. } = w;
+        let c = &constructs[&self.cid];
+        radio.send(c, *time, channel, &data).map(Val::from).map_err(PortFail::Radio)
     }
 
     pub fn radio_receive(&self, w: &mut World, comp_i: i64, channel: &str) -> PR<Vec<Val>> {
         let i = Self::check_computer(self.con(w)?, comp_i)?;
-        needs::radio_receive(w, &self.cid, i, channel).map_err(PortFail::Radio)
+        // コンピューターの状態は受信の位置を覚えるので、いったん取り出して渡す
+        let mut st = std::mem::take(&mut self.con_mut(w)?.devs[i].as_mut().unwrap().state);
+        let r = {
+            let World { constructs, radio, time, .. } = &mut *w;
+            radio.receive(&constructs[&self.cid], *time, &mut st, channel)
+        };
+        self.con_mut(w)?.devs[i].as_mut().unwrap().state = st;
+        r.map_err(PortFail::Radio)
     }
 
-    pub fn radio_latest(&self, w: &World, channel: &str, default: Val, max_age: f64) -> PR<Val> {
+    pub fn radio_latest(&self, w: &mut World, channel: &str, default: Val, max_age: f64) -> PR<Val> {
         self.con(w)?;
-        needs::radio_latest(w, &self.cid, channel, default, max_age).map_err(PortFail::Radio)
+        let World { constructs, radio, time, .. } = w;
+        radio.latest(&constructs[&self.cid], *time, channel, default, max_age).map_err(PortFail::Radio)
     }
 
     // ------------------------------------------------------------------
     pub fn message(&self, w: &mut World, text: &str) {
-        needs::message(w, text);
+        w.message(text);
     }
 }

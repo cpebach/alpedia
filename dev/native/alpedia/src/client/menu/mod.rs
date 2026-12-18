@@ -108,8 +108,7 @@ pub trait Joiner {
 pub trait MenuHost {
     /// 新しいワールドを作る（選んだ MOD に依存する MOD も入れる。ワールドの形を決める MOD があればその形で）
     fn create_world(&mut self, name: &str, patch: &Val, mods: &[String], planet: &str) -> Result<(), String> {
-        // 要る：core::newworld::create_world(name, mods, patch, planet)（担当：スクリプト）
-        Err("新しいワールドを作る仕組みがまだありません".into())
+        crate::core::newworld::create_world(name, mods, patch.as_object(), planet).map(|_| ())
     }
     /// LAN の公開を探す係（無ければ None）
     fn lan_browser(&mut self) -> Option<Box<dyn LanBrowser>> {

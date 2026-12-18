@@ -93,14 +93,9 @@ pub fn world_mode_text(w: &WorldInfo) -> String {
     format!("{mode}  /  構築物 {}", w.constructs)
 }
 
-/// ワールド設定の既定値（world.json に無い項目）。
-// 要る：World の DEFAULT_SETTINGS（担当：ワールド）。できたらそちらを使う
+/// ワールド設定の既定値（world.json に無い項目。`core::world::default_settings`）
 pub fn default_world_settings() -> Val {
-    serde_json::json!({
-        "mode": "creative", "voxel_size": 0.5, "gravity_scale": 1.0, "full_rigid": true,
-        "cleanup": {"enabled": true, "distance": 1500.0, "seconds": 60.0, "max_vertices": 400},
-        "planets": []
-    })
+    Val::Object(crate::core::world::default_settings())
 }
 
 /// (設定, MOD)

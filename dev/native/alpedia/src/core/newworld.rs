@@ -14,8 +14,7 @@ use crate::core::modmeta;
 use crate::core::objio::Voxel;
 use crate::core::world::World;
 use crate::script::blocks;
-use crate::script::needs;
-use crate::util::v3::{self, M3, V3};
+use crate::util::v3;
 use crate::util::val::{merge, read_json};
 use crate::util::{paths, Dict, Val};
 
@@ -36,11 +35,11 @@ fn write(p: &std::path::Path, s: &str) -> Result<(), String> {
 
 /// world.json の中身を作る（ファイルには書かない）。mods は依存を足した後の物
 pub fn world_settings(name: &str, mods: &[String], settings_patch: Option<&Dict>, planet: &str) -> Dict {
-    let ds = needs::default_settings();
+    let ds = crate::core::world::default_settings();
     let mut s = ds.clone();
     s.insert("name".into(), Val::from(name));
-    s.insert("format".into(), Val::from(needs::save_format()));
-    s.insert("planets".into(), needs::default_bodies(planet, true, true));
+    s.insert("format".into(), Val::from(crate::core::savefmt::FORMAT));
+    s.insert("planets".into(), Val::Array(crate::core::world::default_bodies(planet, true, true)));
     let mut patch = settings_patch.cloned().unwrap_or_default();
     if let Some((pre_id, preset)) = modmeta::world_preset(mods, None) {
         log::info!(target: "newworld", "MOD '{pre_id}' のワールドの形で作ります");
@@ -52,7 +51,7 @@ pub fn world_settings(name: &str, mods: &[String], settings_patch: Option<&Dict>
                 let main = preset.get("main").and_then(|m| m.as_str()).unwrap_or("terra");
                 let moon = preset.get("moon").map_or(true, crate::util::val::truthy);
                 let ast = preset.get("asteroids").map_or(true, crate::util::val::truthy);
-                let mut b = needs::default_bodies(main, moon, ast);
+                let mut b = Val::Array(crate::core::world::default_bodies(main, moon, ast));
                 if let Some(mo @ Val::Object(_)) = preset.get("main_override") {
                     if let Some(Val::Object(first)) = b.get_mut(0) {
                         first.insert("override".into(), mo.clone());
@@ -172,8 +171,8 @@ impl World {
         let r: Result<(), String> = (|| {
             let data = crate::core::objio::import_construct(&self.registry, &bp, None, None, None, 200000)?;
             let ppos = self.player().pos;
-            let pl = needs::nearest_planet(self, ppos);
-            let up = pl.map_or([0.0, 1.0, 0.0], |k| needs::planet_up(&self.planets[k], ppos));
+            let pl = self.nearest_planet(ppos);
+            let up = pl.map_or([0.0, 1.0, 0.0], |k| self.planets[k].up(ppos));
             let mut side = v3::cross(up, [0.0, 0.0, 1.0]);
             if v3::norm(side) < 1e-6 {
                 side = v3::cross(up, [1.0, 0.0, 0.0]);
@@ -181,13 +180,13 @@ impl World {
             let side = v3::unit(side);
             let mut pos = [ppos[0] + side[0] * 4.0, ppos[1] + side[1] * 4.0, ppos[2] + side[2] * 4.0 + 3.0];
             if let Some(k) = pl {
-                let d = needs::planet_sdf(&self.planets[k], pos);
+                let d = self.planets[k].sdf(&[pos])[0];
                 for a in 0..3 {
                     pos[a] = pos[a] - up[a] * d + up[a] * 0.3;
                 }
             }
-            if needs::place_import(self, &data, pos).is_some() {
-                needs::message(self, "見本の「はじめのロケット」を置きました。座って Space で点火（F8 の設計図にもあります）");
+            if self.place_import(data, Some(pos), None).is_some() {
+                self.message("見本の「はじめのロケット」を置きました。座って Space で点火（F8 の設計図にもあります）");
             }
             Ok(())
         })();
@@ -197,13 +196,6 @@ impl World {
     }
 }
 
-/// 上方向 up に立てた回転（行がローカル x, y, z 軸の世界の向き）
-pub fn rot_for(up: V3) -> M3 {
-    let u = v3::unit(up);
-    let f = v3::unit(v3::cross([1.0, 0.0, 0.0], u));
-    let r = v3::cross(u, f);
-    [r, u, f]
-}
 
 // ---------------------------------------------------------------- 棒の姿勢制御（揺れる台の上の棒）
 
@@ -354,7 +346,7 @@ mod tests {
         assert_eq!(drone_remote_voxels().len(), 9 + 5);
         let rod = rod_apparatus("課題", "kadai.blocks.json", "kadai.py");
         assert!(rod.iter().any(|v| v.dev.as_ref().map_or(false, |d| d["name"] == "姿勢モーター")));
-        let r = rot_for([0.0, 2.0, 0.0]);
+        let r = crate::core::world::edit::rot_for([0.0, 2.0, 0.0]);
         assert!((r[1][1] - 1.0).abs() < 1e-12);
         // お手本のプログラムは Python にできて、姿勢モーターを回す
         let py = blocks::to_python(&rod_solution_program(), "otehon.blocks.json").unwrap();
