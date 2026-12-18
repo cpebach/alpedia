@@ -51,12 +51,16 @@ fn run_headless(name: &str, new: bool, steps: i64, cfg: serde_json::Value) -> Re
     }
     let el = t0.elapsed().as_secs_f64();
     log::info!(target: "headless", "{steps} ステップ {el:.2} 秒（1ステップ {:.1} ms）", el / steps.max(1) as f64 * 1000.0);
+    // 元と同じ：構築物ごとに (名前, ボクセルの数, 速さ, 重心)
+    for c in w.constructs.values() {
+        let v = c.velocity();
+        let com = c.center_of_mass();
+        let r1 = |x: f64| (x * 10.0).round_ties_even() / 10.0;
+        log::info!(target: "headless", "  {}: ボクセル {}, 速度 {:.2} m/s, 位置 [{:?}, {:?}, {:?}]", c.name, c.n(), alpedia::util::v3::norm(v),
+            r1(com[0]), r1(com[1]), r1(com[2]));
+    }
     let p = w.local_player();
     log::info!(target: "headless", "  プレイヤー: 位置 [{:.1}, {:.1}, {:.1}] 地面 {}", p.pos[0], p.pos[1], p.pos[2], p.on_ground);
-    for (t, m) in &w.msgs {
-        let _ = t;
-        log::info!(target: "headless", "  メッセージ: {m}");
-    }
     Ok(())
 }
 
