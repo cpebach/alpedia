@@ -9,6 +9,7 @@
 //! - [`sound`]：BGM（mods/bgm）と効果音（sauce/sounds）。ゲームで 1 つの係を `sound::with` などで使う。
 //! - [`menu`]：起動時のメニュー（ワールドの一覧・作成・設定・MOD・マルチプレイ）。
 //! - [`app`]：窓を開いてメニュー ⇄ 遊ぶ画面（[`app::GameScene`]）を回す。[`run`] で始める。
+pub mod addon;
 pub mod app;
 pub mod gfx;
 pub mod icons;

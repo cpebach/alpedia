@@ -64,3 +64,19 @@
 
 自分の worktree のブランチにコミット（日本語のメッセージ。最後の行に `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`）。
 報告：作った公開の関数・型（短く）、元から変えた所・直した不具合、ほかの担当に要る物、テストの結果、ブランチ名とコミット。
+
+## 第 3 波（画面・通信・MOD）
+
+- 遊ぶ画面の中身は `client::addon::PlayCtx`、遊ぶ画面の重なりは `Ui<PlayCtx>`。MOD の画面側は `client::addon::ClientAddon`
+  （元の addon_hooks.ClientAddon と同じ口）。MOD は `src/mods/<id>/` に置き、`src/mods/mod.rs` の `ENTRIES` に 1 行足す。
+- MOD のデータ（`dev/mods/<id>/` の mod.json・defs・textures・movies など）はそのまま。消すのはプログラム（`code/*.py`）だけ。
+- ursina・panda のまね（Entity・Text・Button・NodePath）は作らない。HUD は `client::ui::Overlay`、画面は `Screen<PlayCtx>`、
+  3D の物は `client::gfx`（節点・メッシュ）。
+
+| 担当 | 自分のファイル | 元 |
+|---|---|---|
+| 遊ぶ画面 | `client/play/*`（新しく作る）・`client/addon.rs` の欄の追加 | `game/viewer.rs`・`client_play.rs`・`render.rs`・`scenery_view.rs`・`client_misc.rs`・`screens*.rs`・`panels.rs`・`camera_mode.rs`・`touch_ui.rs`・`import_ui.rs`・`block_editor.rs`・`script_panel.rs`・`ursina*.rs`（の使われ方）・`main/client/*.py`・`main/client_rs/*.py` |
+| 通信 | `net/game.rs`・`net/sync.rs`（新しく作る） | `game/netgame.rs`・`netsync.rs`・`main/net*.py` |
+| MOD（街・軌道都市） | `mods/city/*`・`mods/megalopolis/*` | `dev/mods/city/code`・`dev/mods/megalopolis/code` |
+| MOD（物語） | `mods/story/*`・動画の再生 | `dev/mods/story/code` |
+| MOD（小さい物） | `mods/{amatsu,lunaport,scenario_blocks,soredemo_cast,cute_motions,earth,skinmodel}/*` | 同じ名前の `dev/mods/*/code` |
