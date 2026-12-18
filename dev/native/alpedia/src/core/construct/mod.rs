@@ -149,6 +149,8 @@ pub struct ExtEvent {
     /// 力積（N·s）と、当たった点（世界座標）
     pub impulses: Vec<V3>,
     pub points: Vec<V3>,
+    /// 建物の損傷：部分の番号 → いちばん強く当たった速さ（m/s。元の ext_events の best）
+    pub best: BTreeMap<i64, f64>,
 }
 
 /// アクチュエーターの出力面の結合（回る関節として扱う）
