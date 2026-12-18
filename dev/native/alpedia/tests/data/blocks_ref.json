@@ -1,0 +1,3037 @@
+[
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "cmp",
+        "op": ">",
+        "a": {
+         "type": "sensor",
+         "name": "altitude"
+        },
+        "b": {
+         "type": "num",
+         "v": 10
+        }
+       },
+       "body": []
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if (api.altitude > 10):\n        pass\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if_else",
+       "cond": {
+        "type": "key",
+        "key": "space"
+       },
+       "body": [],
+       "else": []
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if ('space' in keys):\n        pass\n    else:\n        pass\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "repeat",
+       "n": {
+        "type": "num",
+        "v": 3
+       },
+       "body": []
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for _i in range(max(0, int(3))):\n        pass\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "wait",
+       "n": {
+        "type": "num",
+        "v": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    sq = m.setdefault('_sq0', {'i': 0, 't': api.time, 'c': {}})\n    for _g in range(200):\n        _s = sq['i']\n        if _s == 0:\n            if api.time - sq['t'] < 1: break\n            sq['i'] = 1; sq['t'] = api.time; continue\n        sq['i'] = 0; sq['t'] = api.time\n        break\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "wait_until",
+       "cond": {
+        "type": "cmp",
+        "op": ">",
+        "a": {
+         "type": "sensor",
+         "name": "timer"
+        },
+        "b": {
+         "type": "num",
+         "v": 3
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    sq = m.setdefault('_sq0', {'i': 0, 't': api.time, 'c': {}})\n    for _g in range(200):\n        _s = sq['i']\n        if _s == 0:\n            if not (((api.time - m['_timer']) > 3)): break\n            sq['i'] = 1; sq['t'] = api.time; continue\n        sq['i'] = 0; sq['t'] = api.time\n        break\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "reset_timer"
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    m['_timer'] = api.time\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "stop"
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    api.stop()\n    return\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "ignite",
+       "dev": "*"
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'thruster'):\n        d.ignite()\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "valve_flow",
+       "dev": "*",
+       "value": {
+        "type": "num",
+        "v": 0.5
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'valve'):\n        d.open = max(0.0, min(1.0, 0.5))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "valve",
+       "dev": "*",
+       "state": "開く"
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'valve'):\n        d.open = True\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "enable",
+       "dev": "*",
+       "state": "ON"
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in api.devices():\n        d.enabled = True\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "act_rotate",
+       "dev": "*",
+       "angle": {
+        "type": "num",
+        "v": 90
+       },
+       "speed": {
+        "type": "num",
+        "v": 45
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'actuator'):\n        if d.can('rotate'):\n            d.rotate(90, speed=45)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "act_rotate_to",
+       "dev": "*",
+       "angle": {
+        "type": "num",
+        "v": 0
+       },
+       "speed": {
+        "type": "num",
+        "v": 45
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'actuator'):\n        if d.can('rotate'):\n            d.rotate_to(0, speed=45)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "act_extend",
+       "dev": "*",
+       "amount": {
+        "type": "num",
+        "v": 1.0
+       },
+       "speed": {
+        "type": "num",
+        "v": 0.5
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'actuator'):\n        if d.can('extend'):\n            d.extend(1, speed=0.5)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "act_retract",
+       "dev": "*",
+       "amount": {
+        "type": "num",
+        "v": 1.0
+       },
+       "speed": {
+        "type": "num",
+        "v": 0.5
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'actuator'):\n        if d.can('retract'):\n            d.retract(1, speed=0.5)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "act_detach",
+       "dev": "*"
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'actuator'):\n        d.detach()\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "act_attach",
+       "dev": "*"
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'actuator'):\n        d.attach()\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "act_execute",
+       "dev": "*"
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    for d in _devs(api, '*', 'actuator'):\n        d.execute()\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "display",
+       "text": {
+        "type": "text",
+        "v": "Hello"
+       },
+       "width": {
+        "type": "num",
+        "v": 1.0
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    api.display(str('Hello'), width=1)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "clear_display"
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    api.clear_display()\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "text",
+        "v": "Hello"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_var",
+       "var": "x",
+       "value": {
+        "type": "num",
+        "v": 0
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['x'] = 0\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "change_var",
+       "var": "x",
+       "value": {
+        "type": "num",
+        "v": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['x'] = _num(v.get('x', 0)) + 1\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "radio_send",
+       "ch": {
+        "type": "text",
+        "v": "ch1"
+       },
+       "value": {
+        "type": "num",
+        "v": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    api.send(str('ch1'), 1)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vsensor",
+        "name": "velocity"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _V(api.velocity)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "show_vec",
+       "value": {
+        "type": "vsensor",
+        "name": "velocity"
+       },
+       "color": "黄",
+       "scale": {
+        "type": "num",
+        "v": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    api.show_arrow(_V(api.velocity), color=(1.0, 0.85, 0.15), scale=1)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_start",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "text",
+        "v": "Hello"
+       }
+      },
+      {
+       "type": "wait",
+       "n": {
+        "type": "num",
+        "v": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- 起動したとき ---\n    sq = m.setdefault('_sq0', {'i': 0, 't': api.time, 'c': {}})\n    for _g in range(200):\n        _s = sq['i']\n        if _s == 0:\n            print('Hello')\n            sq['i'] = 1; sq['t'] = api.time; continue\n        if _s == 1:\n            if api.time - sq['t'] < 1: break\n            sq['i'] = 2; sq['t'] = api.time; continue\n        break\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "text",
+        "v": "Hello"
+       }
+      },
+      {
+       "type": "wait",
+       "n": {
+        "type": "num",
+        "v": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    sq = m.setdefault('_sq0', {'i': 0, 't': api.time, 'c': {}})\n    for _g in range(200):\n        _s = sq['i']\n        if _s == 0:\n            print('Hello')\n            sq['i'] = 1; sq['t'] = api.time; continue\n        if _s == 1:\n            if api.time - sq['t'] < 1: break\n            sq['i'] = 2; sq['t'] = api.time; continue\n        sq['i'] = 0; sq['t'] = api.time\n        break\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_key",
+     "key": "space",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "text",
+        "v": "Hello"
+       }
+      },
+      {
+       "type": "wait",
+       "n": {
+        "type": "num",
+        "v": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- キー space を押している間 ---\n    if 'space' in keys:\n        sq = m.setdefault('_sq0', {'i': 0, 't': api.time, 'c': {}})\n        for _g in range(200):\n            _s = sq['i']\n            if _s == 0:\n                print('Hello')\n                sq['i'] = 1; sq['t'] = api.time; continue\n            if _s == 1:\n                if api.time - sq['t'] < 1: break\n                sq['i'] = 2; sq['t'] = api.time; continue\n            break\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_key_down",
+     "key": "x",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "text",
+        "v": "Hello"
+       }
+      },
+      {
+       "type": "wait",
+       "n": {
+        "type": "num",
+        "v": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- キー x を押したとき ---\n    if '_sq0' not in m:\n        m['_sq0'] = {'i': 2, 't': api.time, 'c': {}}\n    if 'x' in keys and 'x' not in prev and m['_sq0']['i'] >= 2:\n        m['_sq0']['i'] = 0\n        m['_sq0']['t'] = api.time\n    sq = m.setdefault('_sq0', {'i': 0, 't': api.time, 'c': {}})\n    for _g in range(200):\n        _s = sq['i']\n        if _s == 0:\n            print('Hello')\n            sq['i'] = 1; sq['t'] = api.time; continue\n        if _s == 1:\n            if api.time - sq['t'] < 1: break\n            sq['i'] = 2; sq['t'] = api.time; continue\n        break\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_when",
+     "cond": {
+      "type": "cmp",
+      "op": ">",
+      "a": {
+       "type": "sensor",
+       "name": "altitude"
+      },
+      "b": {
+       "type": "num",
+       "v": 10
+      }
+     },
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "text",
+        "v": "Hello"
+       }
+      },
+      {
+       "type": "wait",
+       "n": {
+        "type": "num",
+        "v": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- 〈高度 > 10〉 になったとき ---\n    _c = (api.altitude > 10)\n    if '_sq0' not in m:\n        m['_sq0'] = {'i': 2, 't': api.time, 'c': {}}\n    if _c and not m.get('_w0') and m['_sq0']['i'] >= 2:\n        m['_sq0']['i'] = 0\n        m['_sq0']['t'] = api.time\n    m['_w0'] = bool(_c)\n    sq = m.setdefault('_sq0', {'i': 0, 't': api.time, 'c': {}})\n    for _g in range(200):\n        _s = sq['i']\n        if _s == 0:\n            print('Hello')\n            sq['i'] = 1; sq['t'] = api.time; continue\n        if _s == 1:\n            if api.time - sq['t'] < 1: break\n            sq['i'] = 2; sq['t'] = api.time; continue\n        break\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "op",
+        "op": "+",
+        "a": {
+         "type": "num",
+         "v": 0
+        },
+        "b": {
+         "type": "num",
+         "v": 1
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print((0 + 1))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "op",
+        "op": "-",
+        "a": {
+         "type": "num",
+         "v": 0
+        },
+        "b": {
+         "type": "num",
+         "v": 1
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print((0 - 1))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "op",
+        "op": "×",
+        "a": {
+         "type": "num",
+         "v": 1
+        },
+        "b": {
+         "type": "num",
+         "v": 2
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print((1 * 2))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "op",
+        "op": "÷",
+        "a": {
+         "type": "num",
+         "v": 1
+        },
+        "b": {
+         "type": "num",
+         "v": 2
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_div(1, 2))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "op",
+        "op": "余り",
+        "a": {
+         "type": "num",
+         "v": 5
+        },
+        "b": {
+         "type": "num",
+         "v": 2
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_mod(5, 2))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "cmp",
+        "op": ">",
+        "a": {
+         "type": "num",
+         "v": 0
+        },
+        "b": {
+         "type": "num",
+         "v": 0
+        }
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if (0 > 0):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "cmp",
+        "op": "<",
+        "a": {
+         "type": "num",
+         "v": 0
+        },
+        "b": {
+         "type": "num",
+         "v": 0
+        }
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if (0 < 0):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "cmp",
+        "op": "=",
+        "a": {
+         "type": "num",
+         "v": 0
+        },
+        "b": {
+         "type": "num",
+         "v": 0
+        }
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if (0 == 0):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "logic",
+        "op": "and",
+        "a": {
+         "type": "bool",
+         "v": true
+        },
+        "b": {
+         "type": "bool",
+         "v": true
+        }
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if (True and True):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "logic",
+        "op": "or",
+        "a": {
+         "type": "bool",
+         "v": true
+        },
+        "b": {
+         "type": "bool",
+         "v": false
+        }
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if (True or False):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "not",
+        "a": {
+         "type": "bool",
+         "v": true
+        }
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if (not True):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "func",
+        "fn": "絶対値",
+        "a": {
+         "type": "num",
+         "v": -1
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(abs(-1))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "random",
+        "a": {
+         "type": "num",
+         "v": 1
+        },
+        "b": {
+         "type": "num",
+         "v": 10
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(random.uniform(1, 10))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "join",
+        "a": {
+         "type": "text",
+         "v": "高度 "
+        },
+        "b": {
+         "type": "sensor",
+         "name": "altitude"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print((_txt('高度 ') + _txt(api.altitude)))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "key",
+        "key": "space"
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if ('space' in keys):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "devval",
+        "dev": "*",
+        "prop": "角度"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_val(api, '*', 'angle'))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "devbool",
+        "dev": "*",
+        "prop": "動作中"
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if bool(_val(api, '*', 'busy')):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "radio_val",
+        "ch": {
+         "type": "text",
+         "v": "ch1"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_radio(api, 'ch1'))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "radio_has",
+        "ch": {
+         "type": "text",
+         "v": "ch1"
+        }
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if (api.latest(str('ch1')) is not None):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "radio_ok"
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if api.antenna:\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "func",
+        "fn": "マイナスなら0",
+        "a": {
+         "type": "num",
+         "v": -1
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_pos(-1))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "altitude"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.altitude)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "vspeed"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.vertical_speed)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "speed"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.speed)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "hspeed"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.orbit()['horizontal_speed'])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "tilt"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(math.degrees(math.acos(max(-1.0, min(1.0, api.up_local[1])))))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "time"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.time)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "timer"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print((api.time - m['_timer']))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "mass"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.mass)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "power"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.power['stored'])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "apoapsis"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.orbit()['apoapsis'])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "periapsis"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.orbit()['periapsis'])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "orbital_speed"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.orbit()['orbital_speed'])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "time_to_ap"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.orbit()['time_to_apoapsis'])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "pitch"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(math.degrees(math.atan2(-api.up_local[2], api.up_local[1])))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "roll"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(math.degrees(math.atan2(-api.up_local[0], api.up_local[1])))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "pitch_rate"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(math.degrees(api.angular_velocity_local[0]))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "roll_rate"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(-math.degrees(api.angular_velocity_local[2]))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "yaw_rate"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(math.degrees(api.angular_velocity_local[1]))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "fwd_speed"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.velocity_local[2])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "right_speed"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(api.velocity_local[0])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "sensor",
+        "name": "gravity"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_gravity(api))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "bsensor",
+        "name": "seated"
+       },
+       "body": [
+        {
+         "type": "print",
+         "text": {
+          "type": "text",
+          "v": "Hello"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    if bool(api.seated):\n        print('Hello')\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vsensor",
+        "name": "velocity"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _V(api.velocity)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vsensor",
+        "name": "gravity"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _V(api.gravity)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vsensor",
+        "name": "up"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _V(api.up)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vsensor",
+        "name": "ship_fwd"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _V(api.orientation()[2])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vsensor",
+        "name": "ship_right"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _V(api.orientation()[0])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vsensor",
+        "name": "ship_up"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _V(api.orientation()[1])\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vsensor",
+        "name": "to_planet"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _to_planet(api)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vsensor",
+        "name": "position"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _V(api.position)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vec",
+        "frame": "船から見た",
+        "x": {
+         "type": "num",
+         "v": 0
+        },
+        "y": {
+         "type": "num",
+         "v": 1
+        },
+        "z": {
+         "type": "num",
+         "v": 0
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _vship(api, 0, 1, 0)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vto",
+        "x": {
+         "type": "num",
+         "v": 0
+        },
+        "y": {
+         "type": "num",
+         "v": 0
+        },
+        "z": {
+         "type": "num",
+         "v": 0
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _vsub([0, 0, 0], _V(api.position))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vop",
+        "op": "+",
+        "a": {
+         "type": "vsensor",
+         "name": "velocity"
+        },
+        "b": {
+         "type": "vsensor",
+         "name": "gravity"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _vadd(_V(api.velocity), _V(api.gravity))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vop",
+        "op": "-",
+        "a": {
+         "type": "vsensor",
+         "name": "velocity"
+        },
+        "b": {
+         "type": "vsensor",
+         "name": "gravity"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _vsub(_V(api.velocity), _V(api.gravity))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vscale",
+        "op": "×",
+        "a": {
+         "type": "vsensor",
+         "name": "velocity"
+        },
+        "b": {
+         "type": "num",
+         "v": 2
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _vmul(_V(api.velocity), 2)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vnorm",
+        "a": {
+         "type": "vsensor",
+         "name": "velocity"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _vunit(_V(api.velocity))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vclamp",
+        "a": {
+         "type": "vsensor",
+         "name": "velocity"
+        },
+        "b": {
+         "type": "num",
+         "v": 5
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _vclamp(_V(api.velocity), 5)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vperp",
+        "a": {
+         "type": "vsensor",
+         "name": "velocity"
+        },
+        "b": {
+         "type": "vsensor",
+         "name": "up"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _vperp(_V(api.velocity), _V(api.up))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "set_vvar",
+       "var": "向き",
+       "value": {
+        "type": "vtilt",
+        "a": {
+         "type": "vsensor",
+         "name": "ship_up"
+        },
+        "b": {
+         "type": "vsensor",
+         "name": "up"
+        },
+        "n": {
+         "type": "num",
+         "v": 30
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    v['向き'] = _vtilt(_V(api.orientation()[1]), _V(api.up), 30)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "vlen",
+        "a": {
+         "type": "vsensor",
+         "name": "velocity"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_vlen(_V(api.velocity)))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "vcomp",
+        "axis": "前",
+        "a": {
+         "type": "vsensor",
+         "name": "velocity"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_vcomp(api, _V(api.velocity), 'f'))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "vdot",
+        "a": {
+         "type": "vsensor",
+         "name": "velocity"
+        },
+        "b": {
+         "type": "vsensor",
+         "name": "up"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_vdot(_V(api.velocity), _V(api.up)))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "print",
+       "text": {
+        "type": "vangle",
+        "a": {
+         "type": "vsensor",
+         "name": "ship_up"
+        },
+        "b": {
+         "type": "vsensor",
+         "name": "up"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- ずっと（0.05秒ごと） ---\n    print(_vangle(_V(api.orientation()[1]), _V(api.up)))\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?"
+  ]
+ },
+ {
+  "program": {
+   "format": "alpedia-blocks",
+   "version": 1,
+   "scripts": [
+    {
+     "type": "on_start",
+     "body": [
+      {
+       "type": "if",
+       "cond": {
+        "type": "cmp",
+        "op": ">",
+        "a": {
+         "type": "sensor",
+         "name": "altitude"
+        },
+        "b": {
+         "type": "num",
+         "v": 10
+        }
+       },
+       "body": []
+      },
+      {
+       "type": "if_else",
+       "cond": {
+        "type": "key",
+        "key": "space"
+       },
+       "body": [],
+       "else": []
+      },
+      {
+       "type": "repeat",
+       "n": {
+        "type": "num",
+        "v": 3
+       },
+       "body": []
+      },
+      {
+       "type": "wait",
+       "n": {
+        "type": "num",
+        "v": 1
+       }
+      },
+      {
+       "type": "wait_until",
+       "cond": {
+        "type": "cmp",
+        "op": ">",
+        "a": {
+         "type": "sensor",
+         "name": "timer"
+        },
+        "b": {
+         "type": "num",
+         "v": 3
+        }
+       }
+      },
+      {
+       "type": "reset_timer"
+      },
+      {
+       "type": "stop"
+      },
+      {
+       "type": "ignite",
+       "dev": "*"
+      }
+     ]
+    },
+    {
+     "type": "on_tick",
+     "body": [
+      {
+       "type": "repeat",
+       "n": {
+        "type": "num",
+        "v": 3
+       },
+       "body": [
+        {
+         "type": "wait",
+         "n": {
+          "type": "num",
+          "v": 1
+         }
+        },
+        {
+         "type": "if_else",
+         "cond": {
+          "type": "key",
+          "key": "space"
+         },
+         "body": [],
+         "else": []
+        }
+       ]
+      },
+      {
+       "type": "display",
+       "text": {
+        "type": "text",
+        "v": "Hello"
+       },
+       "width": {
+        "type": "num",
+        "v": 1.0
+       }
+      }
+     ]
+    },
+    {
+     "type": "on_key",
+     "key": "space",
+     "body": []
+    },
+    {
+     "type": "on_when",
+     "cond": {
+      "type": "cmp",
+      "op": ">",
+      "a": {
+       "type": "sensor",
+       "name": "altitude"
+      },
+      "b": {
+       "type": "num",
+       "v": 10
+      }
+     },
+     "body": []
+    }
+   ]
+  },
+  "python": "<HEADER>\ndef tick(api):\n    m = api.memory\n    if api.time - m.get('_last', -99.0) > 0.5:   # 起動し直したら最初から\n        m.clear()\n    m['_last'] = api.time\n    v = m.setdefault('vars', {})\n    first = '_t0' not in m\n    if first:\n        m['_t0'] = api.time\n        m['_timer'] = api.time\n    keys = api.input\n    prev = set(m.get('_keys', []))\n    m['_keys'] = sorted(keys)\n    # --- 起動したとき ---\n    sq = m.setdefault('_sq0', {'i': 0, 't': api.time, 'c': {}})\n    for _g in range(200):\n        _s = sq['i']\n        if _s == 0:\n            if (api.altitude > 10):\n                pass\n            if ('space' in keys):\n                pass\n            else:\n                pass\n            for _i in range(max(0, int(3))):\n                pass\n            sq['i'] = 1; sq['t'] = api.time; continue\n        if _s == 1:\n            if api.time - sq['t'] < 1: break\n            sq['i'] = 2; sq['t'] = api.time; continue\n        if _s == 2:\n            if not (((api.time - m['_timer']) > 3)): break\n            sq['i'] = 3; sq['t'] = api.time; continue\n        if _s == 3:\n            m['_timer'] = api.time\n            api.stop()\n            return\n            for d in _devs(api, '*', 'thruster'):\n                d.ignite()\n            sq['i'] = 4; sq['t'] = api.time; continue\n        break\n    # --- ずっと（0.05秒ごと） ---\n    sq = m.setdefault('_sq1', {'i': 0, 't': api.time, 'c': {}})\n    for _g in range(200):\n        _s = sq['i']\n        if _s == 0:\n            sq['c']['0'] = int(max(0, 3))\n            sq['i'] = 1 if sq['c']['0'] > 0 else 4; sq['t'] = api.time; continue\n        if _s == 1:\n            if api.time - sq['t'] < 1: break\n            sq['i'] = 2; sq['t'] = api.time; continue\n        if _s == 2:\n            if ('space' in keys):\n                pass\n            else:\n                pass\n            sq['i'] = 3; sq['t'] = api.time; continue\n        if _s == 3:\n            sq['c']['0'] = sq['c'].get('0', 1) - 1\n            sq['i'] = 1 if sq['c']['0'] > 0 else 4; sq['t'] = api.time; continue\n        if _s == 4:\n            api.display(str('Hello'), width=1)\n            sq['i'] = 5; sq['t'] = api.time; continue\n        sq['i'] = 0; sq['t'] = api.time\n        break\n    # --- キー space を押している間 ---\n    if 'space' in keys:\n        pass\n    # --- 〈高度 > 10〉 になったとき ---\n    _c = (api.altitude > 10)\n    if _c and not m.get('_w3'):\n        pass\n    m['_w3'] = bool(_c)\n",
+  "error": null,
+  "summary": [
+   "?",
+   "?",
+   "?",
+   "?",
+   "?",
+   "?",
+   "?",
+   "?",
+   "?",
+   "?",
+   "?",
+   "?",
+   "?",
+   "?"
+  ]
+ }
+]

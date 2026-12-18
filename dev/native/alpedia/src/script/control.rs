@@ -1,1 +1,504 @@
-//! 構築物を外から読み書きする窓口（担当：スクリプト）。
+//! 構築物を外から読み書きする窓口（スクリプト・ブロックプログラム用）。担当：スクリプト。Python は使わない。
+//!
+//! スクリプトの api（`runner`）は構築物の中の配列（頂点の位置・機器のリストなど）を直接触らず、必ずこの Port を通す。
+//! - 読み取りは値のコピー（数・リスト・辞書）を返す
+//! - 書き込みは決まった項目だけ（WRITABLE）。値は検査してから入れる
+//! - 機器は番号（構築物の中のブロックの番号）で指す。分離などで番号が変わることがあるので、
+//!   機器の番号は毎ティック devices() で取り直す
+//!
+//! Port は構築物の id だけを持ち、使うたびに World から構築物を引く（World を持たない）。
+
+use crate::core::construct::{Construct, DIR_NAMES};
+use crate::core::world::World;
+use crate::script::needs;
+use crate::util::v3::{self, M3, V3};
+use crate::util::val::{num, truthy, v3_val};
+use crate::util::{Dict, Val, ValExt};
+
+/// スクリプトから書き換えてよい機器の状態
+pub const WRITABLE: [&str; 4] = ["ignite", "open", "enabled", "running"];
+
+/// Port の使い方が正しくない（無い機器・書き換えられない項目など）。Python では PortError（ValueError の仲間）
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortError(pub String);
+
+impl std::fmt::Display for PortError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// 失敗の種類（Python の例外の型に読み替える）
+#[derive(Clone, Debug, PartialEq)]
+pub enum PortFail {
+    /// PortError（ValueError の仲間）
+    Port(String),
+    /// RadioError（RuntimeError の仲間）：アンテナが無い・送れない値など
+    Radio(String),
+    /// ValueError
+    Value(String),
+}
+
+impl PortFail {
+    pub fn msg(&self) -> &str {
+        match self {
+            PortFail::Port(m) | PortFail::Radio(m) | PortFail::Value(m) => m,
+        }
+    }
+}
+
+impl From<PortError> for PortFail {
+    fn from(e: PortError) -> Self {
+        PortFail::Port(e.0)
+    }
+}
+
+pub type PR<T> = Result<T, PortFail>;
+
+fn perr<T>(m: impl Into<String>) -> PR<T> {
+    Err(PortFail::Port(m.into()))
+}
+
+/// 構築物の姿勢（1 ティックの間は使い回す）
+#[derive(Clone, Copy, Debug)]
+pub struct Pose {
+    /// 重心
+    pub com: V3,
+    /// 回転（行 0・1・2 がローカルの X・Y・Z 軸の世界の向き）
+    pub rot: M3,
+    pub vel: V3,
+    pub ang_vel: V3,
+}
+
+impl Pose {
+    /// 世界の向き v をローカルの座標に
+    pub fn to_local(&self, v: V3) -> V3 {
+        v3::mv(&self.rot, v)
+    }
+}
+
+/// devices() の 1 つ：(番号, 種類ID, スクリプトから見た種類, 名前, 向きの名前)
+#[derive(Clone, Debug, PartialEq)]
+pub struct DevInfo {
+    pub index: usize,
+    pub def: String,
+    pub kind: String,
+    pub name: String,
+    pub dir_name: &'static str,
+}
+
+/// 機器の定義 → スクリプトから見た種類（type。custom なら behavior）
+pub fn behavior_of(dd: Option<&Val>) -> String {
+    let Some(dd) = dd.filter(|d| truthy(d)) else { return "?".into() };
+    if dd.s("type", "") == "custom" {
+        let b = dd.get("behavior").filter(|b| truthy(b));
+        return match b {
+            Some(b) => crate::script::pyfmt::py_str(b),
+            None => "custom".into(),
+        };
+    }
+    dd.get("type").map(crate::script::pyfmt::py_str).unwrap_or_else(|| "None".into())
+}
+
+/// 構築物を外から読み書きする窓口
+#[derive(Clone, Debug, Default)]
+pub struct Port {
+    /// 構築物の id
+    pub cid: String,
+    /// 姿勢を測るブロック（コンピューター）：その部分の向きを使う（変形しても傾きが狂わない）
+    pub frame: Option<usize>,
+    pub(crate) pose_cache: Option<Pose>,
+}
+
+impl Port {
+    pub fn new(cid: &str) -> Port {
+        Port { cid: cid.to_string(), frame: None, pose_cache: None }
+    }
+
+    /// 構築物（無くなっていれば PortError）
+    pub fn con<'a>(&self, w: &'a World) -> PR<&'a Construct> {
+        match w.constructs.get(&self.cid) {
+            Some(c) => Ok(c),
+            None => perr(format!("構築物 {} がありません", self.cid)),
+        }
+    }
+    pub fn con_mut<'a>(&self, w: &'a mut World) -> PR<&'a mut Construct> {
+        match w.constructs.get_mut(&self.cid) {
+            Some(c) => Ok(c),
+            None => perr(format!("構築物 {} がありません", self.cid)),
+        }
+    }
+
+    fn check_dev(c: &Construct, i: i64) -> PR<usize> {
+        if i < 0 || i as usize >= c.devs.len() || c.devs[i as usize].is_none() {
+            return perr(format!("機器 {i} がありません"));
+        }
+        Ok(i as usize)
+    }
+    fn dev_type<'a>(c: &'a Construct, i: usize) -> Option<&'a str> {
+        c.dev_type(i)
+    }
+
+    // ------------------------------------------------------------------
+    // 構築物全体
+    // ------------------------------------------------------------------
+    pub fn time(&self, w: &World) -> f64 {
+        w.time
+    }
+
+    pub fn name(&self, w: &World) -> PR<String> {
+        Ok(self.con(w)?.name.clone())
+    }
+
+    /// 姿勢を測り直す（ティックの初めに）
+    pub fn reset_pose(&mut self) {
+        self.pose_cache = None;
+    }
+
+    /// (重心, 回転, 速度, 角速度)。同じティック中は使い回す
+    pub fn pose(&mut self, w: &World) -> PR<Pose> {
+        if let Some(p) = self.pose_cache {
+            return Ok(p);
+        }
+        let c = self.con(w)?;
+        let use_part = self.frame.filter(|&k| !c.rotors.is_empty() && k < c.n());
+        let (rot, _) = match use_part {
+            Some(k) => needs::rigid_fit(c, Some(&needs::part_of(c, k))),
+            None => needs::rigid_fit(c, None),
+        };
+        let p = Pose { com: needs::center_of_mass(c), rot, vel: needs::velocity(c), ang_vel: needs::angular_velocity(c) };
+        self.pose_cache = Some(p);
+        Ok(p)
+    }
+
+    pub fn mass(&self, w: &World) -> PR<f64> {
+        Ok(needs::total_mass(self.con(w)?))
+    }
+
+    /// {"production", "demand", "stored", "capacity", "ratio"}
+    pub fn power(&self, w: &World) -> PR<Dict> {
+        let s = &self.con(w)?.status;
+        let mut d = Dict::new();
+        for (k, v) in [("production", s.production), ("demand", s.demand), ("stored", s.stored), ("capacity", s.capacity), ("ratio", s.ratio)] {
+            d.insert(k.into(), num(v));
+        }
+        Ok(d)
+    }
+
+    pub fn storage(&self, w: &World) -> PR<Dict> {
+        Ok(needs::storage_total(self.con(w)?))
+    }
+
+    /// [{"cells", "pressure_kpa"}]
+    pub fn cavities(&self, w: &World) -> PR<Vec<Val>> {
+        Ok(needs::cavity_report(self.con(w)?).into_iter()
+            .map(|c| serde_json::json!({"cells": c.cells, "pressure_kpa": num(c.pressure_kpa)})).collect())
+    }
+
+    /// 操縦席に座っている間に押されているキー（座っていなければ空）
+    pub fn input_keys(&self, w: &World) -> PR<Vec<String>> {
+        self.con(w)?;
+        Ok(needs::keys_for(w, &self.cid))
+    }
+
+    /// この構築物の操縦席に誰かが座っているか
+    pub fn seated(&self, w: &World) -> PR<bool> {
+        self.con(w)?;
+        Ok(w.players.iter().any(|p| p.seated.as_ref().map_or(false, |s| s.0 == self.cid)))
+    }
+
+    // ------------------------------------------------------------------
+    // 惑星
+    // ------------------------------------------------------------------
+    fn planet_index(&mut self, w: &World) -> PR<Option<usize>> {
+        let p = self.pose(w)?.com;
+        Ok(needs::nearest_planet(w, p))
+    }
+
+    pub fn up(&mut self, w: &World) -> PR<V3> {
+        let p = self.pose(w)?.com;
+        Ok(match self.planet_index(w)? {
+            Some(k) => needs::planet_up(&w.planets[k], p),
+            None => [0.0, 1.0, 0.0],
+        })
+    }
+
+    pub fn altitude(&mut self, w: &World) -> PR<f64> {
+        let p = self.pose(w)?.com;
+        Ok(match self.planet_index(w)? {
+            Some(k) => needs::planet_sdf(&w.planets[k], p),
+            None => f64::INFINITY,
+        })
+    }
+
+    /// 重心の場所の重力加速度（すべての天体の分を足したもの）m/s²
+    pub fn gravity(&mut self, w: &World) -> PR<V3> {
+        let p = self.pose(w)?.com;
+        Ok(needs::gravity(w, p))
+    }
+
+    /// {"name", "center", "radius", "mu", "surface_gravity"}（惑星が無ければ None）
+    pub fn planet(&mut self, w: &World) -> PR<Option<Dict>> {
+        let Some(k) = self.planet_index(w)? else { return Ok(None) };
+        let pl = &w.planets[k];
+        let g = w.settings.f("gravity_scale", 1.0);
+        let mut d = Dict::new();
+        d.insert("name".into(), Val::from(pl.name.clone()));
+        d.insert("center".into(), v3_val(pl.center));
+        d.insert("radius".into(), num(pl.radius));
+        d.insert("mu".into(), num(pl.gm * g));
+        d.insert("surface_gravity".into(), num(pl.gm * g / (pl.radius * pl.radius)));
+        Ok(Some(d))
+    }
+
+    pub fn orbit(&mut self, w: &World) -> PR<Val> {
+        let p = self.pose(w)?;
+        Ok(needs::orbit_info(w, p.com, p.vel))
+    }
+
+    // ------------------------------------------------------------------
+    // 機器
+    // ------------------------------------------------------------------
+    pub fn devices(&self, w: &World) -> PR<Vec<DevInfo>> {
+        let c = self.con(w)?;
+        let mut out = Vec::new();
+        for (i, d) in c.devs.iter().enumerate() {
+            let Some(d) = d else { continue };
+            out.push(DevInfo {
+                index: i,
+                def: d.def.clone(),
+                kind: behavior_of(c.reg.get("devices", &d.def)),
+                name: d.name.clone(),
+                dir_name: DIR_NAMES[d.dir % 6],
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn devices_name(&self, w: &World, i: i64) -> PR<String> {
+        let c = self.con(w)?;
+        let i = Self::check_dev(c, i)?;
+        Ok(c.devs[i].as_ref().map(|d| d.name.clone()).unwrap_or_default())
+    }
+
+    /// 機器の状態のコピー（"_" で始まる内部用の項目は除く）
+    pub fn device_state(&self, w: &World, i: i64) -> PR<Dict> {
+        let c = self.con(w)?;
+        let i = Self::check_dev(c, i)?;
+        let st = &c.devs[i].as_ref().unwrap().state;
+        Ok(st.iter().filter(|(k, _)| !k.starts_with('_')).map(|(k, v)| (k.clone(), v.clone())).collect())
+    }
+
+    /// 状態の 1 つ（無ければ default）
+    pub fn device_get(&self, w: &World, i: i64, key: &str, default: Val) -> PR<Val> {
+        let c = self.con(w)?;
+        let i = Self::check_dev(c, i)?;
+        Ok(c.devs[i].as_ref().unwrap().state.get(key).cloned().unwrap_or(default))
+    }
+
+    /// 決まった項目だけ書き換える。value は "open" なら数、ほかは真偽として読む
+    pub fn device_set(&self, w: &mut World, i: i64, key: &str, value: &Val) -> PR<()> {
+        if !WRITABLE.contains(&key) {
+            return perr(format!("'{key}' はスクリプトから書き換えられません"));
+        }
+        let c = self.con_mut(w)?;
+        let i = Self::check_dev(c, i)?;
+        let v = match key {
+            "open" => {
+                let f = crate::script::pyfmt::py_float(value).ok_or_else(|| PortFail::Value(format!(
+                    "could not convert to float: {}", crate::script::pyfmt::py_repr(value))))?;
+                num(f.clamp(0.0, 1.0))
+            }
+            _ => Val::Bool(truthy(value)),
+        };
+        let t = Self::dev_type(c, i).map(String::from);
+        if let Some(t) = &t {
+            if !needs::devstate_field_names(t).contains(&key) {
+                return Ok(()); // その機器には無い項目（例：推進機の enabled）：何もしない
+            }
+        }
+        let st = &mut c.devs[i].as_mut().unwrap().state;
+        let lit = st.b("lit", false);
+        if key == "ignite" {
+            if truthy(&v) && !lit {
+                st.insert("ignite".into(), Val::Bool(true));
+            }
+            return Ok(());
+        }
+        if key == "open" && t.as_deref() == Some("door") {
+            // 扉：となりの扉ごと開け閉めして、形・気密を作り直す（A-14）
+            needs::door_set(c, i, v.as_f64().unwrap_or(0.0) > 0.5);
+            return Ok(());
+        }
+        st.insert(key.into(), v);
+        Ok(())
+    }
+
+    /// MOD の機器（type custom）の state["data"]（MOD が書き換えてよい）
+    pub fn custom_data<'a>(&self, w: &'a mut World, i: i64) -> PR<&'a mut Dict> {
+        let c = self.con_mut(w)?;
+        let i = Self::check_dev(c, i)?;
+        let st = &mut c.devs[i].as_mut().unwrap().state;
+        Ok(crate::util::val::obj_mut(st, "data"))
+    }
+
+    pub fn device_cell(&self, w: &World, i: i64) -> PR<[i64; 3]> {
+        let c = self.con(w)?;
+        let i = Self::check_dev(c, i)?;
+        Ok(c.cells[i])
+    }
+
+    pub fn device_dir(&self, w: &World, i: i64) -> PR<usize> {
+        let c = self.con(w)?;
+        let i = Self::check_dev(c, i)?;
+        Ok(c.devs[i].as_ref().unwrap().dir)
+    }
+
+    /// 構築物の重心から見た、ローカル座標での機器の位置 [x,y,z] (m)
+    pub fn device_offset(&mut self, w: &World, i: i64) -> PR<V3> {
+        let i = Self::check_dev(self.con(w)?, i)?;
+        let pose = self.pose(w)?;
+        let p = needs::voxel_center(self.con(w)?, i);
+        Ok(pose.to_local(v3::sub(p, pose.com)))
+    }
+
+    /// 表面の文字（None で消す）
+    pub fn set_display(&self, w: &mut World, i: i64, payload: Option<Val>) -> PR<()> {
+        let c = self.con_mut(w)?;
+        let i = Self::check_dev(c, i)?;
+        let st = &mut c.devs[i].as_mut().unwrap().state;
+        match payload {
+            None => {
+                st.remove("display");
+            }
+            Some(p) => {
+                st.insert("display".into(), p);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_computer(c: &Construct, i: i64) -> PR<usize> {
+        let i = Self::check_dev(c, i)?;
+        if Self::dev_type(c, i) != Some("computer") {
+            return perr("コンピューターではありません");
+        }
+        Ok(i)
+    }
+
+    /// コンピューター自身の状態（スクリプトの memory・無線の受信位置など）。コンピューターの番号だけ
+    pub fn comp_state<'a>(&self, w: &'a World, i: i64) -> PR<&'a Dict> {
+        let c = self.con(w)?;
+        let i = Self::check_computer(c, i)?;
+        Ok(&c.devs[i].as_ref().unwrap().state)
+    }
+    pub fn comp_state_mut<'a>(&self, w: &'a mut World, i: i64) -> PR<&'a mut Dict> {
+        let c = self.con_mut(w)?;
+        let i = Self::check_computer(c, i)?;
+        Ok(&mut c.devs[i].as_mut().unwrap().state)
+    }
+
+    // --- アクチュエーター ---------------------------------------------
+    /// アクチュエーターの番号を確かめて、状態の足りない項目を埋める
+    fn act_dev(&self, w: &mut World, i: i64) -> PR<usize> {
+        let c = self.con_mut(w)?;
+        let i = Self::check_dev(c, i)?;
+        if Self::dev_type(c, i) != Some("actuator") {
+            return perr(format!("{} はアクチュエーターではありません", c.devs[i].as_ref().unwrap().name));
+        }
+        let params = c.dev_def(i).and_then(|d| d.get("params")).cloned();
+        needs::devstate_fill("actuator", params.as_ref(), &mut c.devs[i].as_mut().unwrap().state);
+        Ok(i)
+    }
+
+    fn can(&self, w: &World, i: usize, action: &str) -> PR<()> {
+        needs::act_check_action(self.con(w)?, i, action).map_err(PortFail::Port)
+    }
+
+    pub fn act_can(&self, w: &World, i: i64, action: &str) -> PR<bool> {
+        let c = self.con(w)?;
+        let i = Self::check_dev(c, i)?;
+        Ok(Self::dev_type(c, i) == Some("actuator") && needs::act_actions_for(needs::act_motion(c, i)).contains(&action))
+    }
+
+    pub fn act_motion(&self, w: &mut World, i: i64) -> PR<&'static str> {
+        let i = self.act_dev(w, i)?;
+        Ok(needs::act_motion(self.con(w)?, i))
+    }
+
+    pub fn act_rotate(&self, w: &mut World, i: i64, angle: f64, speed: Option<f64>, absolute: bool) -> PR<()> {
+        let i = self.act_dev(w, i)?;
+        self.can(w, i, "rotate")?;
+        needs::act_cmd_rotate(self.con_mut(w)?, i, angle, speed, absolute).map_err(PortFail::Value)
+    }
+
+    pub fn act_extend(&self, w: &mut World, i: i64, amount: f64, speed: Option<f64>, absolute: bool) -> PR<()> {
+        let i = self.act_dev(w, i)?;
+        self.can(w, i, "extend")?;
+        needs::act_cmd_extend(self.con_mut(w)?, i, amount, speed, absolute).map_err(PortFail::Value)
+    }
+
+    pub fn act_retract(&self, w: &mut World, i: i64, amount: f64, speed: Option<f64>) -> PR<()> {
+        let i = self.act_dev(w, i)?;
+        self.can(w, i, "retract")?;
+        needs::act_cmd_extend(self.con_mut(w)?, i, -amount, speed, false).map_err(PortFail::Value)
+    }
+
+    pub fn act_detach(&self, w: &mut World, i: i64) -> PR<bool> {
+        let i = self.act_dev(w, i)?;
+        needs::actuator_detach(w, &self.cid, i).map_err(PortFail::Value)
+    }
+
+    pub fn act_attach(&self, w: &mut World, i: i64) -> PR<String> {
+        let i = self.act_dev(w, i)?;
+        needs::actuator_attach(w, &self.cid, i).map_err(PortFail::Value)
+    }
+
+    pub fn act_execute(&self, w: &mut World, i: i64) -> PR<String> {
+        let i = self.act_dev(w, i)?;
+        needs::actuator_execute(w, &self.cid, i).map_err(PortFail::Value)
+    }
+
+    pub fn act_attached(&self, w: &mut World, i: i64) -> PR<bool> {
+        let i = self.act_dev(w, i)?;
+        Ok(needs::act_is_attached(self.con(w)?, i))
+    }
+
+    pub fn act_output_angle(&self, w: &mut World, i: i64) -> PR<f64> {
+        let i = self.act_dev(w, i)?;
+        Ok(needs::act_output_angle(w, self.con(w)?, i))
+    }
+
+    pub fn act_busy(&self, w: &mut World, i: i64) -> PR<bool> {
+        let i = self.act_dev(w, i)?;
+        Ok(needs::act_busy(&self.con(w)?.devs[i].as_ref().unwrap().state))
+    }
+
+    // ------------------------------------------------------------------
+    // 無線
+    // ------------------------------------------------------------------
+    /// (届く距離, 位置) か None
+    pub fn antenna(&self, w: &World) -> PR<Option<(f64, V3)>> {
+        Ok(needs::radio_antenna(w, self.con(w)?))
+    }
+
+    pub fn radio_send(&self, w: &mut World, channel: &str, data: Val) -> PR<Val> {
+        self.con(w)?;
+        needs::radio_send(w, &self.cid, channel, data).map_err(PortFail::Radio)
+    }
+
+    pub fn radio_receive(&self, w: &mut World, comp_i: i64, channel: &str) -> PR<Vec<Val>> {
+        let i = Self::check_computer(self.con(w)?, comp_i)?;
+        needs::radio_receive(w, &self.cid, i, channel).map_err(PortFail::Radio)
+    }
+
+    pub fn radio_latest(&self, w: &World, channel: &str, default: Val, max_age: f64) -> PR<Val> {
+        self.con(w)?;
+        needs::radio_latest(w, &self.cid, channel, default, max_age).map_err(PortFail::Radio)
+    }
+
+    // ------------------------------------------------------------------
+    pub fn message(&self, w: &mut World, text: &str) {
+        needs::message(w, text);
+    }
+}
