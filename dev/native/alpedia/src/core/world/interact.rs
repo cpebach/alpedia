@@ -1,3 +1,215 @@
-//! ワールド：interact（担当：ワールド）。
+//! ワールド：ジェットパック・触る（E）・OBJ の書き出しと読み込み。担当：ワールド。
 
-use super::*;
+use super::needs::{self, ConstructNeeds, PlanetNeeds};
+use super::World;
+use crate::core::construct::Construct;
+use crate::core::hooks::{Cost, Hit, Item};
+use crate::util::v3::{self, M3, V3};
+use crate::util::ValExt;
+
+/// 読み込んだ物を置く向き：列が (右, 上, 前)
+fn frame_of_import(up: V3, look: V3) -> M3 {
+    let fwd = v3::madd(look, up, -v3::dot(look, up));
+    let fwd = if v3::norm(fwd) > 1e-6 { v3::unit(fwd) } else { v3::cross(up, [1.0, 0.0, 0.0]) };
+    let right = v3::cross(up, fwd);
+    [[right[0], up[0], fwd[0]], [right[1], up[1], fwd[1]], [right[2], up[2], fwd[2]]]
+}
+
+impl World {
+    /// ジェットパックを使えるか（燃料などは MOD が決める）：(使えるか, 噴射の向き)
+    pub fn jetpack(&mut self, player: usize, dt: f64, thrust_dir: V3) -> (bool, V3) {
+        let mut flying = self.players[player].jetpack;
+        let mut td = thrust_dir;
+        for a in self.addons.clone() {
+            if !flying {
+                break;
+            }
+            let Ok(mut a) = a.try_borrow_mut() else { continue };
+            if let Some((f, d)) = a.jetpack(self, player, dt, td) {
+                flying = f;
+                td = d;
+            }
+        }
+        (flying, td)
+    }
+
+    /// E：座っていれば降りる。機器なら座る・MOD・ベッド・タンクの中身・アクチュエーター・機器ごとの動作。ブロックなら説明
+    pub fn interact(&mut self, hit: Option<&Hit>) {
+        let k = self.actor.min(self.players.len() - 1);
+        if self.players[k].seated.is_some() {
+            self.players[k].seated = None;
+            self.message("操縦席から降りました");
+            return;
+        }
+        let Some(h) = hit.filter(|h| h.kind == "voxel") else { return };
+        let cid = h.construct.clone().unwrap_or_default();
+        let i = h.index;
+        let Some(c) = self.constructs.get(&cid) else { return };
+        if i >= c.n() {
+            return;
+        }
+        let cname = c.name.clone();
+        if let Some(d) = c.devs[i].clone() {
+            let dd = self.registry.get("devices", &d.def).cloned();
+            let dtype = dd.as_ref().map(|x| x.s("type", "").to_string());
+            if dtype.as_deref() == Some("seat") {
+                let cell = c.cells[i];
+                self.players[k].seated = Some((cid.clone(), cell));
+                self.message(&format!("{cname} の操縦席に座りました（E で降りる）"));
+                return;
+            }
+            if let Some(m) = self.ask_addons(|a, w| a.interact_device(w, &cid, i).filter(|m| !m.is_empty())) {
+                self.message(&m);
+                return;
+            }
+            // ベッド・エレベーター（A-31）
+            if let Some(m) = needs::bedlift::interact(self, &cid, i, k) {
+                self.message(&m);
+                return;
+            }
+            if dtype.as_deref() == Some("tank") {
+                // E でタンクの中身を 燃料満タン → 空気満タン → 空 と切り替え
+                let cap = dd.as_ref().and_then(|x| x.get("params")).map_or(0.0, |p| p.f("capacity", 0.0));
+                let c = self.constructs.get_mut(&cid).unwrap();
+                let dv = c.devs[i].as_mut().unwrap();
+                let dn = dv.name.clone();
+                let cont = crate::util::val::obj_mut(&mut dv.state, "contents");
+                let msg = if cont.f("fuel", 0.0) >= cap * 0.99 {
+                    cont.clear();
+                    cont.insert("air".into(), crate::util::val::num(cap));
+                    format!("{dn}: 空気を満タンにしました（E で空に）")
+                } else if cont.f("air", 0.0) >= cap * 0.99 {
+                    cont.clear();
+                    format!("{dn}: 空にしました（E で燃料満タン）")
+                } else {
+                    cont.clear();
+                    cont.insert("fuel".into(), crate::util::val::num(cap));
+                    format!("{dn}: 燃料を満タンにしました（E で空気に）")
+                };
+                self.message(&msg);
+                return;
+            }
+            if dtype.as_deref() == Some("actuator") {
+                let m = needs::actuator::act_execute_preset(self, &cid, i);
+                self.message(&m);
+                return;
+            }
+            if let Some(m) = needs::devices::dev_interact(self, &cid, i, k) {
+                if !m.is_empty() {
+                    self.message(&m);
+                }
+            }
+            return;
+        }
+        if let Some(m) = self.ask_addons(|a, w| a.interact(w, &cid, i).filter(|m| !m.is_empty())) {
+            self.message(&m);
+            return;
+        }
+        let c = &self.constructs[&cid];
+        let mname = self.registry.get("materials", &c.mats[i]).map(|m| m.s("name", &c.mats[i]).to_string()).unwrap_or_else(|| c.mats[i].clone());
+        let msg = format!("{cname}: {mname} / ボクセル {} / 質量 {:.1} t", c.n(), c.total_mass() / 1000.0);
+        self.message(&msg);
+    }
+
+    // ------------------------------------------------------------------ OBJ
+    /// 構築物を exports/ に書き出す
+    pub fn export_obj(&mut self, cid: &str) -> Result<std::path::PathBuf, String> {
+        let c = self.constructs.get(cid).ok_or_else(|| format!("構築物 {cid} がありません"))?;
+        let safe: String = c.name.chars().map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' }).collect();
+        let name = format!("{safe}_{}", c.id.chars().take(4).collect::<String>());
+        let ed = self.dir.join("exports");
+        let path = needs::objio::export_construct(c, &ed, &name, &self.dir.join("scripts"))?;
+        self.message(&format!("OBJ 出力: exports/{}", path.file_name().and_then(|n| n.to_str()).unwrap_or("")));
+        Ok(path)
+    }
+
+    /// ボクセル一覧を置くのに必要な資源（機器は機器の費用、それ以外は素材の費用）
+    pub fn voxels_cost(&self, voxels: &[needs::Vox]) -> Cost {
+        let mut total = Cost::new();
+        for (_, mat, dev) in voxels {
+            let item = match dev {
+                Some(d) => Item::Device(d.def.clone()),
+                None => Item::Material(mat.clone()),
+            };
+            for (k, x) in self.item_cost(&item) {
+                *total.entry(k).or_insert(0.0) += x;
+            }
+        }
+        total
+    }
+
+    /// OBJ・設計図を読み込んで置く
+    pub fn import_obj(&mut self, path: &std::path::Path, position: Option<V3>, look_dir: Option<V3>) -> Option<String> {
+        match needs::objio::import_construct(&self.registry, path) {
+            Ok(d) => self.place_import(d, position, look_dir),
+            Err(e) => {
+                self.message(&format!("読み込めません: {e}"));
+                None
+            }
+        }
+    }
+
+    /// 読み込んだ構築物をプレイヤーの前に置く。サバイバルでは資源を払う。置いた構築物の id
+    pub fn place_import(&mut self, data: needs::objio::Imported, position: Option<V3>, look_dir: Option<V3>) -> Option<String> {
+        if data.voxels.is_empty() {
+            self.message("ボクセルが0個でした");
+            return None;
+        }
+        if !self.pay(&self.voxels_cost(&data.voxels)) {
+            return None;
+        }
+        let size = data.size;
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for (c, _, _) in &data.voxels {
+            for k in 0..3 {
+                lo[k] = lo[k].min(c[k] as f64);
+                hi[k] = hi[k].max(c[k] as f64);
+            }
+        }
+        let pp = self.player().pos;
+        let pl = self.nearest_planet(pp);
+        let up = pl.map_or([0.0, 1.0, 0.0], |k| self.planets[k].up(pp));
+        let look = look_dir.unwrap_or([0.0, 0.0, 1.0]);
+        let rm = frame_of_import(up, look);
+        let fwd = [rm[0][2], rm[1][2], rm[2][2]];
+        let ext = [(hi[0] - lo[0] + 1.0) * size, (hi[1] - lo[1] + 1.0) * size, (hi[2] - lo[2] + 1.0) * size];
+        let position = position.unwrap_or_else(|| {
+            let em = ext[0].max(ext[1]).max(ext[2]);
+            let mut base = v3::madd(pp, fwd, em * 0.7 + 3.0);
+            if let Some(k) = pl {
+                // 地表の上に置く
+                let dd = self.planets[k].sdf(&[base])[0];
+                base = v3::add(v3::madd(base, up, -dd), v3::scl(up, 0.5));
+            }
+            base
+        });
+        let lmin = v3::scl(lo, size);
+        let co = [ext[0] / 2.0 + lmin[0], lmin[1], ext[2] / 2.0 + lmin[2]];
+        let origin = v3::sub(position, v3::mv(&rm, co));
+        let mut c = Construct::from_voxels(self.registry.clone(), &data.voxels, origin, &rm, size, &data.name, data.links.as_deref());
+        c.storage = data.storage.clone();
+        let n = c.n();
+        let cid = self.add_construct(c);
+        // 一緒に入っていたプログラムを scripts へ（同じ名前で中身が違うものがあれば上書きしない）
+        let sdir = self.dir.join("scripts");
+        let _ = std::fs::create_dir_all(&sdir);
+        let mut kept = vec![];
+        for (f, text) in &data.scripts {
+            if f.contains('/') || f.contains('\\') || f.contains("..") {
+                continue;
+            }
+            let fp = sdir.join(f);
+            if !fp.exists() {
+                let _ = std::fs::write(&fp, text);
+            } else if std::fs::read_to_string(&fp).ok().as_deref() != Some(text.as_str()) {
+                kept.push(f.clone());
+            }
+        }
+        if !kept.is_empty() {
+            self.message(&format!("同じ名前のプログラムが既にあるので、そちらを使います: {}", kept.join(", ")));
+        }
+        self.message(&format!("読み込み: {}（{n} ボクセル）", data.name));
+        Some(cid)
+    }
+}

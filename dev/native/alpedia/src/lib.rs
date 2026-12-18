@@ -8,3 +8,4 @@ pub mod core;
 pub mod script;
 pub mod net;
 pub mod client;
+pub mod mods;
