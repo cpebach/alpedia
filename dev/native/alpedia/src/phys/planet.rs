@@ -1,7 +1,7 @@
 //! 惑星の地形（planet.py / terrain_earth.py と同じ式）。
 //!
 //! 地表の高さはキューブマップ状のタイルにキャッシュし、双線形補間で引く。
-//! 池・洞窟の配置（乱数で作る部分）は Python が作って渡す（作るのは読み込み時の1回だけなので）。
+//! 池・洞窟の配置（乱数で作る部分）は呼ぶ側が作って渡す（作るのは読み込み時の1回だけなので。shape_api::EarthParams）。
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, RwLock};
@@ -288,28 +288,23 @@ impl CaveDeco {
         if self.lakes.is_empty() {
             return -1e9;
         }
-        crate::flood_depth(&self.lakes, q)
+        flood_depth(&self.lakes, q)
     }
 }
 const MARGIN_DECO: f64 = 3.0;
 
-#[pyo3::pymethods]
-impl crate::PlanetShape {
-    /// 惑星ローカルの点 [(x, y, z)] がくり抜き（線路のトンネル・地下駅）の中か（A-47）
-    fn in_bores(&self, q: Vec<[f64; 3]>) -> Vec<bool> {
-        q.into_iter().map(|x| self.shape.in_bore(x)).collect()
+/// 掘削跡の中の水深（球の中で、水面より下なら 水面 − 半径。無ければ -1e9）。q は惑星ローカル。
+/// floods は [x, y, z, 半径, 水面の半径] の並び（水の満ちた掘削跡・地底湖）
+pub fn flood_depth(floods: &[[f64; 5]], q: [f64; 3]) -> f64 {
+    let r = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt();
+    let mut best = -1e9f64;
+    for f in floods {
+        let d = [q[0] - f[0], q[1] - f[1], q[2] - f[2]];
+        if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < f[3] * f[3] && r < f[4] {
+            best = best.max(f[4] - r);
+        }
     }
-    /// 洞窟の飾りを入れる（A-40。平らな並び：大空洞 6 個ずつ・鍾乳石 8 個ずつ・地底湖 5 個ずつ）。2 回目からは何もしない
-    fn set_cave_deco(&self, halls: Vec<f64>, drips: Vec<f64>, lakes: Vec<f64>) -> bool {
-        let h = halls.chunks_exact(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
-        let d = drips.chunks_exact(8).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]).collect();
-        let l = lakes.chunks_exact(5).map(|c| [c[0], c[1], c[2], c[3], c[4]]).collect();
-        self.shape.cave_deco.set(CaveDeco::new(h, d, l)).is_ok()
-    }
-    /// 惑星ローカルの点の、地底湖の水深（水の外は -1e9）
-    fn cave_lake_depth(&self, q: Vec<[f64; 3]>) -> Vec<f64> {
-        q.into_iter().map(|x| self.shape.lake_depth(x)).collect()
-    }
+    best
 }
 
 /// くり抜きのカプセル（両端 a・b、半径 r）と、空間の格子（BORE_CELL m の升目 → カプセルの番号）

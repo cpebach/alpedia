@@ -1,12 +1,12 @@
-//! Rust の単体テスト（Python に頼らない計算だけ）。動かし方は native/README.md の「テスト」。
+//! 物理コアの単体テスト（cargo test）。配列の入り口のテストは tests/phys_*.rs にある。
 //!
-//! ゲームの流れ全体のテストは dev/tests/（Python）にある。ここは、その下の計算（形合わせ・結合・まとまり・
+//! ここは、下の計算（形合わせ・結合・まとまり・
 //! 空気の抵抗・重力・惑星の形・掘った穴の水）が式どおりかを、数値で確かめる。
 
 use std::sync::Arc;
 
 use crate::phys::body::{self, PlanetCtx, Topo};
-use crate::{cluster, kernels, planet};
+use crate::phys::{cluster, kernels, planet};
 
 const EPS: f64 = 1e-9;
 
@@ -374,8 +374,8 @@ fn smooth_planet_distance_and_craters() {
 fn flooded_hole_depth() {
     // 中心 (0, 99, 0)・半径 2 の穴に、水面の半径 100（地表と同じ高さ）まで水
     let f = [[0.0, 99.0, 0.0, 2.0, 100.0]];
-    assert!((crate::flood_depth(&f, [0.0, 98.5, 0.0]) - 1.5).abs() < 1e-9);
-    assert!(crate::flood_depth(&f, [0.0, 100.5, 0.0]) < 0.0, "水面より上");
-    assert!(crate::flood_depth(&f, [5.0, 99.0, 0.0]) < 0.0, "穴の外");
-    assert!(crate::flood_depth(&[], [0.0, 99.0, 0.0]) < 0.0);
+    assert!((crate::phys::planet::flood_depth(&f, [0.0, 98.5, 0.0]) - 1.5).abs() < 1e-9);
+    assert!(crate::phys::planet::flood_depth(&f, [0.0, 100.5, 0.0]) < 0.0, "水面より上");
+    assert!(crate::phys::planet::flood_depth(&f, [5.0, 99.0, 0.0]) < 0.0, "穴の外");
+    assert!(crate::phys::planet::flood_depth(&[], [0.0, 99.0, 0.0]) < 0.0);
 }
