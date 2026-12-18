@@ -13,6 +13,11 @@ path = "src/lib.rs"
 name = "alpedia"
 path = "src/main.rs"
 
+# 素材（効果音・草木の絵・滝の絵）を数式で作る道具
+[[bin]]
+name = "alpedia-tools"
+path = "src/bin/alpedia-tools.rs"
+
 [dependencies]
 # ゲーム内のプログラム（コンピューターのスクリプト・ブロックプログラム）を動かす Python（埋め込み。ほかには使わない）
 pyo3 = { version = "0.22", features = ["auto-initialize"] }
