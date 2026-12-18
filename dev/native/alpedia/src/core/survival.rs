@@ -167,27 +167,9 @@ fn com_vel(c: &crate::core::construct::Construct) -> (V3, V3) {
     (v3::scl(p, 1.0 / m), v3::scl(v, 1.0 / m))
 }
 
-/// 要る：World::orbit_info(pos, vel)。仮：同じ二体問題の計算のうち (高さ, 近点, 遠点)（地表からの高さ）だけ
+/// (高さ, 近点, 遠点)（地表からの高さ。World::orbit_info のうちの 3 つ）
 fn orbit_brief(world: &World, pos: V3, vel: V3) -> Option<(f64, f64, f64)> {
-    let pl = world.nearest_planet(pos)?;
-    let pl = &world.planets[pl];
-    let mu = pl.gm * world.settings.f("gravity_scale", 1.0);
-    let rad = pl.radius;
-    let r = v3::sub(pos, pl.center);
-    let rn = v3::norm(r);
-    let alt = rn - rad;
-    if mu <= 0.0 {
-        return Some((alt, alt, f64::INFINITY));
-    }
-    let energy = v3::dot(vel, vel) / 2.0 - mu / rn;
-    let h = v3::norm(v3::cross(r, vel));
-    let e = (1.0 + 2.0 * energy * h * h / (mu * mu)).max(0.0).sqrt();
-    if energy < 0.0 {
-        let a = -mu / (2.0 * energy);
-        Some((alt, a * (1.0 - e) - rad, a * (1.0 + e) - rad))
-    } else {
-        Some((alt, (h * h / mu) / (1.0 + e) - rad, f64::INFINITY))
-    }
+    world.orbit_info(pos, vel).map(|o| (o.altitude, o.periapsis, o.apoapsis))
 }
 
 /// 手持ちの燃料をタンクに入れる（入りきらない分は手元に残る）

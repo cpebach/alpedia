@@ -220,19 +220,6 @@ pub fn act_busy(st: &Dict) -> bool {
     (gf(st, "ext_target", 0.0) - gf(st, "ext", 0.0)).abs() > 1e-4 || (gf(st, "angle_target", 0.0) - gf(st, "angle", 0.0)).abs() > 1e-3
 }
 
-/// アクチュエーター i の両側（本体の部分と出力の先の部分）が、どちらもアンカーで固定されている（動かせない）か。
-/// 要る：Construct::actuator_locked(i)（仮：部分の番号をここで数える）
-pub fn actuator_locked(c: &Construct, i: usize) -> bool {
-    let anc = devices::dev_ids(c, "anchor");
-    if anc.is_empty() || c.devs.get(i).map_or(true, |d| d.is_none()) {
-        return false;
-    }
-    let Some(&j) = c.index.get(&output_cell(c, i)) else { return false };
-    let label = devices::part_roots(c);
-    let fixed: HashSet<usize> = anc.iter().map(|&a| label[a]).collect();
-    fixed.contains(&label[i]) && fixed.contains(&label[j])
-}
-
 // ---------------------------------------------------------------------------
 // 命令
 // ---------------------------------------------------------------------------
@@ -499,10 +486,10 @@ const LOCKED: &str = "両側ともアンカーで固定されていて動かせ�
 pub fn act_step(c: &mut Construct, i: usize, dd: &Val, dt: f64, powered: bool, ratio: f64) {
     let params = devices::params_of(dd).clone();
     let mut powered = powered;
-    let locked = powered && devices::anchored(c) && actuator_locked(c, i);
+    let locked = powered && devices::anchored(c) && c.actuator_locked(i);
     // 元は、止めた次のティックに（電気を使わなくなるので）すぐ知らせを消していた。固定が外れるまで残す
     let was_locked = c.devs[i].as_ref().map_or(false, |d| d.state.get("error").and_then(|v| v.as_str()) == Some(LOCKED));
-    let still_locked = locked || (was_locked && devices::anchored(c) && actuator_locked(c, i));
+    let still_locked = locked || (was_locked && devices::anchored(c) && c.actuator_locked(i));
     let attached = is_attached(c, i);
     let axis = c.devs[i].as_ref().map_or(0, |d| d.dir % 6) / 2;
     let Some(st) = state_mut(c, i) else { return };

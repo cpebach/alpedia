@@ -79,34 +79,6 @@ pub fn params_of(dd: &Val) -> &Val {
     }
 }
 
-/// 部分の番号（アクチュエーターの回る関節で分かれる。union-find の根の番号）
-pub fn part_roots(c: &Construct) -> Vec<usize> {
-    let n = c.n();
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn find(p: &mut [usize], mut x: usize) -> usize {
-        while p[x] != x {
-            p[x] = p[p[x]];
-            x = p[x];
-        }
-        x
-    }
-    let rk: HashSet<_> = c.rotors.iter().map(|r| r.key).collect();
-    for k in c.links.iter().chain(c.extras.keys()) {
-        if rk.contains(k) {
-            continue;
-        }
-        if let (Some(&a), Some(&b)) = (c.index.get(&k.0), c.index.get(&k.1)) {
-            if a < n && b < n {
-                let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
-                if ra != rb {
-                    parent[ra] = rb;
-                }
-            }
-        }
-    }
-    (0..n).map(|i| find(&mut parent, i)).collect()
-}
-
 // ---------------------------------------------------------------------------
 // 構築物ごとの覚え
 // ---------------------------------------------------------------------------

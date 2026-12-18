@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use crate::core::construct::{Cell, Construct};
+use crate::core::construct::{Cell, Construct, DevIn, Spawn, VoxelIn};
 use crate::core::registry::Registry;
 use crate::core::scenery::{box_sdf_min, Map, Scenery};
 use crate::core::world::{NetRole, World};
@@ -590,20 +590,22 @@ pub fn set_light_group(world: &mut World, group: &str, on: bool) -> usize {
 
 // ---------------------------------------------------------------- 置く（地図の場所・ワールドの姿勢に）
 
-// 要る：Construct::from_voxels(reg, vox, origin, rotation（列が 右・上・前）, size, name, id) -> Result<Construct, String>（担当：構築物）
+/// ボクセルから構築物を作る。origin：格子の原点の場所、r：向き（列が 右・上・前）
 fn construct_from_voxels(reg: &Arc<Registry>, vox: &[Vox], origin: V3, r: &M3, size: f64, name: &str, id: Option<&str>) -> Result<Construct, String> {
-    let _ = (reg, vox, origin, r, size, name, id);
-    todo!("構築物: Construct::from_voxels")
-}
-// 要る：World::add_construct(c) -> String（入れた構築物の id。担当：ワールド）
-fn world_add_construct(world: &mut World, c: Construct) -> String {
-    let _ = (world, c);
-    todo!("ワールド: World::add_construct")
-}
-// 要る：Construct::rigid_fit() -> (M3, V3)（今の頂点にいちばん合う、格子の向き（列が軸）と原点。担当：構築物）
-fn construct_rigid_fit(c: &Construct) -> (M3, V3) {
-    let _ = c;
-    todo!("構築物: Construct::rigid_fit")
+    if vox.is_empty() {
+        return Err(format!("{name}：ブロックがありません"));
+    }
+    let vin: Vec<VoxelIn> = vox
+        .iter()
+        .map(|(cell, mat, dev)| VoxelIn { cell: *cell, mat: mat.clone(), dev: dev.as_ref().and_then(DevIn::from_val) })
+        .collect();
+    let sp = Spawn { origin, rotation: *r, ..Default::default() };
+    let mut c = Construct::from_voxels(reg.clone(), &vin, &sp, size, None, false);
+    c.name = name.to_string();
+    if let Some(id) = id {
+        c.id = id.to_string();
+    }
+    Ok(c)
 }
 
 /// アンカーのボクセルの番号
@@ -684,7 +686,7 @@ pub fn spawn(world: &mut World, vox: &[Vox], p: V3, r: &M3, o: &SpawnOpt) -> Res
     if let Some(f) = o.lift_sdf {
         lift(&mut c, [r[0][1], r[1][1], r[2][1]], f);
     }
-    Ok(world_add_construct(world, c))
+    Ok(world.add_construct(c))
 }
 
 /// 作る関数（ensure の items）：作った構築物の id（作らなければ None）
@@ -767,7 +769,7 @@ pub fn spawn_on_map(world: &mut World, vox: &[Vox], m: &Map, place: (f64, f64, f
         lift(&mut c, up, &gh);
     }
     if o.center && !o.sink && anc_n > 0 {
-        let (rl, tl) = construct_rigid_fit(&c);
+        let (rl, tl) = c.rigid_fit(None);
         let body: Vec<Cell> = vox.iter().filter(|v| !dev_is(&v.2, &["anchor"])).map(|v| v.0).collect();
         let y0 = body.iter().map(|b| b[1]).min().unwrap_or(0);
         let wide: HashSet<(i64, i64)> = body.iter().filter(|c| c[1] == y0).map(|c| (c[0], c[2])).collect();
@@ -779,5 +781,5 @@ pub fn spawn_on_map(world: &mut World, vox: &[Vox], m: &Map, place: (f64, f64, f
         let vox2 = grounded(vox, &rl, tl, size, &gh, fmat.as_deref(), 2);
         c = construct_from_voxels(&reg, &vox2, tl, &rl, size, name, o.id)?;
     }
-    Ok(world_add_construct(world, c))
+    Ok(world.add_construct(c))
 }

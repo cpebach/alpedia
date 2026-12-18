@@ -342,23 +342,6 @@ fn center_of(planets: &[Planet], k: usize) -> V3 {
     planets.get(k).map_or([0.0; 3], |p| p.center)
 }
 
-/// 構築物 cid の操縦席に座っている人がいるか。要る：World::seated_in（仮：同じ計算）
-pub fn seated_in(world: &World, cid: &str) -> bool {
-    world.players.iter().any(|p| p.seated.as_ref().map_or(false, |s| s.0 == cid))
-}
-
-/// 構築物 cid の操縦席に座っている人が押しているキー。要る：World::keys_for（仮：同じ計算）
-pub fn keys_for(world: &World, cid: &str) -> HashSet<String> {
-    let mut out = HashSet::new();
-    for (k, p) in world.players.iter().enumerate() {
-        if p.seated.as_ref().map_or(false, |s| s.0 == cid) {
-            let keys = if k == 0 { &world.input_keys } else { &p.input_keys };
-            out.extend(keys.iter().cloned());
-        }
-    }
-    out
-}
-
 fn rotor_busy(c: &Construct, rot: usize) -> bool {
     c.devs[rot].as_ref().map_or(false, |d| (d.state.f("angle_target", 0.0) - d.state.f("angle", 0.0)).abs() > 1e-6)
 }
@@ -754,8 +737,8 @@ impl RailAddon {
     /// 構築物 1 つの車輪の 1 ティック
     fn step(&mut self, world: &mut World, cid: &str, info: &[WheelInfo], dt: f64, riding: &mut HashMap<String, Riding>) {
         // ---- ワールドを読む所（構築物を変える前に） ----
-        let seated = seated_in(world, cid);
-        let keys = if seated { keys_for(world, cid) } else { HashSet::new() };
+        let seated = world.seated_in(cid);
+        let keys = if seated { world.keys_for(cid) } else { HashSet::new() };
         let thr = if seated { (if keys.contains("w") { 1.0 } else { 0.0 }) - (if keys.contains("s") { 1.0 } else { 0.0 }) } else { 0.0 };
         let mut cr = self.cruise.get(cid).copied();
         if let Some(x) = cr {
