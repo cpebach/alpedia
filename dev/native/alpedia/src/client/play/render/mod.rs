@@ -10,6 +10,7 @@
 //! - [`layers`]：読み込み距離より遠い構築物の箱（LodLayer）・ライトの光る箱（LightLayer）
 //! - [`scenery_view`]：MOD の景色の箱
 
+pub mod carve;
 pub mod construct_view;
 pub mod decal;
 pub mod layers;

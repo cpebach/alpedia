@@ -155,6 +155,7 @@
 | X-29 | 2026-12-19 | 道具 | numpy と同じ並びの正規分布が 3 つあった（惑星の `np_normal`・道具の `npnormal`・numpy と並びの違う `Rng::normal`） | `util::nprand::Rng::normal` を numpy と同じ ziggurat 法にして一本にした。効果音・滝の絵は前と同じバイトになることを確かめた | `native/alpedia/src/util/nprand.rs`・`nprand/zig.rs` |
 | X-30 | 2026-12-19 | 遊ぶ画面 | Rust の遊ぶ画面が無く、メニューからワールドを開くと「ワールドを開く仕組みがまだありません」で戻った | 遊ぶ画面（入力・見回し・物理の進め方・カメラ・狙い・HUD・アイテムバー・一時停止メニュー・音・MOD の画面の口）を写して `set_world_opener` に入れた。新しいワールドと MOD 入りのワールドで画面を撮って確かめた | `native/alpedia/src/client/play/{scene,view,pause,text}.rs` |
 | X-31 | 2026-12-19 | 遊ぶ画面 | 画面の動作の確かめを手で行うしかなかった | 環境変数 `ALPEDIA_AUTOSHOT`（n フレーム目を PNG に保存して終わる）と `ALPEDIA_AUTOKEYS`（決めたフレームにキーを押したことにする）を足した | `native/alpedia/src/client/app.rs`・`client/play/scene.rs` |
+| X-32 | 2026-12-19 | 描画 | Rust の遊ぶ画面に掘った所・洞窟・くり抜きの詳細な形（CarveView）が無く、掘っても高さ場の地表が下がるだけで横穴や洞窟の中が描かれなかった | CarveView を Rust に写した（8 m のチャンクを距離場から作る・遠くのくり抜きは筒・地底湖の水面）。地表はその中だけの四角を描かず、描画中のチャンクが変わったら下ごしらえを使い回して作り直す | `native/alpedia/src/client/play/render/carve.rs`・`render/planet_view.rs`・`client/play/view.rs` |
 
 ## 更新の記録
 

@@ -4,6 +4,7 @@ use crate::client::gfx::{DynMesh, Gfx};
 use crate::core::planet::Planet;
 use crate::util::ValExt;
 
+use super::carve::CarveView;
 use super::planet_lod::{Lod, MAX_FAR_DETAIL};
 use super::vegetation::Veg;
 use super::{ambient, cross, def_texture, sauce_texture, set_mesh, shade_rs, sun, terrain_mode, tris32};
@@ -219,6 +220,10 @@ pub struct TerrainPatch {
     vdir: [f64; 3],
     vstep: f64,
     tex_for: Option<usize>,
+    /// 作ったときの掘った所の描画（CarveView）の版
+    carve_version: u64,
+    /// 最後に作った格子の下ごしらえ（掘った所の描画だけ変わったとき使い回す）
+    built: Option<Box<PatchJob>>,
 }
 
 impl TerrainPatch {
@@ -231,7 +236,8 @@ impl TerrainPatch {
         gfx.set_depth_write(water.node, false);
         gfx.set_bin(water.node, 10);
         TerrainPatch { root, mesh, water, water_shown: true, cells, step, anchor: None, planet: None, version: u64::MAX,
-                       center: [0.0; 3], frame: None, shown: false, job: None, last: None, vdir: [0.0; 3], vstep: 0.0, tex_for: None }
+                       center: [0.0; 3], frame: None, shown: false, job: None, last: None, vdir: [0.0; 3], vstep: 0.0, tex_for: None,
+                       carve_version: u64::MAX, built: None }
     }
 
     /// この惑星の上に詳細な地表を出しているなら (上, 接線1, 接線2, 半径, 半幅)
@@ -243,7 +249,7 @@ impl TerrainPatch {
     }
 
     /// 毎フレーム。planet：いちばん近い惑星（番号と中身）
-    pub fn update(&mut self, gfx: &mut Gfx, planet: Option<(usize, &Planet)>, player_pos: [f64; 3], origin: [f64; 3]) {
+    pub fn update(&mut self, gfx: &mut Gfx, planet: Option<(usize, &Planet)>, player_pos: [f64; 3], origin: [f64; 3], carve: Option<&CarveView>) {
         let Some((pi, pl)) = planet.filter(|(_, p)| {
             let c = p.center;
             rnorm(&[player_pos[0] - c[0], player_pos[1] - c[1], player_pos[2] - c[2]]) - p.radius <= 400.0
@@ -256,11 +262,17 @@ impl TerrainPatch {
         gfx.show(self.root, true);
         let pc = pl.center;
         let pl_local = [player_pos[0] - pc[0], player_pos[1] - pc[1], player_pos[2] - pc[2]];
-        let need = self.planet != Some(pi) || self.anchor.is_none() || self.version != pl.version;
-        if need {
+        let cv = carve.filter(|c| c.enabled).map_or(u64::MAX, |c| c.version);
+        let same = self.planet == Some(pi) && self.anchor.is_some() && self.version == pl.version;
+        if same && cv != self.carve_version {
+            // 掘った所の描画だけ変わった：同じ格子を、下ごしらえを使い回して作り直す
+            let a = self.anchor.unwrap();
+            let pre = self.built.take().filter(|b| b.planet == pi && b.n == self.cells);
+            self.build(gfx, pi, pl, a, pre.as_deref(), carve);
+        } else if !same {
             // 惑星が変わった・掘った・最初：すぐ全部作り直す
             self.job = None;
-            self.build(gfx, pi, pl, pl_local, None);
+            self.build(gfx, pi, pl, pl_local, None, carve);
         } else {
             // 動いた：何フレームかに分けて下ごしらえし、できたら入れ替える（A-36）
             let a = self.anchor.unwrap_or(pl_local);
@@ -302,7 +314,7 @@ impl TerrainPatch {
                 if self.job_step(pl, budget, target) {
                     let job = self.job.take().unwrap();
                     let pos = job.pos;
-                    self.build(gfx, pi, pl, pos, Some(&job));
+                    self.build(gfx, pi, pl, pos, Some(&job), carve);
                 }
             }
         }
@@ -355,9 +367,11 @@ impl TerrainPatch {
     }
 
     /// 地表を作る。pos：格子の真ん中（惑星ローカル）。pre：下ごしらえ（高さと色）
-    fn build(&mut self, gfx: &mut Gfx, pi: usize, pl: &Planet, pos: [f64; 3], pre: Option<&PatchJob>) {
+    fn build(&mut self, gfx: &mut Gfx, pi: usize, pl: &Planet, pos: [f64; 3], pre: Option<&PatchJob>, carve: Option<&CarveView>) {
         self.planet = Some(pi);
         self.version = pl.version;
+        let carve = carve.filter(|c| c.enabled);
+        self.carve_version = carve.map_or(u64::MAX, |c| c.version);
         let (up, r0, t1, t2) = Self::frame_of(pl, pos);
         let n = self.cells;
         let step = self.step;
@@ -378,7 +392,8 @@ impl TerrainPatch {
         let wr: Vec<f64> = sm.iter().map(|x| x[1]).collect();
         let r_nat = r.clone();
         let center = pl.center;
-        let has_craters = !pl.craters.is_empty();
+        // 掘った所は、掘った所の描画（CarveView）があればそちらで描く
+        let has_craters = !pl.craters.is_empty() && carve.is_none();
         if has_craters {
             // 掘った所：地表の下へ二分探索して、掘削跡の面まで下げる
             let pts: Vec<[f64; 3]> = (0..nv).map(|i| [center[0] + d[i][0] * r[i], center[1] + d[i][1] * r[i], center[2] + d[i][2] * r[i]]).collect();
@@ -406,6 +421,17 @@ impl TerrainPatch {
                 }
             }
         }
+        // 掘削・洞窟の詳細メッシュがある所は、地表を少し下げて詳細を優先して見せる（その中だけの四角は描かない）
+        let mut inside = vec![false; nv];
+        if let Some(c) = carve.filter(|c| c.has_active()) {
+            let lp: Vec<[f64; 3]> = (0..nv).map(|i| [d[i][0] * r[i], d[i][1] * r[i], d[i][2] * r[i]]).collect();
+            inside = c.contains(&lp);
+            for i in 0..nv {
+                if inside[i] {
+                    r[i] -= 0.08;
+                }
+            }
+        }
         self.anchor = Some(pos);
         let cen = [up[0] * r0, up[1] * r0, up[2] * r0];
         self.center = cen;
@@ -414,6 +440,7 @@ impl TerrainPatch {
             Some(j) => j.col.clone(),
             None => pl.surface_color(&d, &r_nat, &nrm),
         };
+        self.built = Some(Box::new(PatchJob { planet: pi, pos, n, d: d.clone(), sm: sm.clone(), nrm: vec![], col: col.clone() }));
         // 掘った所は土の色に
         if has_craters {
             let dirt = [0.45, 0.33, 0.22];
@@ -449,6 +476,9 @@ impl TerrainPatch {
                 let mm = m as u32;
                 quads.push([i, i + mm, i + mm + 1, i + 1]);
             }
+        }
+        if inside.iter().any(|x| *x) {
+            quads.retain(|q| !q.iter().all(|&k| inside[k as usize]));
         }
         let tris: Vec<u32> = quads.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]).collect();
         set_mesh(gfx, &mut self.mesh, &v, &tris);

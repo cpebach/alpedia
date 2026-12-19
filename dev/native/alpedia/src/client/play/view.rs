@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use crate::client::gfx::{Gfx, ROOT};
+use crate::client::play::render::carve::CarveView;
 use crate::client::play::render::construct_view::ConstructView;
 use crate::client::play::render::layers::{LightLayer, LodLayer};
 use crate::client::play::render::planet_view::{PlanetView, TerrainPatch};
@@ -29,6 +30,8 @@ pub struct WorldView {
     anchor_ver: u64,
     planets: Vec<PlanetView>,
     patch: TerrainPatch,
+    /// 掘った所・洞窟・くり抜きの詳細な形
+    carve: CarveView,
     views: HashMap<String, ConstructView>,
     /// 止まっている物の「前と同じなら描き直さない」目印
     static_key: HashMap<String, (u64, u64, u64, u64)>,
@@ -49,9 +52,10 @@ impl WorldView {
         let planets = w.planets.iter().enumerate().map(|(i, p)| PlanetView::new(gfx, root, p, i)).collect();
         let cells = gcfg(cfg).f("terrain_patch_cells", 48.0).max(8.0) as i64;
         let patch = TerrainPatch::new(gfx, root, cells, 1.0);
+        let carve = CarveView::new(gfx, root, 56.0);
         let lod = LodLayer::new(gfx, root);
         let lights = LightLayer::new(gfx, root);
-        WorldView { root, static_root, anchor: None, anchor_ver: 0, planets, patch, views: HashMap::new(), static_key: HashMap::new(),
+        WorldView { root, static_root, anchor: None, anchor_ver: 0, planets, patch, carve, views: HashMap::new(), static_key: HashMap::new(),
                     loaded: HashSet::new(), lod, lights, frame_no: 0 }
     }
 
@@ -169,7 +173,8 @@ impl WorldView {
             self.patch.anchor = None;
         }
         let far_d = g.f("terrain_far_detail", 360.0);
-        self.patch.update(gfx, npl.map(|i| (i, &w.planets[i])), ppos, origin);
+        self.carve.update(gfx, npl.map(|i| (i, &w.planets[i])), ppos, origin);
+        self.patch.update(gfx, npl.map(|i| (i, &w.planets[i])), ppos, origin, Some(&self.carve));
         for (i, pv) in self.planets.iter_mut().enumerate() {
             pv.set_far_detail(far_d);
             if let Some(p) = w.planets.get(i) {
@@ -203,6 +208,7 @@ impl WorldView {
             p.remove(gfx);
         }
         self.patch.remove(gfx);
+        self.carve.remove(gfx);
         gfx.remove(self.root);
     }
 }
