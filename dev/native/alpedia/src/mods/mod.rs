@@ -6,6 +6,8 @@
 //!
 //! 新しい MOD のプログラムを足すときは、`src/mods/<id>/mod.rs` を作り、下の [`ENTRIES`] に 1 行足す。
 
+pub mod city;
+
 use crate::client::addon::{ClientAddon, ClientCx};
 use crate::core::hooks::AddonRef;
 
@@ -20,7 +22,9 @@ pub struct ModEntry {
 }
 
 /// 組み込みの MOD の一覧（MOD の担当がここに足す）
-pub const ENTRIES: &[ModEntry] = &[];
+pub const ENTRIES: &[ModEntry] = &[
+    ModEntry { id: "city", world: Some(city::world_addon), client: Some(city::client_addon) },
+];
 
 fn entry(id: &str) -> Option<&'static ModEntry> {
     ENTRIES.iter().find(|e| e.id == id)
