@@ -156,6 +156,10 @@
 | X-30 | 2026-12-19 | 遊ぶ画面 | Rust の遊ぶ画面が無く、メニューからワールドを開くと「ワールドを開く仕組みがまだありません」で戻った | 遊ぶ画面（入力・見回し・物理の進め方・カメラ・狙い・HUD・アイテムバー・一時停止メニュー・音・MOD の画面の口）を写して `set_world_opener` に入れた。新しいワールドと MOD 入りのワールドで画面を撮って確かめた | `native/alpedia/src/client/play/{scene,view,pause,text}.rs` |
 | X-31 | 2026-12-19 | 遊ぶ画面 | 画面の動作の確かめを手で行うしかなかった | 環境変数 `ALPEDIA_AUTOSHOT`（n フレーム目を PNG に保存して終わる）と `ALPEDIA_AUTOKEYS`（決めたフレームにキーを押したことにする）を足した | `native/alpedia/src/client/app.rs`・`client/play/scene.rs` |
 | X-32 | 2026-12-19 | 描画 | Rust の遊ぶ画面に掘った所・洞窟・くり抜きの詳細な形（CarveView）が無く、掘っても高さ場の地表が下がるだけで横穴や洞窟の中が描かれなかった | CarveView を Rust に写した（8 m のチャンクを距離場から作る・遠くのくり抜きは筒・地底湖の水面）。地表はその中だけの四角を描かず、描画中のチャンクが変わったら下ごしらえを使い回して作り直す | `native/alpedia/src/client/play/render/carve.rs`・`render/planet_view.rs`・`client/play/view.rs` |
+| X-33 | 2026-12-19 | 画面 | Rust の遊ぶ画面のブロックプログラムの画面が仮（準備中と出るだけ）で、ブロックで組めなかった | BlockEditor を Rust に写した（パレット・入れ子の箱・値の札・値を選ぶ窓・ヒント・保存で .py を作って確かめる）。「Python をコピー」は OS の道具（PowerShell・pbcopy・wl-copy・xclip）でクリップボードへ。動作の確かめに ALPEDIA_AUTOKEYS の `ui:x:y`・`open:blocks` を足した | `native/alpedia/src/client/panels/blocks.rs`・`util/clipboard.rs`・`client/play/scene.rs` |
+| X-34 | 2026-12-19 | 画面 | カメラモード（C）が仮で、自撮り・写真が撮れなかった | CameraMode を Rust に写した（自分のまわりを回るカメラ・距離・高さ・視野角・傾き・モーション・体の向き・パネルを隠す・写真を photos/ に保存）。HUD・ブロックの枠の表示の切替が効くようにし、写真の後に MOD の on_photo を呼ぶ | `native/alpedia/src/client/panels/camera.rs`・`client/play/scene.rs` |
+| X-35 | 2026-12-19 | 画面 | マップ（K）が仮で、訪れた場所・路線・軌道が見られなかった | MapScreen を Rust に写した（正距方位図法の地図・場所の札・路線・目盛り・惑星のタブ・軌道のタブ：予測の線・Ap/Pe・公転の円・影響圏）。MOD の「くわしい画面を開く」も | `native/alpedia/src/client/panels/map.rs` |
+| X-36 | 2026-12-19 | 操作 | 前の Rust の画面ではタッチの HUD が空の代わり（TouchStub）で、タッチの操作（controls.touch）を ON にしても動く・見回す手段が無く、近くの物も文字でしか出なかった | TouchHud を Rust に写した（右上のボタン・近くの物の札（歯車で設定）・右下の操作ボタン・操縦席のキーのボタン（プログラムが読むキーも）・仮想ジョイスティック・なぞって見回す・タップで使う／置く・長押しで掘る）。右上のボタンと札はキーボードでも出して Alt でクリックできる。右端のボタンの文字が切れていたのを直した | `native/alpedia/src/client/play/touch.rs`・`client/play/scene.rs` |
 
 ## 更新の記録
 

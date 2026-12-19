@@ -15,7 +15,6 @@
 //! | F1（操作とキー設定） | [`keys_panel_play`]`(extra_help)`、メニューからは [`keys_panel_menu`]`()` |
 //! | C（カメラモード） | [`camera_mode`]`(play, emotes)` |
 //! | K（マップ） | [`map_screen`]`(play, select, openable)` |
-//! | タッチ操作の HUD | [`touch::TouchHud::new`]（画面の重なりではなく、ずっと出しておく物） |
 //!
 //! # 遊ぶ画面への頼みごと
 //! パネルは `&mut PlayCtx` しか持たないので、遊ぶ画面にしか出来ないこと（MOD の画面を開く・カメラを動かす・
@@ -37,7 +36,6 @@ pub mod keys;
 pub mod map;
 pub mod script;
 pub mod seat;
-pub mod touch;
 pub mod w;
 
 use std::cell::RefCell;

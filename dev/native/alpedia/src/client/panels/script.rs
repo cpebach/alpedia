@@ -127,6 +127,12 @@ impl ScriptPanel {
                            status_t: 0.0, blocks: false })
     }
 
+    /// 開いたときに出す知らせ
+    pub fn with_status(mut self, msg: &str) -> Self {
+        self.status = msg.to_string();
+        self
+    }
+
     fn index(&self, w: &World) -> Option<usize> {
         let c = w.constructs.get(&self.cid)?;
         let i = *c.index.get(&self.cell)?;

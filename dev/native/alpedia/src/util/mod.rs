@@ -5,5 +5,6 @@ pub mod config;
 pub mod log;
 pub mod nprand;
 pub mod v3;
+pub mod clipboard;
 
 pub use val::{Val, ValExt, Dict};

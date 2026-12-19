@@ -14,6 +14,7 @@ use crate::client::icons;
 use crate::client::panels::{self, PanelReq};
 use crate::client::play::pause::Pause;
 use crate::client::play::text::{self, HELP, QUIET_DEVICES, SEAT_KEYS};
+use crate::client::play::touch::{TouchHud, TouchReq, MOUSE};
 use crate::client::play::view::WorldView;
 use crate::client::sound;
 use crate::client::ui::{half_width, to_ui, OvId, Overlay, Txt, Ui};
@@ -144,6 +145,8 @@ pub struct PlayScene {
     ui: Ui<PlayCtx>,
     mod_hud: Overlay,
     hud: Hud,
+    /// 画面のボタン・近くの物の札・仮想ジョイスティック
+    touch_hud: TouchHud,
     addons: Vec<Box<dyn ClientAddon>>,
     addon_err: HashSet<String>,
     reqs: Vec<ClientReq>,
@@ -187,6 +190,8 @@ pub struct PlayScene {
     origin: V3,
     cam_fwd: V3,
     cam_up: V3,
+    /// 縦の視野角（度。前のフレーム）
+    vfov: f64,
     ui_was_open: bool,
     leave: Option<LeaveAction>,
     /// 動作の確かめ：環境変数 ALPEDIA_AUTOKEYS="フレーム:キー,…"（キーは設定のキーの名前・"click0"/"click1"・
@@ -280,14 +285,15 @@ impl PlayScene {
         let wv = WorldView::new(gfx, &world, &app.cfg);
         let hud = Hud::new(gfx, wv.root);
         let mod_hud = Overlay::new(gfx, MOD_BIN);
+        let touch_hud = TouchHud::new(gfx);
         let play = PlayCtx { world, cfg: app.cfg.clone(), is_client, camera_mode: false, leave: None, extra: Box::new(()) };
         let mut s = PlayScene {
-            play, ui: Ui::new(), mod_hud, hud, addons: vec![], addon_err: HashSet::new(), reqs: vec![], wv, host: None, client: None, editing: None,
+            play, ui: Ui::new(), mod_hud, hud, touch_hud, addons: vec![], addon_err: HashSet::new(), reqs: vec![], wv, host: None, client: None, editing: None,
             bodies: HashMap::new(), labels: HashMap::new(), held: HashSet::new(), grabbed: false, alt_free: false, yaw_fwd: None,
             pitch: 0.0, third: false, was_seated: false, third_before_seat: false, sel: 0, dir_index: 0, hit: None,
             aim_txt: String::new(), near_list: vec![], show_help: false, debug_hud: false, mod_hide_hud: false, cam_override: None,
             acc: 0.0, phys_rest: None, lit: HashSet::new(), snd_t: 0.0, perf: Perf::default(), origin: [0.0; 3], cam_fwd: [1.0, 0.0, 0.0],
-            cam_up: [0.0, 0.0, 1.0], ui_was_open: false, leave: None, autokeys: parse_autokeys(), frame_no: 0,
+            cam_up: [0.0, 0.0, 1.0], vfov: 60.0, ui_was_open: false, leave: None, autokeys: parse_autokeys(), frame_no: 0,
         };
         s.origin = s.play.world.local_player().eye();
         // 見ている向き（保存した向きから）
@@ -371,18 +377,52 @@ impl PlayScene {
                 self.leave = Some(LeaveAction::parse("quit", !self.play.is_client, ""));
                 return false;
             }
-            // MOD の HUD のボタン（カーソルが出ているとき）
-            if kind == "button" && ev.a > 0.5 && (!self.grabbed || self.alt_free) && self.ui.is_empty() {
+            // MOD の HUD のボタン・画面のボタン（カーソルが出ているとき）
+            let free = (!self.grabbed || self.alt_free) && self.ui.is_empty();
+            if kind == "button" && ev.a > 0.5 && free {
                 let (x, y) = self.ui.mouse;
                 if let Some(act) = self.mod_hud.click(x, y) {
                     self.mod_hud_click(gfx, act);
                     continue;
                 }
+                if ev.n == 0 && self.touch_hud.down(gfx, &self.play.cfg, MOUSE, x, y) {
+                    continue;
+                }
+            }
+            if kind == "button" && ev.a < 0.5 && ev.n == 0 {
+                let (x, y) = self.ui.mouse;
+                self.touch_hud.up(gfx, &self.play.cfg, MOUSE, x, y);
             }
             if kind == "cursor" && self.ui.is_empty() {
                 let (x, y) = to_ui(gfx, ev.a, ev.b);
                 self.ui.mouse = (x, y);
                 self.mod_hud.hover(gfx, x, y);
+                self.touch_hud.moved(gfx, MOUSE, x, y);
+            }
+            if let Some(ph) = kind.strip_prefix("touch:") {
+                // 指：画面のボタン・ジョイスティック・なぞる（パネルが開いているときはパネルのクリックにする）
+                let (x, y) = to_ui(gfx, ev.a, ev.b);
+                if !self.ui.is_empty() {
+                    self.ui.mouse = (x, y);
+                    let b = match ph {
+                        "start" => Some(1.0),
+                        "end" => Some(0.0),
+                        _ => None,
+                    };
+                    if let Some(a) = b {
+                        let e = crate::view::Event { kind: "button".into(), a, b: 0.0, n: 0 };
+                        self.ui.event(gfx, &mut self.play, &e);
+                    }
+                    continue;
+                }
+                match ph {
+                    "start" => {
+                        self.touch_hud.down(gfx, &self.play.cfg, ev.n, x, y);
+                    }
+                    "move" => self.touch_hud.moved(gfx, ev.n, x, y),
+                    _ => self.touch_hud.up(gfx, &self.play.cfg, ev.n, x, y),
+                }
+                continue;
             }
             if self.ui.event(gfx, &mut self.play, &ev) {
                 continue;
@@ -424,6 +464,7 @@ impl PlayScene {
                 self.sel = (self.sel as i64 + d).rem_euclid(9) as usize;
             } else if kind == "focus" && ev.a < 0.5 {
                 self.held.clear();
+                self.touch_hud.release_all(gfx);
             }
         }
         if dx != 0.0 || dy != 0.0 {
@@ -1134,7 +1175,8 @@ impl PlayScene {
     }
 
     fn overlay(&mut self, gfx: &mut Gfx) {
-        let shown = !self.mod_hide_hud && (!self.play.camera_mode) && !self.ui_covers();
+        let cam_ui = self.ui.top_mut::<panels::camera::CameraMode>().map_or(false, |c| c.ui_on());
+        let shown = !self.mod_hide_hud && (!self.play.camera_mode || cam_ui) && !self.ui_covers();
         if shown != self.hud.shown {
             self.hud.shown = shown;
             self.hud.ov.show_all(gfx, shown);
@@ -1196,7 +1238,7 @@ impl PlayScene {
         ov.set_text(gfx, self.hud.item, &it);
         ov.set_pos(gfx, self.hud.item, 0.0, -0.5 + 0.13);
         // 右：近くの触れる物（見ている物が使えないとき E で使う物）
-        let near_txt = if self.near_list.is_empty() || self.hit.as_ref().map_or(false, |h| h.kind == "voxel") {
+        let near_txt = if true || self.near_list.is_empty() || self.hit.as_ref().map_or(false, |h| h.kind == "voxel") {
             String::new()
         } else {
             let e = panels::key_name(&ctl(&self.play.cfg, "interact", "e"));
@@ -1213,6 +1255,80 @@ impl PlayScene {
         ov.show(gfx, self.hud.near, !near_txt.is_empty());
         ov.set_pos(gfx, self.hud.near, hw - 0.02, 0.0);
         self.hotbar(gfx);
+    }
+
+    /// 画面のボタン（タッチ操作の HUD）を動かして、押された物を行う
+    fn update_touch(&mut self, gfx: &mut Gfx, dt: f64) {
+        let active = self.ui.is_empty() && !self.play.camera_mode && self.cam_override.is_none() && !self.mod_hide_hud;
+        let touch = self.touch_mode();
+        let (usable, settings) = match self.hit.clone() {
+            Some(h) if touch && active => {
+                let set = h.kind == "voxel" && h.construct.as_ref().and_then(|c| self.play.world.constructs.get(c))
+                    .and_then(|c| c.devs.get(h.index)).map_or(false, |d| d.is_some());
+                (self.usable(gfx, &h), set)
+            }
+            _ => (false, false),
+        };
+        self.touch_hud.update(gfx, &self.play.world, &self.play.cfg, dt, active, usable, settings, &self.near_list);
+        for r in self.touch_hud.take_reqs() {
+            match r {
+                TouchReq::Key(k) => self.key(gfx, &k),
+                TouchReq::Camera => self.enter_camera(gfx),
+                TouchReq::Exit => {
+                    self.play.world.interact(None);
+                    self.sfx("seat");
+                }
+                TouchReq::Editor => self.open_editor(gfx),
+                TouchReq::Remove => self.click(0),
+                TouchReq::Place => self.click(1),
+                TouchReq::Target(t, settings) => {
+                    if settings || t.kind == "p" {
+                        self.hit = Some(t.hit.clone());
+                        self.open_editor(gfx);
+                    } else {
+                        self.do_interact(gfx, &t.hit);
+                    }
+                }
+                TouchReq::World(kind, x, y) => self.touch_action(gfx, kind, x, y),
+            }
+        }
+    }
+
+    /// タッチ：画面の (x, y) を触った。kind = "tap"（使う／置く）・"hold"（長押し：壊す・掘る）
+    fn touch_action(&mut self, gfx: &mut Gfx, kind: &str, x: f64, y: f64) {
+        if self.play.world.local_player().seated.is_some() || !self.ui.is_empty() {
+            return;
+        }
+        let (o, look, up) = (self.origin, self.cam_fwd, self.cam_up);
+        let right = unit(cross(up, look)); // 画面の右（左手系：右 = 上 × 前）
+        let cu = cross(look, right);
+        let t = (self.vfov.to_radians() / 2.0).tan();
+        let d = unit(add(add(look, scl(right, x * 2.0 * t)), scl(cu, y * 2.0 * t)));
+        let p = self.play.world.local_player();
+        let reach = p.defn.f("reach", 8.0) + norm(sub(o, p.eye()));
+        let hit = self.play.world.raycast(o, d, reach);
+        if kind == "hold" {
+            match hit {
+                Some(h) if h.kind == "voxel" => {
+                    if self.play.world.remove(Some(&h)) {
+                        self.sfx("break");
+                    }
+                }
+                Some(h) if h.kind == "terrain" || h.kind == "water" => {
+                    if self.play.world.dig(Some(&h), 0.8) {
+                        self.sfx("dig");
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        let Some(h) = hit else { return };
+        if self.usable(gfx, &h) {
+            self.do_interact(gfx, &h);
+        } else if matches!(h.kind.as_str(), "voxel" | "terrain" | "water") || h.extra.b("placeable", false) {
+            self.place(Some(&h));
+        }
     }
 
     /// 画面全体をふさぐパネル（プログラム・ブロックの編集）が開いているか
@@ -1355,6 +1471,37 @@ impl PlayScene {
             self.held.remove(h);
         } else if k == "host" {
             self.start_hosting();
+        } else if let Some(r) = k.strip_prefix("ui:") {
+            // UI の (x, y) を押して放す
+            let v: Vec<f64> = r.split(':').filter_map(|x| x.parse().ok()).collect();
+            if v.len() == 2 {
+                self.ui.set_mouse(v[0], v[1]);
+                for a in [1.0, 0.0] {
+                    let ev = crate::view::Event { kind: "button".into(), a, b: 0.0, n: 0 };
+                    self.ui.event(gfx, &mut self.play, &ev);
+                }
+            }
+        } else if let Some(r) = k.strip_prefix("tap:") {
+            // 画面のボタン（タッチの HUD）を UI の (x, y) で指 1 本で触って離す
+            let v: Vec<f64> = r.split(':').filter_map(|x| x.parse().ok()).collect();
+            if v.len() == 2 {
+                self.touch_hud.down(gfx, &self.play.cfg, 0, v[0], v[1]);
+                self.touch_hud.up(gfx, &self.play.cfg, 0, v[0], v[1]);
+            }
+        } else if let Some(what) = k.strip_prefix("open:") {
+            // 最初のコンピューターでパネルを開く（blocks / script）・マップ・カメラモード
+            let first = self.play.world.constructs.iter().find_map(|(cid, c)| {
+                c.devs.iter().position(|d| d.as_ref().map_or(false, |d| c.reg.device_type(&d.def) == Some("computer"))).map(|i| (cid.clone(), i))
+            });
+            let p = match (what, first) {
+                ("blocks", Some((cid, i))) => panels::block_editor(&mut self.play, &cid, i),
+                ("script", Some((cid, i))) => panels::script_panel(&mut self.play, &cid, i),
+                _ => None,
+            };
+            match p {
+                Some(p) => self.open(gfx, p),
+                None => log::warn!(target: "play", "自動の入力: {what} を開けません"),
+            }
         } else if k == "click0" || k == "click1" {
             self.click(if k == "click0" { 0 } else { 1 });
         } else if !self.ui.is_empty() {
@@ -1420,14 +1567,26 @@ impl GameScene for PlayScene {
             p.look_fwd = fwd;
             p.pitch = pitch;
         }
+        // 画面をなぞった量（タッチ）
+        let [tdx, tdy] = self.touch_hud.take_look();
+        if tdx != 0.0 || tdy != 0.0 {
+            let sens = (self.play.cfg.get("controls").map_or(60.0, |c| c.f("mouse_sensitivity", 60.0)) * 1.6).to_radians();
+            self.turn(tdx, -tdy, sens);
+        }
+        let (fwd, right, up, look) = if tdx != 0.0 || tdy != 0.0 { self.look_vectors() } else { (fwd, right, up, look) };
         let cfg = &self.play.cfg;
-        let hk = |a: &str, d: &str| -> f64 { if self.held.contains(&ctl(cfg, a, d)) { 1.0 } else { 0.0 } };
+        let vk = &self.touch_hud.vkeys;
+        let hk = |a: &str, d: &str| -> f64 {
+            let k = ctl(cfg, a, d);
+            if self.held.contains(&k) || vk.contains(&k) { 1.0 } else { 0.0 }
+        };
+        let stick = self.touch_hud.stick;
         let busy = !self.ui.is_empty() || self.play.camera_mode || self.cam_override.is_some();
         let seated = self.play.world.local_player().seated.is_some();
         let mut mv = [0.0; 3];
         if !seated && !busy {
-            let a = hk("forward", "w") - hk("back", "s");
-            let b = hk("right", "d") - hk("left", "a");
+            let a = hk("forward", "w") - hk("back", "s") + stick[1];
+            let b = hk("right", "d") - hk("left", "a") + stick[0];
             mv = add(scl(fwd, a), scl(right, b));
             if norm(mv) > 1.0 {
                 mv = unit(mv);
@@ -1436,7 +1595,7 @@ impl GameScene for PlayScene {
         let jump = hk("jump", "space") != 0.0 && !seated && !busy;
         let thrust = if !busy { add(scl(mv, 0.6), scl(up, hk("jump", "space") - hk("down", "left control"))) } else { [0.0; 3] };
         self.play.world.input_keys = if seated && !busy {
-            self.held.iter().filter(|k| SEAT_KEYS.contains(&k.as_str())).cloned().collect()
+            self.held.iter().chain(vk.iter()).filter(|k| SEAT_KEYS.contains(&k.as_str())).cloned().collect()
         } else {
             HashSet::new()
         };
@@ -1496,12 +1655,14 @@ impl GameScene for PlayScene {
             self.bodies(gfx);
         }
         let g = self.play.cfg.get("graphics").cloned().unwrap_or(Val::Null);
-        let fov = self.cam_override.map(|c| c.3).unwrap_or_else(|| g.f("fov", 80.0));
+        let cam_fov = self.ui.top_mut::<panels::camera::CameraMode>().map(|c| c.fov());
+        let fov = self.cam_override.map(|c| c.3).or(cam_fov).unwrap_or_else(|| g.f("fov", 80.0));
         let (ww, hh) = gfx.size();
         let (ww, hh) = (ww as f64, hh as f64);
         let hfov = fov.to_radians(); // 横の視野角
         let vfov = (2.0 * ((hfov / 2.0).tan() * hh / ww.max(1.0)).atan()).to_degrees();
         gfx.camera([0.0; 3], cl, cu, vfov, 0.05);
+        self.vfov = vfov;
         let far = g.f("view_distance", 3000.0);
         let mut addons = std::mem::take(&mut self.addons);
         {
@@ -1513,7 +1674,8 @@ impl GameScene for PlayScene {
             });
         }
         self.addons = addons;
-        if self.play.camera_mode || self.cam_override.is_some() {
+        let cam_frame = self.ui.top_mut::<panels::camera::CameraMode>().map_or(false, |c| c.frame_on());
+        if (self.play.camera_mode && !cam_frame) || self.cam_override.is_some() {
             self.hit = None;
             gfx.show(self.hud.highlight, false);
             gfx.show(self.hud.ghost, false);
@@ -1523,6 +1685,7 @@ impl GameScene for PlayScene {
         }
         self.near_list = if self.ui.is_empty() { self.nearby_targets(gfx) } else { vec![] };
         self.overlay(gfx);
+        self.update_touch(gfx, dt);
         self.update_sound(gfx, dt);
         self.ui.update(gfx, &mut self.play, dt);
         self.handle_reqs(gfx);
@@ -1587,6 +1750,7 @@ impl GameScene for PlayScene {
         self.ui.close_all(gfx, &mut self.play);
         self.hud.destroy(gfx);
         self.mod_hud.destroy(gfx);
+        self.touch_hud.destroy(gfx);
         self.wv.destroy(gfx);
         gfx.grab(false);
         app.cfg = self.play.cfg.clone();

@@ -240,6 +240,10 @@ impl<C: 'static> Ui<C> {
     }
 
     /// 開いている画面の数
+    /// マウスの位置を決める（UI の座標。動作の確かめ用）
+    pub fn set_mouse(&mut self, x: f64, y: f64) {
+        self.mouse = (x, y);
+    }
     pub fn len(&self) -> usize {
         self.stack.len()
     }
