@@ -111,6 +111,13 @@ impl View {
         self.font.as_ref().map(|f| f.line_h * size / f.px)
     }
 
+    /// 1 行の文字の幅（size を 1 行の高さとしたとき。改行は数えない）。フォントが無ければ None
+    pub fn text_width(&self, text: &str, size: f32) -> Option<f32> {
+        let f = self.font.as_ref()?;
+        let k = size / f.px;
+        Some(text.chars().filter(|c| *c != '\n').map(|c| f.font.metrics(c, f.px).advance_width * k).sum())
+    }
+
     /// 文字のメッシュを作る（メッシュ m の頂点・三角形・テクスチャを置きかえる）。座標は size が 1 行の高さになる単位で、
     /// 1 行目の上が y=0（下へ負）、x は右へ。align：0 左・1 中央・2 右。max_width > 0 なら折り返す。戻り値 (幅, 高さ)。
     /// もとの既定値は max_width=0, align=0, line_height=1.25
