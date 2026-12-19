@@ -46,9 +46,16 @@
 //! for w in br.worlds(3.5) { /* w.ip, w.port, w.info */ }
 //! ```
 //! `Conn` は複製しても同じつながりで、`HashMap` のキーにできる（つながりの番号で比べる）。
+//!
+//! ゲームの同期は `game`（ホスト：`HostSession`）・`client`（参加者：`Joiner`・`ClientSession`）・`sync`（状態の送り方）・
+//! `menuhost`（メニューの口）。
 
 pub mod auth;
+pub mod client;
 pub mod discovery;
+pub mod game;
+pub mod menuhost;
+pub mod sync;
 pub mod msg;
 pub mod transport;
 

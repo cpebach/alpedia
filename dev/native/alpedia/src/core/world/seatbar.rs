@@ -279,6 +279,10 @@ impl World {
 
     /// 操縦席で押されたキー：数字はホットバーの欄。何も動かないキーなら知らせる
     pub fn key_pressed(&mut self, key: &str, player: Option<usize>) {
+        if crate::net::sync::is_client(self) {
+            crate::net::sync::forward_act(self, "key", None, serde_json::json!({"key": key}));
+            return;
+        }
         let pk = self.who(player);
         let Some((cid, _)) = self.seat_of(pk) else { return };
         let digit = key.len() == 1 && "123456789".contains(key);

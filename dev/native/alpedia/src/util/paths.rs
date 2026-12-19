@@ -63,7 +63,16 @@ pub fn saves() -> PathBuf {
     root().join("saves")
 }
 pub fn mods() -> PathBuf {
-    root().join("mods")
+    MODS_OVERRIDE.with(|m| m.borrow().clone()).unwrap_or_else(|| root().join("mods"))
+}
+
+thread_local! {
+    static MODS_OVERRIDE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// このスレッドの MOD のフォルダを別の所にする（マルチプレイの参加者：ホストから受け取った MOD。None で元に戻す）
+pub fn set_mods_override(p: Option<PathBuf>) {
+    MODS_OVERRIDE.with(|m| *m.borrow_mut() = p);
 }
 pub fn sauce() -> PathBuf {
     root().join("sauce")

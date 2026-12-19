@@ -35,6 +35,12 @@ impl World {
 
     /// E：座っていれば降りる。機器なら座る・MOD・ベッド・タンクの中身・アクチュエーター・機器ごとの動作。ブロックなら説明
     pub fn interact(&mut self, hit: Option<&Hit>) {
+        if crate::net::sync::is_client(self) {
+            let look = crate::net::sync::look_at(self, hit);
+            let x = crate::net::sync::interact_extra(self, hit);
+            crate::net::sync::forward_act(self, "interact", look, x);
+            return;
+        }
         let k = self.actor.min(self.players.len() - 1);
         if self.players[k].seated.is_some() {
             self.players[k].seated = None;
@@ -151,6 +157,12 @@ impl World {
 
     /// 読み込んだ構築物をプレイヤーの前に置く。サバイバルでは資源を払う。置いた構築物の id
     pub fn place_import(&mut self, data: ImportData, position: Option<V3>, look_dir: Option<V3>) -> Option<String> {
+        if crate::net::sync::is_client(self) {
+            let x = serde_json::json!({"data": crate::net::sync::pack_import(&data)});
+            crate::net::sync::forward_act(self, "import", look_dir, x);
+            self.message(&format!("読み込み: {}（ホストに送りました）", data.name));
+            return None;
+        }
         if data.voxels.is_empty() {
             self.message("ボクセルが0個でした");
             return None;

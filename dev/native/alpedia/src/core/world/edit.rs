@@ -117,6 +117,12 @@ impl World {
 
     /// 置く。hit が構築物のブロックならその面の隣に、地面・水面・MOD の置ける所なら新しい構築物、何も無ければ目の前 3 m に
     pub fn place(&mut self, hit: Option<&Hit>, item: &Item, dir_index: usize, look_dir: V3) -> bool {
+        if crate::net::sync::is_client(self) {
+            // マルチプレイの参加者：ホストのワールドで置く
+            let x = serde_json::json!({"item": [item.kind(), item.id()], "dir": dir_index, "air": hit.is_none()});
+            crate::net::sync::forward_act(self, "place", Some(look_dir), x);
+            return true;
+        }
         if !self.item_allowed(item) {
             self.message("それは今はまだ使えません（物語が進むと使えるようになります）");
             return false;
@@ -234,6 +240,11 @@ impl World {
 
     /// ブロックを消す（費用は戻す）。分かれた部分は別の構築物に
     pub fn remove(&mut self, hit: Option<&Hit>) -> bool {
+        if crate::net::sync::is_client(self) {
+            let look = crate::net::sync::look_at(self, hit);
+            crate::net::sync::forward_act(self, "remove", look, serde_json::json!({}));
+            return true;
+        }
         let Some(h) = hit.filter(|h| h.kind == "voxel") else { return false };
         let cid = h.construct.clone().unwrap_or_default();
         let i = h.index;
@@ -271,6 +282,11 @@ impl World {
 
     /// 左クリック：地面を掘る（資源は MOD が受け取る）。水面は MOD が使えば使う
     pub fn dig(&mut self, hit: Option<&Hit>, radius: f64) -> bool {
+        if crate::net::sync::is_client(self) {
+            let look = crate::net::sync::look_at(self, hit);
+            crate::net::sync::forward_act(self, "dig", look, serde_json::json!({}));
+            return true;
+        }
         let Some(h) = hit else { return false };
         if h.kind == "water" {
             let h = h.clone();
