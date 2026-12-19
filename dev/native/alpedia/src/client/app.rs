@@ -172,6 +172,26 @@ impl App {
         self.mode = Mode::Menu(Box::new(Menu { ui, cx }));
     }
 
+    /// メニューから、すぐ参加を始める（--join）
+    pub fn join_direct(&mut self, addr: &str) {
+        self.open_menu(None);
+        let (host, port) = match addr.rsplit_once(':') {
+            Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.parse().unwrap_or(0)),
+            _ => (addr.to_string(), 0),
+        };
+        if let Mode::Menu(m) = &mut self.mode {
+            let cx = &mut m.cx;
+            let port = if port == 0 { cx.host.default_port() } else { port };
+            let mp = cx.cfg.get("multiplayer").cloned().unwrap_or(Val::Null);
+            let (name, pw) = (mp.s("name", "player1").to_string(), mp.s("password", "").to_string());
+            match cx.host.join(&host, port, &name, &pw) {
+                Ok(j) => cx.joining = Some(j),
+                Err(e) => cx.notice = Some(MenuNotice::JoinFailed(e)),
+            }
+        }
+        self.goto_page("joining");
+    }
+
     /// メニューのページを名前で開く（試し・撮影用。[`MainMenu::show_page`]）
     pub fn goto_page(&mut self, name: &str) {
         if let Mode::Menu(m) = &mut self.mode {
@@ -363,11 +383,19 @@ fn joined_result(cx: &mut MenuCtx) -> Option<Box<dyn Any>> {
 
 /// 画面のあるゲームを始める（終わるまで戻らない）。world：始めから遊ぶワールド（無ければメニュー）
 pub fn run(cfg: Val, world: Option<String>) -> Result<(), String> {
+    run_with(cfg, world, None)
+}
+
+/// join：始めから参加するホスト（"IP" か "IP:ポート"）
+pub fn run_with(cfg: Val, world: Option<String>, join: Option<String>) -> Result<(), String> {
     set_world_opener(crate::client::play::open_world);
+    set_joined_opener(crate::client::play::open_joined);
+    set_menu_host(crate::net::menuhost::make);
     let mut app = App::new(cfg)?;
-    match world {
-        Some(w) => app.play(&w),
-        None => app.open_menu(None),
+    match (world, join) {
+        (_, Some(j)) => app.join_direct(&j),
+        (Some(w), None) => app.play(&w),
+        (None, None) => app.open_menu(None),
     }
     app.run_loop();
     Ok(())

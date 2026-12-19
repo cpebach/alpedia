@@ -56,7 +56,7 @@ impl MenuHost for NetMenuHost {
         Ok(Box::new(Joiner::start(JoinCfg::new(host, port, name, password))))
     }
     fn keys_panel(&mut self) -> Option<Box<dyn Screen<menu::MenuCtx>>> {
-        self.inner.as_mut().and_then(|h| h.keys_panel())
+        self.inner.as_mut().and_then(|h| h.keys_panel()).or_else(|| Some(crate::client::panels::keys_panel_menu()))
     }
     fn default_port(&self) -> u16 {
         super::PORT

@@ -316,6 +316,7 @@ impl MainMenu {
             "new" => Page::New,
             "settings" => Page::GameSettings,
             "multi" => Page::Multi,
+            "joining" => Page::Joining,
             "scenarios" => Page::Scenarios(0),
             "mods" => {
                 self.new = None;

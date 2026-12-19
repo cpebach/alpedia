@@ -12,7 +12,6 @@ use crate::client::app::{AppCtx, GameScene, LeaveAction, SceneResult};
 use crate::client::gfx::{self, DynMesh, Gfx, Rgba};
 use crate::client::icons;
 use crate::client::panels::{self, PanelReq};
-use crate::client::play::hooks::{make_net_hook, NetHook};
 use crate::client::play::pause::Pause;
 use crate::client::play::text::{self, HELP, QUIET_DEVICES, SEAT_KEYS};
 use crate::client::play::view::WorldView;
@@ -20,6 +19,8 @@ use crate::client::sound;
 use crate::client::ui::{half_width, to_ui, OvId, Overlay, Txt, Ui};
 use crate::core::hooks::{Hit, Item};
 use crate::core::world::World;
+use crate::net::client::{ClientSession, JoinResult};
+use crate::net::game::{HostCfg, HostSession};
 use crate::util::v3::{add, cross, dot, norm, scl, sub, V3};
 use crate::util::{Val, ValExt};
 
@@ -147,7 +148,12 @@ pub struct PlayScene {
     addon_err: HashSet<String>,
     reqs: Vec<ClientReq>,
     wv: WorldView,
-    net: Option<Box<dyn NetHook>>,
+    /// LAN に公開中（ホスト）
+    host: Option<HostSession>,
+    /// マルチプレイに参加中
+    client: Option<ClientSession>,
+    /// 機器・プログラムの画面で触っている構築物（参加中は変えた分をホストへ送る）
+    editing: Option<String>,
     bodies: HashMap<String, Body>,
     labels: HashMap<String, gfx::Text>,
     // 入力
@@ -254,6 +260,13 @@ fn ctl(cfg: &Val, action: &str, d: &str) -> String {
 
 impl PlayScene {
     /// ワールドを開いた直後の遊ぶ画面を作る
+    /// マルチプレイに参加して開く
+    pub fn new_client(app: &mut AppCtx, world: World, session: ClientSession) -> PlayScene {
+        let mut s = PlayScene::new(app, world, true);
+        s.client = Some(session);
+        s
+    }
+
     pub fn new(app: &mut AppCtx, mut world: World, is_client: bool) -> PlayScene {
         let gfx = &mut app.gfx;
         panels::install();
@@ -269,7 +282,7 @@ impl PlayScene {
         let mod_hud = Overlay::new(gfx, MOD_BIN);
         let play = PlayCtx { world, cfg: app.cfg.clone(), is_client, camera_mode: false, leave: None, extra: Box::new(()) };
         let mut s = PlayScene {
-            play, ui: Ui::new(), mod_hud, hud, addons: vec![], addon_err: HashSet::new(), reqs: vec![], wv, net: None,
+            play, ui: Ui::new(), mod_hud, hud, addons: vec![], addon_err: HashSet::new(), reqs: vec![], wv, host: None, client: None, editing: None,
             bodies: HashMap::new(), labels: HashMap::new(), held: HashSet::new(), grabbed: false, alt_free: false, yaw_fwd: None,
             pitch: 0.0, third: false, was_seated: false, third_before_seat: false, sel: 0, dir_index: 0, hit: None,
             aim_txt: String::new(), near_list: vec![], show_help: false, debug_hud: false, mod_hide_hud: false, cam_override: None,
@@ -302,7 +315,6 @@ impl PlayScene {
             });
             s.addons = addons_v;
         }
-        s.net = make_net_hook(&mut s.play);
         sound::apply(&s.play.cfg);
         s.set_grab(gfx, true);
         log::info!(target: "play", "遊ぶ画面を開きました: {}（MOD の画面 {} 個）", s.play.world.name, s.addons.len());
@@ -553,6 +565,10 @@ impl PlayScene {
             return;
         };
         if let Some(s) = panels::device_panel(&mut self.play, &cid, i) {
+            self.editing = Some(cid.clone());
+            if let Some(c) = self.client.as_mut() {
+                c.set_editing(Some(cid));
+            }
             self.open(gfx, s);
         }
     }
@@ -601,7 +617,38 @@ impl PlayScene {
     }
 
     fn start_hosting(&mut self) {
-        self.play.world.message("LAN への公開は、まだこの版では使えません");
+        if self.host.is_some() || self.client.is_some() {
+            return;
+        }
+        let cfg = HostCfg::from_cfg(&self.play.cfg);
+        let port = cfg.port;
+        match HostSession::open(&mut self.play.world, cfg) {
+            Ok(h) => {
+                let a = h.addresses();
+                self.play.world.message(&format!("LAN に公開しました: {}（参加する人はメニューの「マルチプレイ」から）",
+                                                 a.iter().take(2).cloned().collect::<Vec<_>>().join("  ")));
+                self.play.extra = Box::new(a);
+                self.host = Some(h);
+            }
+            Err(e) => {
+                log::error!(target: "play", "LAN に公開できません: {e}");
+                self.play.world.message(&format!("LAN に公開できません（ポート {port} が使えない？）: {e}"));
+            }
+        }
+    }
+
+    /// 参加中・公開中の HUD の行
+    fn net_lines(&self) -> Vec<String> {
+        let w = &self.play.world;
+        if let Some(c) = &self.client {
+            return vec![format!("マルチプレイ参加中（ホスト {}）  {} 人", c.host_name, 1 + c.others(w).len())];
+        }
+        if let Some(h) = &self.host {
+            let a = h.addresses().into_iter().next().unwrap_or_default();
+            let locked = h.info(w).b("locked", false);
+            return vec![format!("LAN に公開中 {a}  {} 人{}", 1 + h.peers().len(), if locked { "（合言葉あり）" } else { "" })];
+        }
+        vec![]
     }
 
     /// キーを押した（設定のキーの名前）
@@ -1108,9 +1155,7 @@ impl PlayScene {
         if let Some(c) = p.seated.as_ref().and_then(|s| w.constructs.get(&s.0)) {
             lines.push(format!("操縦中: {}  速度 {:.1} m/s", c.name, norm(c.velocity())));
         }
-        if let Some(n) = &self.net {
-            lines.extend(n.hud_lines(&self.play));
-        }
+        lines.extend(self.net_lines());
         if self.debug_hud && !self.perf.text.is_empty() {
             lines.push(self.perf.text.clone());
         }
@@ -1255,6 +1300,11 @@ impl PlayScene {
                     }
                     self.addons = addons;
                 }
+                PanelReq::ActuatorRun(cid, i) if self.client.is_some() => {
+                    if let Some(c) = self.client.as_mut() {
+                        c.actuator_run(&self.play.world, &cid, i);
+                    }
+                }
                 PanelReq::ActuatorRun(cid, i) => {
                     let r = crate::core::actuator::act_execute_preset(&mut self.play.world, &cid, i);
                     if !r.is_empty() {
@@ -1303,6 +1353,8 @@ impl PlayScene {
             self.held.insert(h.to_string());
         } else if let Some(h) = k.strip_prefix("release:") {
             self.held.remove(h);
+        } else if k == "host" {
+            self.start_hosting();
         } else if k == "click0" || k == "click1" {
             self.click(if k == "click0" { 0 } else { 1 });
         } else if !self.ui.is_empty() {
@@ -1332,6 +1384,11 @@ impl PlayScene {
     /// パネルを全部閉じた
     fn screen_closed(&mut self, gfx: &mut Gfx) {
         self.held.clear();
+        if self.editing.take().is_some() {
+            if let Some(c) = self.client.as_mut() {
+                c.set_editing(None);
+            }
+        }
         self.mod_hud.show_all(gfx, true);
         if self.play.camera_mode && !self.ui.top_is::<panels::camera::CameraMode>() {
             self.exit_camera(gfx);
@@ -1391,9 +1448,11 @@ impl GameScene for PlayScene {
         if self.phys_rest.map_or(false, |r| t0 < r) {
             acc = 0.0;
         }
-        if let Some(mut n) = self.net.take() {
-            n.tick(&mut self.play, dt);
-            self.net = Some(n);
+        if let Some(c) = self.client.as_mut() {
+            c.tick(&mut self.play, dt);
+            if let Some(why) = c.closed().map(|s| s.to_string()) {
+                return SceneResult::Leave(LeaveAction::parse("menu", false, &format!("マルチプレイから抜けました：{why}")));
+            }
         }
         if self.play.leave.is_some() {
             let l = self.play.leave.take().unwrap_or_default();
@@ -1408,8 +1467,9 @@ impl GameScene for PlayScene {
             if n > 0 && t0.elapsed().as_secs_f64() > PHYS_BUDGET {
                 break;
             }
-            if !self.play.is_client {
-                self.play.world.step(tick, mv, jump && n == 0, thrust);
+            match self.client.as_mut() {
+                Some(c) => c.step_player(&mut self.play.world, tick, mv, jump && n == 0, thrust), // 自分の体だけ動かす
+                None => self.play.world.step(tick, mv, jump && n == 0, thrust),
             }
             acc -= tick;
             n += 1;
@@ -1422,9 +1482,8 @@ impl GameScene for PlayScene {
             self.phys_rest = (cost > PHYS_BUDGET).then(|| Instant::now() + std::time::Duration::from_secs_f64((cost - PHYS_BUDGET) * PHYS_REST));
         }
         self.acc = acc;
-        if let Some(mut nh) = self.net.take() {
-            nh.after_step(&mut self.play, dt);
-            self.net = Some(nh);
+        if let Some(h) = self.host.as_mut() {
+            h.tick(&mut self.play.world, dt); // 参加者へ送る・参加者の操作を行う
         }
         let t1 = Instant::now();
         // カメラ
@@ -1503,11 +1562,14 @@ impl GameScene for PlayScene {
         sound::set_bgm(None);
         sound::set_override(None);
         sound::stop_loops();
-        if let Some(mut n) = self.net.take() {
-            n.close(&mut self.play);
-        }
         if save && !self.play.is_client {
             self.play.world.save();
+        }
+        if let Some(c) = self.client.take() {
+            c.close(&mut self.play.world);
+        }
+        if let Some(h) = self.host.take() {
+            h.close(&mut self.play.world);
         }
         for a in self.addons.iter_mut() {
             let _ = catch_unwind(AssertUnwindSafe(|| a.destroy(gfx, &mut self.mod_hud)));
@@ -1592,6 +1654,14 @@ impl ClientAddon for SurvivalClient {
             hud.remove(gfx, id);
         }
     }
+}
+
+/// マルチプレイの参加の準備が済んだ物から遊ぶ画面を開く（アプリの set_joined_opener に渡す）
+pub fn open_joined(app: &mut AppCtx, r: Box<dyn std::any::Any>) -> Result<Box<dyn GameScene>, String> {
+    let res = r.downcast::<JoinResult>().map_err(|_| "参加の準備の中身がちがいます".to_string())?;
+    let mut w = crate::net::client::load_joined_world(&res, app.cfg.clone(), None, true).map_err(|e| e.errors.join("\n"))?;
+    let session = ClientSession::new(*res, &mut w);
+    Ok(Box::new(PlayScene::new_client(app, w, session)))
 }
 
 /// ワールドを開く（アプリの set_world_opener に渡す）

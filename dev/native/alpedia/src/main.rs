@@ -1,6 +1,7 @@
 //! Alpedia の入り口。
 //!
 //!     alpedia [--world 名前] [--new]                    画面で遊ぶ（メニューから。--world でそのワールドをすぐ開く）
+//!     alpedia --join IP[:ポート]                          LAN で公開中のワールドにすぐ参加する
 //!     alpedia --headless --steps N [--world 名前] [--new]  画面なしでワールドを N ティック進める（動作の確かめ）
 
 use alpedia::core::world::World;
@@ -11,19 +12,21 @@ struct Args {
     steps: i64,
     world: Option<String>,
     new: bool,
+    join: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { headless: false, steps: 600, world: None, new: false };
+    let mut a = Args { headless: false, steps: 600, world: None, new: false, join: None };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
         match x.as_str() {
             "--headless" => a.headless = true,
             "--new" => a.new = true,
+            "--join" => a.join = Some(it.next().ok_or("--join の後にホストの IP（IP:ポート）を書いてください")?),
             "--steps" => a.steps = it.next().and_then(|v| v.parse().ok()).ok_or("--steps の後に数を書いてください")?,
             "--world" => a.world = Some(it.next().ok_or("--world の後にワールドの名前を書いてください")?),
             "-h" | "--help" => {
-                println!("使い方: alpedia [--headless --steps N] [--world 名前] [--new]");
+                println!("使い方: alpedia [--headless --steps N] [--world 名前] [--new] [--join IP[:ポート]]");
                 std::process::exit(0);
             }
             s => return Err(format!("知らない引数です: {s}")),
@@ -77,7 +80,15 @@ fn main() {
     alog::setup(cfg.s("log_level", "INFO"), true);
     if !args.headless {
         log::info!(target: "main", "alpedia {}", env!("CARGO_PKG_VERSION"));
-        if let Err(e) = alpedia::client::run(cfg, args.world.clone()) {
+        if args.new {
+            if let Some(w) = &args.world {
+                if let Err(e) = alpedia::core::newworld::prepare_world(w, true) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        if let Err(e) = alpedia::client::app::run_with(cfg, args.world.clone(), args.join.clone()) {
             log::error!(target: "main", "{e}");
             eprintln!("{e}");
             std::process::exit(1);

@@ -256,7 +256,8 @@ fn join_and_see_same_world() {
 #[test]
 fn password_is_checked() {
     let mut cs = make_host("pw", &[], "あいことば", None, None);
-    assert!(cs.host().info(&cs.hw).b("locked", false));
+    let info = { let hw = &cs.hw; cs.host.as_ref().expect("ホスト").info(hw) };
+    assert!(info.b("locked", false));
     let jc = cs.join_cfg("bob", "");
     let (r, _) = cs.try_join(jc, None);
     assert!(r.as_ref().err().map_or(false, |e| e.contains("合言葉が要ります")), "{:?}", r.err());
