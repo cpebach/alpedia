@@ -168,12 +168,9 @@ impl ConstructView {
             fax[f] = k as i64;
         }
         let ao: Vec<f64> = if style.ao {
-            let gid: Vec<i64>;
             let own: Vec<i64> = m.owner.iter().map(|&o| o as i64).collect();
-            let use_g = !c.rotors.is_empty() && {
-                gid = c.art_groups().iter().map(|&g| g as i64).collect();
-                gid.iter().any(|&g| g > 0)
-            };
+            let gid: Vec<i64> = if c.rotors.is_empty() { vec![] } else { c.art_groups().iter().map(|&g| g as i64).collect() };
+            let use_g = gid.iter().any(|&g| g > 0);
             let gref = if use_g { Some((gid.as_slice(), own.as_slice())) } else { None };
             crate::phys::geom_api::block_ao(&c.cells, rest, &rn, 0.42, gref).unwrap_or_else(|_| vec![1.0; rest.len()])
         } else {

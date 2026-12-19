@@ -103,7 +103,7 @@ impl CityAddon {
         let c = world.constructs.get_mut(cid)?;
         if let Some(a) = c.anchor_to.take() {
             c.release_frame();
-            c.wake();
+            c.wake(false);
             let cname = self.cities.get(&a).map_or("街".to_string(), |x| x.name.clone());
             return Some(format!("{} を {} から切り離しました", c.name, cname));
         }

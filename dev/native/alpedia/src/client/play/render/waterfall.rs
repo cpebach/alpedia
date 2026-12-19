@@ -2,7 +2,7 @@
 //!
 //! 置き場所は惑星の形（PlanetShape.waterfalls）が決める。惑星ローカルの決まった形なので、最初に 1 回だけ作る。
 
-use super::{dot, shade_rs};
+use super::{cross, dot, shade_rs};
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]

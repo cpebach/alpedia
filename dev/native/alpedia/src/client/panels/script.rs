@@ -4,6 +4,7 @@
 //! ブロックで編集・Python モード・名前の変更ができる。スクリプトはゲームの外のエディタでも、
 //! 「ゲームの中で編集」（[`super::editor::TextEditor`]）でも書ける。閉じるのはボタンだけ。
 
+use pyo3::types::PyAnyMethods;
 use std::path::{Path, PathBuf};
 
 use crate::client::addon::PlayCtx;
