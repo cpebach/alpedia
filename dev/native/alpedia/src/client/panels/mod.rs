@@ -76,6 +76,10 @@ pub enum PanelReq {
     /// 掘る・置く（タッチのボタン。押している間くり返す）
     Remove,
     Place,
+    /// LAN に公開する（一時停止メニュー）
+    Host,
+    /// 見ている構築物を OBJ で出力する（一時停止メニュー）
+    Export,
 }
 
 thread_local! {

@@ -13,6 +13,10 @@ impl CameraMode {
     pub fn new(_play: &mut PlayCtx, _emotes: Vec<(String, String)>) -> Self {
         CameraMode {}
     }
+    /// カメラの位置・視線・上（カメラモードが動かしているとき）
+    pub fn camera(&mut self) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+        None
+    }
 }
 
 impl Screen<PlayCtx> for CameraMode {

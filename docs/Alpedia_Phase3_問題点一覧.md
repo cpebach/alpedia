@@ -153,6 +153,8 @@
 | X-27 | 2026-12-19 | スクリプト | Rust 化で、2 つのスレッドが同時に最初のスクリプトを読み込むと、片方が読み込み途中の `ast` モジュールを `sys.modules` から拾い、「partially initialized module 'ast'」でコンピューターが止まった（テストを並べて動かすと 15 回に 4 回ほど） | `check_script` はふつうの import（モジュールのロックを待つ）で `ast` を取る。テストを 20 回続けて通ることを確かめた | `native/alpedia/src/script/runner.rs`（`check_script`） |
 | X-28 | 2026-12-19 | スクリプト | Rust 化で、スクリプトの姿勢（orientation・up_local など）の回転を、形合わせ（`rigid_fit`。列がローカルの軸）の行列のまま「行がローカルの軸」として使っていた（つなぎ合わせの前の仮の形） | 元と同じく転置して渡す（元の pose の `R.T`） | `native/alpedia/src/script/control.rs`（`pose`） |
 | X-29 | 2026-12-19 | 道具 | numpy と同じ並びの正規分布が 3 つあった（惑星の `np_normal`・道具の `npnormal`・numpy と並びの違う `Rng::normal`） | `util::nprand::Rng::normal` を numpy と同じ ziggurat 法にして一本にした。効果音・滝の絵は前と同じバイトになることを確かめた | `native/alpedia/src/util/nprand.rs`・`nprand/zig.rs` |
+| X-30 | 2026-12-19 | 遊ぶ画面 | Rust の遊ぶ画面が無く、メニューからワールドを開くと「ワールドを開く仕組みがまだありません」で戻った | 遊ぶ画面（入力・見回し・物理の進め方・カメラ・狙い・HUD・アイテムバー・一時停止メニュー・音・MOD の画面の口）を写して `set_world_opener` に入れた。新しいワールドと MOD 入りのワールドで画面を撮って確かめた | `native/alpedia/src/client/play/{scene,view,pause,text}.rs` |
+| X-31 | 2026-12-19 | 遊ぶ画面 | 画面の動作の確かめを手で行うしかなかった | 環境変数 `ALPEDIA_AUTOSHOT`（n フレーム目を PNG に保存して終わる）と `ALPEDIA_AUTOKEYS`（決めたフレームにキーを押したことにする）を足した | `native/alpedia/src/client/app.rs`・`client/play/scene.rs` |
 
 ## 更新の記録
 

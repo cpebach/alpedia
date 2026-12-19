@@ -127,6 +127,16 @@ pub struct App {
     pub ctx: AppCtx,
     mode: Mode,
     last: Instant,
+    /// 動作の確かめ：環境変数 ALPEDIA_AUTOSHOT="パス;フレーム数[;パス;フレーム数…]"。遊ぶ画面の n フレーム目を PNG に保存し、
+    /// 最後のを撮ったら終わる
+    autoshot: Vec<(String, u64)>,
+    game_frames: u64,
+}
+
+fn parse_autoshot() -> Vec<(String, u64)> {
+    let Ok(v) = std::env::var("ALPEDIA_AUTOSHOT") else { return vec![] };
+    let parts: Vec<&str> = v.split(';').collect();
+    parts.chunks(2).filter_map(|c| Some((c.first()?.to_string(), c.get(1)?.trim().parse().ok()?))).collect()
 }
 
 impl App {
@@ -146,7 +156,7 @@ impl App {
         worlds::apply_window_settings(&mut gfx, &cfg, None);
         sound::apply(&cfg);
         log::info!(target: "app", "窓を開きました（{ww}×{wh}）");
-        Ok(App { ctx: AppCtx { gfx, cfg }, mode: Mode::Quit, last: Instant::now() })
+        Ok(App { ctx: AppCtx { gfx, cfg }, mode: Mode::Quit, last: Instant::now(), autoshot: parse_autoshot(), game_frames: 0 })
     }
 
     /// メニューを開く（status：最初の画面に出す知らせ）
@@ -255,10 +265,27 @@ impl App {
         self.last = now;
         match std::mem::replace(&mut self.mode, Mode::Quit) {
             Mode::Quit => return false,
-            Mode::Game(mut scene) => match scene.frame(&mut self.ctx, dt) {
-                SceneResult::Continue => self.mode = Mode::Game(scene),
-                SceneResult::Leave(la) => self.leave(scene, la),
-            },
+            Mode::Game(mut scene) => {
+                // 撮るフレームは、描く前に頼んでおく
+                self.game_frames += 1;
+                let shot = self.autoshot.first().filter(|s| s.1 == self.game_frames).map(|s| s.0.clone());
+                if let Some(p) = &shot {
+                    self.ctx.gfx.screenshot(p);
+                }
+                match scene.frame(&mut self.ctx, dt) {
+                    SceneResult::Continue => self.mode = Mode::Game(scene),
+                    SceneResult::Leave(la) => self.leave(scene, la),
+                }
+                if shot.is_some() {
+                    log::info!(target: "app", "画面を保存しました: {}", self.autoshot[0].0);
+                    self.autoshot.remove(0);
+                    if self.autoshot.is_empty() {
+                        if let Mode::Game(scene) = std::mem::replace(&mut self.mode, Mode::Quit) {
+                            self.leave(scene, LeaveAction::parse("quit", false, ""));
+                        }
+                    }
+                }
+            }
             Mode::Menu(mut m) => {
                 let next = self.menu_frame(&mut m, dt);
                 self.mode = Mode::Menu(m);
@@ -336,6 +363,7 @@ fn joined_result(cx: &mut MenuCtx) -> Option<Box<dyn Any>> {
 
 /// 画面のあるゲームを始める（終わるまで戻らない）。world：始めから遊ぶワールド（無ければメニュー）
 pub fn run(cfg: Val, world: Option<String>) -> Result<(), String> {
+    set_world_opener(crate::client::play::open_world);
     let mut app = App::new(cfg)?;
     match world {
         Some(w) => app.play(&w),
