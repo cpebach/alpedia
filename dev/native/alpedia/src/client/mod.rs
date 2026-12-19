@@ -14,6 +14,7 @@ pub mod app;
 pub mod gfx;
 pub mod icons;
 pub mod menu;
+pub mod panels;
 pub mod raster;
 pub mod sound;
 pub mod ui;
