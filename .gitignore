@@ -4,11 +4,9 @@ __pycache__/
 # 開発版の実行で増えるもの（セーブ・ログ・作った物理コア・ビルドの途中）
 dev/saves/
 dev/logs/
-dev/lib/
+dev/target/
 dev/cache/
-dev/native/alpedia_core/target/
-dev/native/alpedia_view/target/
-dev/native/build_log.txt
+
 # パッケージ版（作った物・ダウンロードの置き場）
 packages/windows/Alpedia/
 packages/windows/dist/

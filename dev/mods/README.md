@@ -12,7 +12,6 @@ mods/<MOD名>/
   resources/*.json    資源
   textures/*.png      テクスチャ（定義から相対パスで参照）
   models/*.obj        プレイヤーモデルなど
-  code/__init__.py    プログラム（任意。下の「プログラムを持つ MOD」）
 ```
 
 ワールドで使うには、メニューの新規作成／ワールド設定の MOD 選択で選びます（`saves/<ワールド>/mods.json` の `"enabled"`）。
@@ -44,17 +43,16 @@ mods/<MOD名>/
 
 推進機・タンクなど決まった種類のほかに、`"type": "custom", "behavior": "<名前>"` の機器を作り、ふるまいを MOD のプログラムで書けます。
 コアは電力（`power_use`、`state["active"]`）と保存（`state["enabled"]`・`state["data"]`）だけ受け持ちます。
-スクリプト・ブロックプログラムの口は `main/extensions.py`（`register_device` / `register_api`）と `main/blocks.py` の `register_ext`
-（ブロックの文・センサー・矢印のセンサーを足す）で登録します。機器を動かす文は `cat="actuator"`（パレットの「アクチュエーター」）に入れます
-（前の版の `"device"`・`"weapon"` の種類は自動でアクチュエーターに読み替え。`group` に自分の分類名を書いておくと、シナリオなどが絞り込みに使えます）。例は `mods/scenario_blocks/code/blocks.py`（迎撃砲塔・レーダー・ミサイル発射機）と、
-`mods/scenario_blocks/code/addon.py` の燃料ポンプ（`fuel_pump`：ON の間、後ろの面の配管の区画のタンクから、向きの面の区画のタンクへ
-燃料などを送る。E で ON/OFF）。
+ふるまい（ゲーム内のスクリプト・ブロックプログラムから使う値・命令・ブロック）は、本体に組み込む MOD のプログラム
+（下の「プログラムを持つ MOD」）の `Addon` の `device_prop` / `device_method` / `api_func` と、ブロックの表への追加で書きます。
+機器を動かす文は `cat="actuator"`（パレットの「アクチュエーター」）に入れます（`group` に自分の分類名を書いておくと、シナリオなどが絞り込みに使えます）。
+例は `src/mods/scenario_blocks/`（迎撃砲塔・レーダー・ミサイル発射機と、燃料ポンプ `fuel_pump`：ON の間、後ろの面の配管の区画のタンクから、
+向きの面の区画のタンクへ燃料などを送る。E で ON/OFF）。
 読み込み結果やエラーは `logs/latest.log` に出ます。
 
 ## 読み込みのタイミングとエラー（大事）
 
-- MOD は **ワールドを始めるときに一括で** 読み込みます。定義（JSON）・テクスチャ・プログラム（`code/` の中の .py は使っていないものも全部）をこのとき読みます。
-  画面用のプログラム（ursina の書き方の部品・main.client などを使うもの）は、画面を作るとき（同じくプレイが始まる前）に読みます。
+- MOD は **ワールドを始めるときに一括で** 読み込みます。定義（JSON）・テクスチャをこのとき読み、本体に組み込んだ MOD のプログラムを作ります。
 - エラーがあれば、このときにまとめて一覧を出し、**ワールドは始めません**（セーブは変わりません）。
   エラーにはファイル名と行が付きます。全文は `logs/latest.log` にあります。
 - **プレイ中に MOD のファイルを読みに行くことはありません。** プレイ中に MOD を書き換えても反映されません。
@@ -63,7 +61,7 @@ mods/<MOD名>/
   （どの構築物のどの素材・機器が足りないかを一覧にします）。
 - MOD はこの自由度と引き換えのリスクがあるものです。**新しい MOD を作るとき・ワールドに MOD を入れる／外すときは、
   先にワールドのフォルダ（`saves/<ワールド名>/`）をコピーしてバックアップを取ってください。**
-- ゲームの物理の中心は Rust ですが、MOD のプログラムとブロックプログラムは今までどおり Python で書けます。
+- ゲームはすべて Rust で動きます。Python を使うのは、ゲーム内のコンピューターのプログラム（スクリプト・ブロックプログラム）だけです。
 
 ## 書き方
 
@@ -122,19 +120,18 @@ VRM のモデル（.vrm）を使うときは `skinmodel(dummy)` MOD（VRM の見
 
 ## プログラムを持つ MOD
 
-`code/__init__.py` に次の関数を書くと、ワールドを読み込むときにプログラムが動きます（例は `mods/city`。本体のサバイバル `main/survival.py` も同じ形）。
+MOD のプログラムは本体（Rust）に組み込みます。`src/mods/<MOD名>/mod.rs` を作り、`src/mods/mod.rs` の `ENTRIES` に 1 行足します
+（例は `src/mods/city`。MOD のデータは今までどおり `mods/<MOD名>/` に置きます）。
 
-```python
-def world_addon():          # ワールド側（必須）
-    from .rules import MyRules
-    return MyRules()        # main.hooks.Addon を継承したもの
-
-def client_addon(game):     # 画面側（任意）：main.client.addon_hooks.ClientAddon を継承したもの
-    from .client import MyClient
-    return MyClient(game)
+```rust
+pub fn world_addon() -> Result<AddonRef, String> {      // ワールド側：crate::core::hooks::Addon を実装した物
+    Ok(Rc::new(RefCell::new(MyRules::new())))
+}
+pub fn client_addon(cx: &mut ClientCx<'_>) -> Result<Box<dyn ClientAddon>, String> {  // 画面側（任意）
+    Ok(Box::new(MyClient::new(cx)))
+}
 ```
 
-- `code/` は `alpedia_mods.<MOD名>` というパッケージとして読み込まれます。中では `from . import xxx`、本体は `from main.hooks import Addon` のように import します。
 - `Addon` の口（必要なものだけ上書き）：
   - 読み込み・保存：`on_load` / `on_save`（`settings_keys` に world.json に書く項目名）
   - 物理：`before_physics`（物理で動かさない構築物の ID を返す）/ `colliders`（当たり判定の箱）/ `after_physics`
@@ -149,7 +146,7 @@ def client_addon(game):     # 画面側（任意）：main.client.addon_hooks.Cl
 
 ## マルチプレイ（LAN）で動くようにする
 
-ホストの PC が世界を動かし、参加者の PC は結果を受け取って描きます。MOD（プログラムも）は参加する人に自動で届きます。
+ホストの PC が世界を動かし、参加者の PC は結果を受け取って描きます。MOD のデータは参加する人に自動で届きます（プログラムは本体に入っている物を使います）。
 
 - 参加者の PC では、ティックごとの口（`before_physics` / `after_physics` など）は呼ばれません。`on_load` は呼ばれます
   （ホストから受け取ったセーブで、同じ物ができるように作ってください）。
@@ -162,7 +159,7 @@ def client_addon(game):     # 画面側（任意）：main.client.addon_hooks.Cl
   - `net_ref_of(obj)` / `net_ref(world, kind, id)`：下の `addon_call` の引数（街・部屋など）を ID でやり取りする
 - 画面から MOD の状態を変える操作（売り買いなど）は `world.addon_call("MOD の名前", "economy.buy", 引数…)` で呼びます。
   参加者の PC でもすぐに行い（画面にすぐ出すため）、ホストでも行います（ホストの結果が正しく、`net_state` で揃います）。
-  例は `mods/city/code/ui.py`。
+  例は `src/mods/city/ui.rs`。
 - `mod.json` の `"builtin": true` は本体に入っている MOD の印です（パッケージを作り直すと上書きされます）。
 
 
