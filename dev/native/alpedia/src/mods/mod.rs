@@ -15,6 +15,7 @@ pub mod scenario_blocks;
 pub mod scene_view;
 pub mod skinmodel;
 pub mod soredemo_cast;
+pub mod story;
 
 use crate::client::addon::{ClientAddon, ClientCx};
 use crate::core::hooks::AddonRef;
@@ -32,6 +33,7 @@ pub struct ModEntry {
 /// 組み込みの MOD の一覧（MOD の担当がここに足す）
 pub const ENTRIES: &[ModEntry] = &[
     ModEntry { id: "city", world: Some(city::world_addon), client: Some(city::client_addon) },
+    ModEntry { id: "story", world: Some(story::world_addon), client: Some(story::client_addon) },
     ModEntry { id: "amatsu", world: Some(amatsu::world_addon), client: Some(amatsu::client_addon) },
     ModEntry { id: "lunaport", world: Some(lunaport::world_addon), client: Some(lunaport::client_addon) },
     ModEntry { id: "scenario_blocks", world: Some(scenario_blocks::world_addon), client: Some(scenario_blocks::client::client_addon) },

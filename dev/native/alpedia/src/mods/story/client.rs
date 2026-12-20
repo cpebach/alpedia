@@ -1,0 +1,625 @@
+//! シナリオモード（画面側）：景色の箱を描く、目標の欄、セリフ（無線）、目標の目印、置く場所の光る枠、章の一覧（J）、
+//! ムービー・エンドロール・選ぶ欄を開く（元の client.py）。
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
+use serde_json::json;
+
+use crate::client::addon::{ClientAddon, ClientCx, ClientReq, Nearby};
+use crate::client::gfx::{DynMesh, Gfx, ROOT};
+use crate::client::ui::{half_width, Act, Btn, OvId, Overlay, Txt};
+use crate::core::construct::Cell;
+use crate::core::hooks::Hit;
+use crate::core::world::World;
+use crate::mods::scene_view::{box_quads, quad_tris, SceneView};
+use crate::util::v3::{self, cross, dot, norm, sub, V3};
+use crate::util::{Val, ValExt};
+
+use super::addon::{cell_world, StoryAddon};
+use super::script::{self as sc, script};
+use super::{sites, space};
+
+/// 日本語の文を n 文字くらいで折り返す（句読点の後ろで切りやすく）
+pub fn wrap(text: &str, n: usize) -> String {
+    let mut out: Vec<String> = vec![];
+    for para in text.split('\n') {
+        let mut line = String::new();
+        let mut len = 0;
+        for ch in para.chars() {
+            line.push(ch);
+            len += 1;
+            if (len >= n && "、。！？」）".contains(ch)) || len >= n + 6 {
+                out.push(std::mem::take(&mut line));
+                len = 0;
+            }
+        }
+        if !line.is_empty() || out.is_empty() {
+            out.push(line);
+        }
+    }
+    out.join("\n")
+}
+
+/// 景色の触れる物：(目印の名前, 視線の先の説明, 近くのボタン)
+const TAGS: [(&str, &str, &str); 4] = [("terminal", "古い端末（E で触れる）", "古い端末に触れる"), ("photo", "古い記録写真（E で見る）", "記録写真を見る"),
+    ("record", "脱出ポッドの記録（E で見る）", "ポッドの記録を見る"), ("rocket", "発射台の乗り口（E でロケットに乗る）", "ロケットに乗る")];
+
+/// 物語で「使う」物：構築物のどこを見て E を押しても、その主な機器を使う（ビーコンの電池を見ていても起動する など）
+const PRIMARY: [(&str, &str); 5] = [("beacon", "computer"), ("console", "seat"), ("bike", "seat"), ("robot", "seat"), ("gate", "actuator")];
+
+/// 目標 → 目印を付ける機器 (役, 機器の種類)
+const MARK_DEVICE: [(&str, (&str, &str)); 7] = [("beacon", ("beacon", "computer")), ("door", ("crane", "computer")), ("trips", ("crane", "computer")),
+    ("rod", ("task", "computer")), ("console", ("console", "seat")), ("ride", ("bike", "seat")), ("seat", ("ship", "seat"))];
+
+/// ムービー・エンドロールを流しているか（画面が閉じたら None に戻す）
+pub type Playing = Rc<RefCell<Option<String>>>;
+
+pub struct StoryClient {
+    active: bool,
+    views: Vec<SceneView>,
+    goal_bg: Option<OvId>,
+    goal_title: Option<OvId>,
+    goal_text: Option<OvId>,
+    goal_txt: String,
+    goal_t: f64,
+    say: Vec<OvId>,
+    say_name: Option<OvId>,
+    say_text: Option<OvId>,
+    say_on: bool,
+    /// いま出しているセリフ（番号, 話す人, 文）と出した時刻
+    line: Option<(i64, String, String)>,
+    line_t: Instant,
+    marker: Vec<OvId>,
+    marker_text: Option<OvId>,
+    marker_on: bool,
+    ghost: Option<DynMesh>,
+    ghost_n: i64,
+    t0: Instant,
+    movie: Playing,
+    credits: Playing,
+    choice: Playing,
+}
+
+pub fn client_addon(cx: &mut ClientCx<'_>) -> Result<Box<dyn ClientAddon>, String> {
+    let mut s = StoryClient { active: false, views: vec![], goal_bg: None, goal_title: None, goal_text: None, goal_txt: String::new(), goal_t: 1.0,
+                              say: vec![], say_name: None, say_text: None, say_on: true, line: None, line_t: Instant::now(), marker: vec![],
+                              marker_text: None, marker_on: true, ghost: None, ghost_n: -1, t0: Instant::now(), movie: Rc::new(RefCell::new(None)),
+                              credits: Rc::new(RefCell::new(None)), choice: Rc::new(RefCell::new(None)) };
+    let scenes = cx.play.world.addon_ref::<StoryAddon>("story").filter(|a| a.active).map(|a| a.scenes.clone());
+    let Some(scenes) = scenes else { return Ok(Box::new(s)) };
+    s.active = true;
+    for sc in &scenes {
+        s.views.push(SceneView::new(cx.gfx, ROOT, sc));
+    }
+    s.build_hud(cx.gfx, cx.hud);
+    let mut g = cx.gfx.dyn_mesh(ROOT);
+    cx.gfx.set_blend(g.node, true);
+    cx.gfx.set_depth_write(g.node, false);
+    cx.gfx.set_bin(g.node, 10);
+    let _ = g.set(cx.gfx, &[], Some(&[]));
+    s.ghost = Some(g);
+    Ok(Box::new(s))
+}
+
+fn open_panel_act() -> Act {
+    let f: Rc<dyn Fn(&mut ClientCx<'_>)> = Rc::new(|cx: &mut ClientCx<'_>| {
+        cx.reqs.push(ClientReq::Open(Box::new(super::panel::StoryPanel::new())));
+    });
+    Act::new(f)
+}
+
+fn rgb(r: f32, g: f32, b: f32) -> [f32; 4] {
+    [r, g, b, 1.0]
+}
+
+impl StoryClient {
+    fn build_hud(&mut self, gfx: &mut Gfx, hud: &mut Overlay) {
+        let hw = half_width(gfx);
+        // 目標の欄（左上、状態の表示の下）
+        let (x0, y0) = (-hw + 0.012, 0.5 - 0.155);
+        let bg = [0.02, 0.05, 0.1, 0.62];
+        self.goal_bg = Some(hud.button(gfx, "", x0 + 0.31, y0 - 0.1, 0.62, 0.2, Btn { color: bg, ..Default::default() }, open_panel_act()));
+        self.goal_title = Some(hud.label(gfx, "", x0 + 0.012, y0 - 0.012, Txt::scale(0.78).origin(-0.5, 0.5).color(rgb(0.5, 0.95, 1.0))));
+        self.goal_text = Some(hud.label(gfx, "", x0 + 0.012, y0 - 0.045, Txt::scale(0.68).origin(-0.5, 0.5)));
+        // 無線のセリフ（画面の下の真ん中）
+        let y = -0.235;
+        self.say.push(hud.panel(gfx, [-0.5, y - 0.0575, 0.5, y + 0.0575], [0.02, 0.04, 0.08, 0.78]));
+        self.say.push(hud.panel(gfx, [-0.5, y - 0.05, -0.494, y + 0.05], rgb(0.3, 0.9, 1.0)));
+        let n = hud.label(gfx, "", -0.48, y + 0.045, Txt::scale(0.72).origin(-0.5, 0.5).color(rgb(0.45, 0.95, 1.0)));
+        let t = hud.label(gfx, "", -0.48, y + 0.012, Txt::scale(0.78).origin(-0.5, 0.5));
+        self.say.push(n);
+        self.say.push(t);
+        self.say_name = Some(n);
+        self.say_text = Some(t);
+        // 目標の目印（ひし形）
+        let d = |r: f64| vec![[0.0, r], [r, 0.0], [0.0, -r], [-r, 0.0], [0.0, r], [r, 0.0]];
+        let dia = |r: f64| -> Vec<[f64; 2]> {
+            let p = d(r);
+            vec![p[0], p[1], p[2], p[0], p[2], p[3]]
+        };
+        self.marker.push(hud.tris(gfx, &dia(0.017), rgb(1.0, 0.8, 0.15)));
+        self.marker.push(hud.tris(gfx, &dia(0.0085), rgb(0.1, 0.1, 0.1)));
+        let mt = hud.label(gfx, "", 0.0, -0.02, Txt::scale(0.68).origin(0.0, 0.5).color(rgb(1.0, 0.9, 0.5)));
+        self.marker.push(mt);
+        self.marker_text = Some(mt);
+        self.show_say(gfx, hud, false);
+        self.show_marker(gfx, hud, false);
+    }
+
+    fn show_say(&mut self, gfx: &mut Gfx, hud: &mut Overlay, on: bool) {
+        if self.say_on != on {
+            self.say_on = on;
+            for id in &self.say {
+                hud.show(gfx, *id, on);
+            }
+        }
+    }
+
+    fn show_marker(&mut self, gfx: &mut Gfx, hud: &mut Overlay, on: bool) {
+        if self.marker_on != on {
+            self.marker_on = on;
+            for id in &self.marker {
+                hud.show(gfx, *id, on);
+            }
+        }
+    }
+
+    fn chapter(st: &Val) -> Option<&'static sc::Chapter> {
+        let s = script();
+        let ch = st.get("ch").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        if st.b("done", false) || ch >= s.chapters.len() {
+            return None;
+        }
+        Some(&s.chapters[ch])
+    }
+
+    /// 今の目標の目印の場所と、目標の文
+    fn target(a: &StoryAddon, w: &World) -> (Option<V3>, String) {
+        let Some(c) = Self::chapter(&a.st) else { return (None, String::new()) };
+        for g in &c.goals {
+            if a.goal(&g.id) {
+                continue;
+            }
+            // 目印は「触る機器」の上に（構築物の重心は何もない所のことがある）
+            let mut p = MARK_DEVICE.iter().find(|(k, _)| *k == g.id).and_then(|(_, (r, d))| a.devpos(w, r, Some(d), None));
+            if p.is_none() {
+                p = g.mark.as_deref().and_then(|k| a.where_(w, k));
+            }
+            return (p, g.text.split('（').next().unwrap_or("").to_string());
+        }
+        (None, String::new())
+    }
+
+    fn update_movies(&mut self, cx: &mut ClientCx<'_>, st: &Val) {
+        // まだ流していないムービーがあれば流す（ほかの画面を開いていない時）
+        if self.movie.borrow().is_some() || cx.play.ui_open || cx.play.camera_mode {
+            return;
+        }
+        let Some(name) = st["movies"].as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) else { return };
+        *self.movie.borrow_mut() = Some(name.to_string());
+        cx.reqs.push(ClientReq::Open(Box::new(super::movie::MoviePlayer::new(name, self.movie.clone()))));
+    }
+
+    fn update_choice(&mut self, cx: &mut ClientCx<'_>, st: &Val) {
+        // 第12章のあと：ネムリの前で選ぶ欄（ムービーのあと・ほかの画面を開いていない時）
+        let c = Self::chapter(st);
+        let busy = self.choice.borrow().is_some() || self.movie.borrow().is_some();
+        if c.map_or(true, |c| c.id != "robot") || !crate::util::val::truthy(&st["goals"]["clash"]) || crate::util::val::truthy(&st["flags"]["choice"])
+            || st["movies"].as_array().map_or(false, |a| !a.is_empty()) || busy || cx.play.ui_open || cx.play.camera_mode {
+            return;
+        }
+        *self.choice.borrow_mut() = Some("choice".into());
+        cx.reqs.push(ClientReq::Open(Box::new(super::choice::ChoicePanel::new(self.choice.clone()))));
+    }
+
+    fn update_credits(&mut self, cx: &mut ClientCx<'_>, st: &Val) {
+        // 軌道に乗ったら（st["credits"]）エンドロールを流し、終わったらワールドの選択（メニュー）へ戻る
+        if self.credits.borrow().is_some() || !st.b("credits", false) || st["movies"].as_array().map_or(false, |a| !a.is_empty())
+            || self.movie.borrow().is_some() {
+            return;
+        }
+        if cx.play.camera_mode {
+            cx.reqs.push(ClientReq::ExitCamera);
+            return;
+        }
+        if cx.play.ui_open {
+            return;
+        }
+        *self.credits.borrow_mut() = Some("credits".into());
+        cx.reqs.push(ClientReq::Open(Box::new(super::credits::CreditsRoll::new(cx.gfx, self.credits.clone()))));
+    }
+
+    fn update_goals(&mut self, cx: &mut ClientCx<'_>, dt: f64) {
+        self.goal_t += dt;
+        if self.goal_t < 0.25 {
+            return;
+        }
+        self.goal_t = 0.0;
+        let (title, mut lines) = {
+            let w = &cx.play.world;
+            let Some(a) = w.addon_ref::<StoryAddon>("story") else { return };
+            match Self::chapter(&a.st) {
+                None => ("シナリオ クリア！".to_string(), script().free_play.iter().skip(1).cloned().collect::<Vec<_>>()),
+                Some(c) => {
+                    let lines = c.goals.iter().map(|g| {
+                        let done = a.goal(&g.id);
+                        let pr = if done { String::new() } else { a.progress(w, &g.id) };
+                        format!("{}{}{}", if done { "■ " } else { "□ " }, wrap(&g.text, 26).replace('\n', "\n　 "),
+                                if pr.is_empty() { String::new() } else { format!("  {pr}") })
+                    }).collect();
+                    (c.title.clone(), lines)
+                }
+            }
+        };
+        lines.push("J（またはここを押す）：章の一覧".into());
+        let txt = lines.join("\n");
+        if txt == self.goal_txt {
+            return;
+        }
+        self.goal_txt = txt.clone();
+        let (Some(bg), Some(ti), Some(te)) = (self.goal_bg, self.goal_title, self.goal_text) else { return };
+        cx.hud.set_text(cx.gfx, ti, &title);
+        cx.hud.set_text(cx.gfx, te, &txt);
+        let n = txt.matches('\n').count() + 1;
+        let h = 0.058 + n as f64 * 0.0215;
+        let hw = half_width(cx.gfx);
+        let (x0, y0) = (-hw + 0.012, 0.5 - 0.155);
+        cx.hud.set_rect(cx.gfx, bg, [x0, y0 - h, x0 + 0.62, y0]);
+    }
+
+    fn update_say(&mut self, cx: &mut ClientCx<'_>) {
+        let last = {
+            let w = &cx.play.world;
+            let Some(a) = w.addon_ref::<StoryAddon>("story") else { return };
+            let t = w.time;
+            a.st["log"].as_array().and_then(|l| l.iter().filter(|x| x[3].as_f64().unwrap_or(0.0) <= t).last().cloned())
+        };
+        let Some(last) = last else {
+            self.show_say(cx.gfx, cx.hud, false);
+            return;
+        };
+        let n = last[0].as_i64().unwrap_or(0);
+        if self.line.as_ref().map_or(true, |l| l.0 != n) {
+            self.line = Some((n, last[1].as_str().unwrap_or("").into(), last[2].as_str().unwrap_or("").into()));
+            self.line_t = Instant::now();
+        }
+        let Some((_, who, text)) = self.line.clone() else { return };
+        let age = self.line_t.elapsed().as_secs_f64();
+        let show_for = 3.5 + text.chars().count() as f64 * 0.09;
+        if age > show_for {
+            self.show_say(cx.gfx, cx.hud, false);
+            return;
+        }
+        self.show_say(cx.gfx, cx.hud, true);
+        let k = (age * 40.0) as usize + 1; // 1 文字ずつ出す
+        let shown: String = text.chars().take(k).collect();
+        let name = if sc::is_radio(&who) { format!("【無線】{who}") } else { who };
+        if let (Some(nm), Some(tx)) = (self.say_name, self.say_text) {
+            cx.hud.set_text(cx.gfx, nm, &name);
+            cx.hud.set_text(cx.gfx, tx, &wrap(&shown, 34));
+        }
+    }
+
+    fn update_marker(&mut self, cx: &mut ClientCx<'_>) {
+        let (target, label) = {
+            let w = &cx.play.world;
+            let Some(a) = w.addon_ref::<StoryAddon>("story") else { return };
+            Self::target(&a, w)
+        };
+        let Some(target) = target else {
+            self.show_marker(cx.gfx, cx.hud, false);
+            return;
+        };
+        let rel = sub(target, cx.origin);
+        let dist = norm(rel);
+        if dist < 2.5 || cx.play.camera_mode {
+            self.show_marker(cx.gfx, cx.hud, false);
+            return;
+        }
+        self.show_marker(cx.gfx, cx.hud, true);
+        let look = cx.cam_fwd;
+        let right = v3::unit_or(cross(cx.cam_up, look), [1.0, 0.0, 0.0]);
+        let upo = cross(look, right);
+        let (xc, yc, zc) = (dot(rel, right), dot(rel, upo), dot(rel, look));
+        let (sw, sh) = (cx.screen.0.max(1) as f64, cx.screen.1.max(1) as f64);
+        let aspect = sw / sh;
+        let hfov = cx.play.cfg.get("graphics").map_or(80.0, |g| g.f("fov", 80.0)).to_radians();
+        let tx = (hfov / 2.0).tan();
+        let ty = tx / aspect;
+        let mut inside = false;
+        let (mut fx, mut fy) = (0.0, 0.0);
+        if zc > 0.1 {
+            fx = xc / zc / tx;
+            fy = yc / zc / ty;
+            inside = fx.abs() <= 0.95 && fy.abs() <= 0.9;
+        }
+        let dtxt = if dist >= 1000.0 { format!("{:.1} km", dist / 1000.0) } else { format!("{dist:.0} m") };
+        let (x, y, arrow) = if inside {
+            (fx * aspect / 2.0, fy * 0.5, "")
+        } else {
+            let (mut dx, mut dy) = if xc.abs() + yc.abs() > 1e-6 { (xc, yc) } else { (1.0, 0.0) };
+            let l = (dx * dx + dy * dy).sqrt().max(1e-9);
+            dx /= l;
+            dy /= l;
+            let (hx, hy) = (aspect / 2.0 - 0.12, 0.5 - 0.1);
+            let k = (hx / dx.abs().max(1e-9)).min(hy / dy.abs().max(1e-9));
+            let arrow = if dx.abs() >= dy.abs() { if dx < 0.0 { "◀ " } else { "▶ " } } else if dy > 0.0 { "▲ " } else { "▼ " };
+            (dx * k, (dy * k).max(-0.33), arrow)
+        };
+        for id in &self.marker {
+            cx.hud.set_pos(cx.gfx, *id, x, y);
+        }
+        if let Some(mt) = self.marker_text {
+            cx.hud.set_text(cx.gfx, mt, &format!("{arrow}{label}\n{dtxt}"));
+        }
+    }
+
+    /// 光る枠を出す (構築物の id, [(セル, 色)])：修理の場所・切られた配管・推進モジュールの置き場
+    fn ghost_cells(a: &StoryAddon, w: &World) -> Vec<(String, Vec<(Cell, [f32; 3])>)> {
+        let Some(c) = Self::chapter(&a.st) else { return vec![] };
+        let cid = c.id.as_str();
+        let isdev = |con: &crate::core::construct::Construct, cell: &Cell, def: &str| {
+            con.index.get(cell).and_then(|&i| con.devs.get(i)).and_then(|d| d.as_ref()).map_or(false, |d| d.def == def)
+        };
+        if cid == "bike" || cid == "repair" {
+            let Some(ship) = a.con(w, "ship") else { return vec![] };
+            let mut cells: Vec<(Cell, [f32; 3])> = sites::SHIP_HOLES.iter().filter(|h| !ship.index.contains_key(*h)).map(|h| (*h, [0.3, 0.95, 1.0])).collect();
+            for h in sites::SHIP_THRUSTERS {
+                if !isdev(ship, &h, "thruster") {
+                    cells.push((h, [1.0, 0.6, 0.15]));
+                }
+            }
+            let mut groups = vec![(ship.id.clone(), cells)];
+            if cid == "repair" {
+                if let Some(cart) = a.con(w, "cart") {
+                    let hose = sites::HOSE.iter().filter(|h| !cart.index.contains_key(*h)).map(|h| (*h, [0.95, 0.9, 0.3])).collect();
+                    groups.push((cart.id.clone(), hose));
+                }
+            }
+            return groups;
+        }
+        if cid == "factory" && a.st["flags"].b("pipe_cut", false) {
+            if let Some(fac) = a.con(w, "factory") {
+                if !fac.index.contains_key(&sites::FACTORY_CUT) {
+                    return vec![(fac.id.clone(), vec![(sites::FACTORY_CUT, [1.0, 0.75, 0.25])])];
+                }
+            }
+        }
+        if cid == "reaccel" {
+            if let Some(unit) = a.con(w, "unit") {
+                let cells = space::UNIT_SLOTS.iter().filter(|h| !isdev(unit, h, "rocket_module")).map(|h| (*h, [0.4, 1.0, 0.7])).collect();
+                return vec![(unit.id.clone(), cells)];
+            }
+        }
+        vec![]
+    }
+
+    /// 光る枠：なくなった外壁（水色）・推進機（橙）・切られた配管（黄）・推進モジュール（緑）の場所
+    fn update_ghost(&mut self, cx: &mut ClientCx<'_>) {
+        let boxes: Vec<(V3, [[f64; 3]; 3], f64, [f32; 3])> = {
+            let w = &cx.play.world;
+            let Some(a) = w.addon_ref::<StoryAddon>("story") else { return };
+            let mut out = vec![];
+            for (id, cells) in Self::ghost_cells(&a, w) {
+                let Some(c) = w.constructs.get(&id) else { continue };
+                let (r, _) = c.rigid_fit(None);
+                let rt = v3::transpose(&r);
+                for (cell, col) in cells {
+                    out.push((sub(cell_world(c, cell), cx.origin), rt, c.size, col));
+                }
+            }
+            out
+        };
+        let Some(g) = self.ghost.as_mut() else { return };
+        if boxes.is_empty() {
+            if self.ghost_n != 0 {
+                let _ = g.set(cx.gfx, &[], Some(&[]));
+                self.ghost_n = 0;
+            }
+            return;
+        }
+        let alpha = (0.28 + 0.18 * (self.t0.elapsed().as_secs_f64() * 4.0).sin()) as f32;
+        let mut v: Vec<f32> = Vec::with_capacity(boxes.len() * 24 * 12);
+        for (c, a, size, col) in &boxes {
+            let e = [size * 0.5; 3];
+            let (vq, nq) = box_quads(*c, a, e);
+            for f in 0..6 {
+                for q in 0..4 {
+                    let p = vq[f][q];
+                    let n = nq[f];
+                    v.extend_from_slice(&[p[0] as f32, p[1] as f32, p[2] as f32, n[0] as f32, n[1] as f32, n[2] as f32, col[0], col[1], col[2], alpha, 0.0, 0.0]);
+                }
+            }
+        }
+        let n = boxes.len() as i64;
+        if n != self.ghost_n {
+            let t = quad_tris(boxes.len() * 6);
+            let _ = g.set(cx.gfx, &v, Some(&t));
+            self.ghost_n = n;
+        } else {
+            let _ = g.set(cx.gfx, &v, None);
+        }
+    }
+
+    /// 構築物のどこを見て E を押しても、その主な機器を使う
+    fn primary_hit(a: &StoryAddon, w: &World, hit: &Hit) -> Option<Hit> {
+        if hit.kind != "voxel" {
+            return None;
+        }
+        let cid = hit.construct.as_deref()?;
+        let (_, want) = PRIMARY.iter().find(|(r, _)| a.st["ids"][*r].as_str() == Some(cid))?;
+        let c = w.constructs.get(cid)?;
+        if c.devs.get(hit.index).and_then(|d| d.as_ref()).map_or(false, |d| d.def == *want) {
+            return None; // もうその機器を見ている
+        }
+        let i = c.devs.iter().position(|x| x.as_ref().map_or(false, |x| x.def == *want))?;
+        let mut h = hit.clone();
+        h.index = i;
+        h.face = 2;
+        h.point = c.voxel_center(i);
+        Some(h)
+    }
+}
+
+fn tag_of(hit: &Hit) -> Option<&str> {
+    hit.extra.get("tag").and_then(|t| t.as_str()).filter(|t| !t.is_empty())
+}
+
+impl ClientAddon for StoryClient {
+    fn name(&self) -> &str {
+        "story"
+    }
+    fn help_text(&self) -> &str {
+        if self.active { "J シナリオ（章の一覧・ムービー・やり直し）" } else { "" }
+    }
+    crate::client_any!();
+
+    /// 章ごとの BGM（ムービーの間はムービーの曲、エンドロールは歓喜の歌）
+    fn bgm(&mut self, cx: &ClientCx<'_>) -> Option<(String, f64)> {
+        if !self.active {
+            return None;
+        }
+        let a = cx.play.world.addon_ref::<StoryAddon>("story")?;
+        let s = script();
+        if a.st.b("credits", false) {
+            return Some(s.bgm_credits.clone());
+        }
+        let c = Self::chapter(&a.st)?;
+        s.bgm_chapters.get(&c.id).cloned()
+    }
+
+    fn on_key(&mut self, cx: &mut ClientCx<'_>, key: &str) -> bool {
+        if !self.active {
+            return false;
+        }
+        let k = cx.play.cfg.get("controls").map_or("j".to_string(), |c| c.s("story_menu", "j").to_string());
+        if key == k {
+            cx.reqs.push(ClientReq::Open(Box::new(super::panel::StoryPanel::new())));
+            return true;
+        }
+        false
+    }
+
+    fn aim(&mut self, _cx: &ClientCx<'_>, hit: &Hit) -> Option<(String, bool)> {
+        if !self.active || hit.kind != "story" {
+            return None;
+        }
+        let tag = tag_of(hit).unwrap_or("");
+        match TAGS.iter().find(|(t, _, _)| *t == tag) {
+            Some((_, s, _)) => Some((s.to_string(), false)),
+            None => Some((String::new(), true)),
+        }
+    }
+
+    /// 今の目標の機器（目印の所にある物）を、近くのボタンのいちばん上に
+    fn nearby_priority(&self, cx: &ClientCx<'_>, hit: &Hit) -> f64 {
+        if !self.active {
+            return 0.0;
+        }
+        let w = &cx.play.world;
+        let Some(a) = w.addon_ref::<StoryAddon>("story") else { return 0.0 };
+        match Self::target(&a, w).0 {
+            Some(g) if v3::dist(g, hit.point) < 0.8 => -10.0,
+            _ => 0.0,
+        }
+    }
+
+    /// ドローンの操縦台に座っている間は、ドローンを後ろから映す
+    fn seat_camera(&mut self, cx: &ClientCx<'_>, construct: &str) -> Option<String> {
+        if !self.active {
+            return None;
+        }
+        let w = &cx.play.world;
+        let a = w.addon_ref::<StoryAddon>("story")?;
+        if a.st["ids"]["console"].as_str() != Some(construct) {
+            return None;
+        }
+        a.con_id(w, "drone")
+    }
+
+    fn interact(&mut self, cx: &mut ClientCx<'_>, hit: &Hit) -> bool {
+        if !self.active {
+            return false;
+        }
+        let ph = {
+            let w = &cx.play.world;
+            let Some(a) = w.addon_ref::<StoryAddon>("story") else { return false };
+            Self::primary_hit(&a, w, hit)
+        };
+        if let Some(h) = ph {
+            cx.play.world.interact(Some(&h));
+            return true;
+        }
+        if hit.kind != "story" {
+            return false;
+        }
+        let Some(tag) = tag_of(hit).map(String::from) else { return false };
+        let w = &mut cx.play.world;
+        if let Some(Val::String(m)) = w.call_addon("story", "talk", &[json!(tag)]) {
+            w.message(&m);
+        }
+        true
+    }
+
+    fn nearby(&mut self, cx: &ClientCx<'_>, pos: V3, radius: f64) -> Vec<Nearby> {
+        if !self.active {
+            return vec![];
+        }
+        let Some(a) = cx.play.world.addon_ref::<StoryAddon>("story") else { return vec![] };
+        let mut out = vec![];
+        for (tag, _, label) in TAGS {
+            let Some(p) = a.points.get(tag) else { continue };
+            let d = v3::dist(pos, *p);
+            if d <= radius.max(3.0) {
+                let hit = Hit { kind: "story".into(), point: *p, extra: json!({"tag": tag}), ..Default::default() };
+                out.push(Nearby { label: label.into(), hit, kind: "e".into(), dist: d, icon: "interact".into() });
+            }
+        }
+        out
+    }
+
+    fn on_photo(&mut self, cx: &mut ClientCx<'_>, _path: &str) {
+        if self.active {
+            cx.play.world.call_addon("story", "photo_taken", &[]);
+        }
+    }
+
+    fn on_camera(&mut self, cx: &mut ClientCx<'_>, on: bool) {
+        if self.active {
+            cx.play.world.call_addon("story", "posing", &[json!(on)]);
+        }
+    }
+
+    fn update(&mut self, cx: &mut ClientCx<'_>, dt: f64, _far: f64) {
+        if !self.active {
+            return;
+        }
+        let t = self.t0.elapsed().as_secs_f64();
+        let st = {
+            let Some(a) = cx.play.world.addon_ref::<StoryAddon>("story") else { return };
+            for (v, s) in self.views.iter_mut().zip(a.scenes.iter()) {
+                v.update(cx.gfx, s, cx.origin, a.st.b("lights", false), t);
+            }
+            a.st.clone()
+        };
+        self.update_movies(cx, &st);
+        self.update_choice(cx, &st);
+        self.update_credits(cx, &st);
+        self.update_goals(cx, dt);
+        self.update_say(cx);
+        self.update_marker(cx);
+        self.update_ghost(cx);
+    }
+
+    fn destroy(&mut self, gfx: &mut Gfx, _hud: &mut Overlay) {
+        for v in self.views.iter_mut() {
+            v.remove(gfx);
+        }
+        self.views.clear();
+        if let Some(g) = self.ghost.take() {
+            g.remove(gfx);
+        }
+    }
+}

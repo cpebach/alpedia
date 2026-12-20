@@ -591,7 +591,7 @@ pub fn set_light_group(world: &mut World, group: &str, on: bool) -> usize {
 // ---------------------------------------------------------------- 置く（地図の場所・ワールドの姿勢に）
 
 /// ボクセルから構築物を作る。origin：格子の原点の場所、r：向き（列が 右・上・前）
-fn construct_from_voxels(reg: &Arc<Registry>, vox: &[Vox], origin: V3, r: &M3, size: f64, name: &str, id: Option<&str>) -> Result<Construct, String> {
+pub fn construct_from_voxels(reg: &Arc<Registry>, vox: &[Vox], origin: V3, r: &M3, size: f64, name: &str, id: Option<&str>) -> Result<Construct, String> {
     if vox.is_empty() {
         return Err(format!("{name}：ブロックがありません"));
     }

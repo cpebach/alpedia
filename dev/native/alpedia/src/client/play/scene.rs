@@ -286,7 +286,7 @@ impl PlayScene {
         let hud = Hud::new(gfx, wv.root);
         let mod_hud = Overlay::new(gfx, MOD_BIN);
         let touch_hud = TouchHud::new(gfx);
-        let play = PlayCtx { world, cfg: app.cfg.clone(), is_client, camera_mode: false, leave: None, extra: Box::new(()) };
+        let play = PlayCtx { world, cfg: app.cfg.clone(), is_client, camera_mode: false, leave: None, ui_open: false, hold: false, extra: Box::new(()) };
         let mut s = PlayScene {
             play, ui: Ui::new(), mod_hud, hud, touch_hud, addons: vec![], addon_err: HashSet::new(), reqs: vec![], wv, host: None, client: None, editing: None,
             bodies: HashMap::new(), labels: HashMap::new(), held: HashSet::new(), grabbed: false, alt_free: false, yaw_fwd: None,
@@ -1455,6 +1455,12 @@ impl PlayScene {
                 ClientReq::OpenMap(sel) => self.open_map(gfx, sel),
                 ClientReq::CameraOverride(c) => self.cam_override = c,
                 ClientReq::HideHud(h) => self.mod_hide_hud = h,
+                ClientReq::ExitCamera => {
+                    if self.play.camera_mode {
+                        self.ui.close_top(gfx, &mut self.play);
+                        self.exit_camera(gfx);
+                    }
+                }
             }
         }
     }
@@ -1614,12 +1620,17 @@ impl GameScene for PlayScene {
             }
         }
         if self.play.leave.is_some() {
+            // "行き先[!nosave][|知らせ]"
             let l = self.play.leave.take().unwrap_or_default();
-            let (to, save) = match l.as_str() {
-                "menu!nosave" => ("menu", false),
-                x => (x, !self.play.is_client),
+            let (head, status) = l.split_once('|').unwrap_or((l.as_str(), ""));
+            let (to, save) = match head.strip_suffix("!nosave") {
+                Some(t) => (t, false),
+                None => (head, !self.play.is_client),
             };
-            return SceneResult::Leave(LeaveAction::parse(to, save, ""));
+            return SceneResult::Leave(LeaveAction::parse(to, save, status));
+        }
+        if self.play.hold && self.play.world.net.is_none() {
+            acc = 0.0; // ムービーの間は世界を止める
         }
         let mut n = 0;
         while acc >= tick && n < 3 {
@@ -1665,6 +1676,7 @@ impl GameScene for PlayScene {
         self.vfov = vfov;
         let far = g.f("view_distance", 3000.0);
         let mut addons = std::mem::take(&mut self.addons);
+        self.play.ui_open = !self.ui.is_empty();
         {
             let mut cx = cx!(self, gfx);
             cx.screen = (ww as u32, hh as u32);

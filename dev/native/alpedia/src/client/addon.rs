@@ -30,8 +30,13 @@ pub struct PlayCtx {
     pub is_client: bool,
     /// カメラモード中
     pub camera_mode: bool,
-    /// 遊ぶ画面から出たい（"menu" / "play:名前" / "quit"）。遊ぶ画面が毎フレーム見る
+    /// 遊ぶ画面から出たい（"menu" / "play:名前" / "quit"）。遊ぶ画面が毎フレーム見る。
+    /// 後ろに "!nosave" で保存しない、"|文" でメニューに出す知らせ
     pub leave: Option<String>,
+    /// 画面（パネル・ムービーなど）が開いている（遊ぶ画面が毎フレーム書く）
+    pub ui_open: bool,
+    /// 世界の時間を止める（ムービーを流している間。マルチプレイ中は止めない）
+    pub hold: bool,
     /// 遊ぶ画面の担当が使う、そのほかの覚え（MOD は触らない）
     pub extra: Box<dyn Any>,
 }
@@ -50,6 +55,8 @@ pub enum ClientReq {
     CameraOverride(Option<(V3, V3, V3, f64)>),
     /// HUD（アイテムバー・照準など）を隠す・出す
     HideHud(bool),
+    /// カメラモードを抜ける
+    ExitCamera,
 }
 
 /// 口に渡す物

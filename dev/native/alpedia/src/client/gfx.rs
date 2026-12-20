@@ -356,6 +356,11 @@ impl Gfx {
         self.view.tex_rgba(w, h, rgba, nearest).ok()
     }
 
+    /// RGBA のテクスチャの画素を入れ替える（同じ大きさ。ムービーの 1 コマなど）
+    pub fn tex_update(&mut self, id: usize, w: u32, h: u32, rgba: &[u8]) -> bool {
+        self.view.tex_update(id, w, h, rgba).is_ok()
+    }
+
     // ---- フォント ----
     /// フォントを読む（1 回だけ。2 回目からは前の結果）。path が無い・読めなければ、いつもの候補から探す
     pub fn font(&mut self, path: Option<&str>) -> bool {
