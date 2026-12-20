@@ -3,7 +3,7 @@ pub mod val;
 pub mod paths;
 pub mod config;
 pub mod log;
-pub mod nprand;
+pub mod rng;
 pub mod v3;
 pub mod clipboard;
 

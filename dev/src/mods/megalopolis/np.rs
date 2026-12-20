@@ -172,7 +172,7 @@ pub fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
     v
 }
 
-/// np.percentile（線形補間）
+/// 百分位数（線形補間）
 pub fn percentile(v: &[f64], q: f64) -> f64 {
     let mut s: Vec<f64> = v.to_vec();
     s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -184,14 +184,7 @@ pub fn percentile(v: &[f64], q: f64) -> f64 {
     let lo = pos.floor() as usize;
     let hi = (lo + 1).min(n - 1);
     let f = pos - lo as f64;
-    // numpy の _lerp：a + (b−a)·t（t ≥ 0.5 では b − (b−a)·(1−t)）
-    let (a, b) = (s[lo], s[hi]);
-    let d = b - a;
-    if f >= 0.5 {
-        b - d * (1.0 - f)
-    } else {
-        a + d * f
-    }
+    s[lo] + (s[hi] - s[lo]) * f
 }
 
 /// 向きの並びの真ん中の向き（P.unit(P) の行ごと）

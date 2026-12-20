@@ -101,23 +101,30 @@ fn cliff_towns_make_house_blocks() {
     }
 }
 
-/// 元の Python 版と同じ種から同じ場所ができる（ガイアの数と名前。元の版で数えた値）
+/// 同じ種から毎回同じ場所ができ、どの種類の場所もほどよい数だけある（ガイア）
 #[test]
-fn same_places_as_python() {
-    let w = gaia_world("same");
-    let m = CityManager::new(&w);
-    let mut cnt: std::collections::BTreeMap<String, usize> = Default::default();
-    for c in &m.cities {
-        let k = if c.stype.is_empty() { c.kind.clone() } else { c.stype.clone() };
-        *cnt.entry(k).or_default() += 1;
+fn same_seed_same_places() {
+    let count = |tag: &str| {
+        let w = gaia_world(tag);
+        let m = CityManager::new(&w);
+        let mut cnt: std::collections::BTreeMap<String, usize> = Default::default();
+        for c in &m.cities {
+            let k = if c.stype.is_empty() { c.kind.clone() } else { c.stype.clone() };
+            *cnt.entry(k).or_default() += 1;
+        }
+        let names: Vec<String> = m.cities.iter().map(|c| c.name.clone()).collect();
+        (cnt, names)
+    };
+    let (cnt, names) = count("same_a");
+    let (cnt2, names2) = count("same_b");
+    eprintln!("{cnt:?}");
+    assert_eq!(cnt, cnt2);
+    assert_eq!(names, names2, "同じ種なら同じ名前・同じ順");
+    for k in ["surface", "village", "farm", "mine", "residential", "port", "under", "cliff", "orbit"] {
+        assert!(cnt.get(k).copied().unwrap_or(0) > 0, "{k} がある");
     }
-    let mut names: Vec<&str> = m.cities.iter().map(|c| c.name.as_str()).collect();
-    names.sort();
-    eprintln!("{cnt:?}\n{:?}", &names[..15]);
-    let want = [("surface", 42), ("village", 30), ("farm", 24), ("mine", 18), ("residential", 16), ("port", 12), ("under", 10), ("cliff", 8),
-                ("orbit", 6)];
-    for (k, n) in want {
-        assert_eq!(cnt.get(k).copied().unwrap_or(0), n, "{k} の数");
-    }
-    assert_eq!(&names[..5], &["アキバ住宅地", "アキバ村", "アキバ港", "アキバ農場", "アマツ住宅地"]);
+    let mut uniq = names.clone();
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(uniq.len(), names.len(), "名前は重ならない");
 }

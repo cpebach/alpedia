@@ -6,7 +6,7 @@
 use indexmap::IndexMap;
 
 use crate::core::world::World;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{M3, V3};
 use crate::util::val::{json, obj_mut};
 use crate::util::{Val, ValExt};
@@ -92,7 +92,7 @@ pub fn dept_buy(world: &mut World, cm: &mut CityManager, ci: usize, res: &str, a
     citylife::politics_trade(world, cm, ci, cost);
     let cur = world.player().inventory.get(res).copied().unwrap_or(0.0);
     world.player_mut().inventory.insert(res.into(), cur + amount);
-    let sale = if pr.1 > 0.0 { format!("（{}割引）", py_round(pr.1 * 10.0)) } else { String::new() };
+    let sale = if pr.1 > 0.0 { format!("（{}割引）", round_i(pr.1 * 10.0)) } else { String::new() };
     format!("{} {:.0} を {:.1} クレジットで買いました{sale}", world.registry.res_name(res), amount, cost)
 }
 
@@ -115,7 +115,7 @@ pub fn tip(world: &World, cm: &CityManager, ci: usize, t: f64) -> Option<String>
         let Some((res, off, a, b)) = up.into_iter().next() else { continue };
         let name = world.registry.res_name(&res);
         let wh = if k == ci { "ここの百貨店".to_string() } else { format!("{}の百貨店", c.name) };
-        let pct = py_round(off * 10.0);
+        let pct = round_i(off * 10.0);
         if a <= t {
             return Some(format!("ねえ、{wh}で今、{name}が{pct}割引だって！あと {:.0} 分くらいで終わるよ", ((b - t) / 60.0).max(1.0)));
         }
@@ -167,7 +167,7 @@ pub fn properties(cm: &CityManager) -> Vec<Prop> {
     for (k, c) in cm.cities.iter().enumerate() {
         let Some(def) = prop_kind(&c.stype) else { continue };
         let mut r = rng_of(&format!("prop|{}", c.id));
-        let price = (py_round(def.price * r.uniform(0.85, 1.15) / 100.0) * 100) as f64;
+        let price = (round_i(def.price * r.uniform(0.85, 1.15) / 100.0) * 100) as f64;
         out.push(Prop { id: format!("prop-{}", c.id), kind: def.kind, city: k, name: format!("{}の{}", c.name, def.name), price });
     }
     out

@@ -13,13 +13,13 @@
 //!   12 岩の上の松 13 紅葉したカエデ 14 アカシア     15 砂丘の草
 //! 2 倍の大きさで描いて縮める（縁がなめらかになる）。葉は何層にも重ね、上（光の来る方）ほど明るく、内側ほど暗くする。
 //! 幹は丸みの陰と樹皮の筋。色は明るめ（描くときに気候の色を少し掛ける）。
-//! 乱数（numpy の default_rng(7) と同じ並び）と描き方（Pillow 11 と同じ）は前の版と同じなので、前と同じ画素の絵ができる。
+//! 乱数は種を決めてあるので、毎回同じ絵ができる。
 
 use std::f64::consts::PI;
 use std::path::Path;
 
 use super::pilimg::Img;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 
 const W: usize = 256; // 1 枚の大きさ（出来上がり）
 const H: usize = 512;

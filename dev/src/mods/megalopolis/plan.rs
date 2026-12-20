@@ -4,7 +4,7 @@
 //! 建物は場所の座標 (x, z) m に置き、建てるとき（build.rs）にその点の上向きと地面の高さを調べる。
 
 use crate::core::planet::Planet;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{M3, V3};
 
 use super::np::{self, acos_c, add, cross, dot, madd, scl, unit};
@@ -118,7 +118,7 @@ pub struct Seed {
 
 impl Seed {
     pub fn of(pl: &Planet) -> Seed {
-        Seed { id: pl.id.clone(), seed: pl.seed, radius: crate::mods::city::util::py_round(pl.radius) }
+        Seed { id: pl.id.clone(), seed: pl.seed, radius: crate::mods::city::util::round_i(pl.radius) }
     }
     pub fn keys(&self) -> Vec<String> {
         vec![self.id.clone(), self.seed.to_string(), self.radius.to_string()]

@@ -127,27 +127,19 @@ impl Case {
         jc
     }
 
-    /// 参加の準備（ホストを進めながら待つ）。consent：聞かれたときの答え（聞かれたら Some(一覧) を返す）
-    fn try_join(&mut self, jc: JoinCfg, consent: Option<bool>) -> (Result<JoinResult, String>, Option<Vec<String>>) {
+    /// 参加の準備（ホストを進めながら待つ）
+    fn try_join(&mut self, jc: JoinCfg) -> Result<JoinResult, String> {
         let j = Joiner::start(jc);
-        let mut asked = None;
         let (hw, host) = (&mut self.hw, self.host.as_mut().unwrap());
-        let r = j.wait(Duration::from_secs(40), |j| {
-            if asked.is_none() {
-                if let (Some(c), Some(a)) = (j.consent(), consent) {
-                    asked = Some(c);
-                    j.answer_consent(a);
-                }
-            }
+        j.wait(Duration::from_secs(40), |_| {
             hw.step(DT, [0.0; 3], false, [0.0; 3]);
             host.tick(hw, DT);
-        });
-        (r, asked)
+        })
     }
 
     fn join(&mut self, name: &str, addons: Option<Vec<AddonRef>>) {
         let jc = self.join_cfg(name, "");
-        let (r, _) = self.try_join(jc, None);
+        let r = self.try_join(jc);
         let res = r.expect("参加できる");
         let mut cw = load_joined_world(&res, cfg(), addons, false).expect("受け取ったワールドを読み込める");
         let client = ClientSession::new(res, &mut cw);
@@ -259,13 +251,13 @@ fn password_is_checked() {
     let info = { let hw = &cs.hw; cs.host.as_ref().expect("ホスト").info(hw) };
     assert!(info.b("locked", false));
     let jc = cs.join_cfg("bob", "");
-    let (r, _) = cs.try_join(jc, None);
+    let r = cs.try_join(jc);
     assert!(r.as_ref().err().map_or(false, |e| e.contains("合言葉が要ります")), "{:?}", r.err());
     let jc = cs.join_cfg("bob", "ちがう");
-    let (r, _) = cs.try_join(jc, None);
+    let r = cs.try_join(jc);
     assert!(r.as_ref().err().map_or(false, |e| e.contains("合言葉が違います")), "{:?}", r.err());
     let jc = cs.join_cfg("bob", "あいことば");
-    let (r, _) = cs.try_join(jc, None);
+    let r = cs.try_join(jc);
     assert!(r.is_ok(), "{:?}", r.err());
 }
 
@@ -377,13 +369,11 @@ fn host_close_and_drop_are_handled() {
     cs.host = Some(HostSession::open(&mut cs.hw, hc).unwrap());
 }
 
-/// 試しの MOD（mod.json・素材・プログラム・大きなファイル）を mods_root に作る
+/// 試しの MOD（mod.json・大きなファイル）を mods_root に作る
 fn make_mod(root: &Path) -> Vec<u8> {
     let d = root.join("netmod");
-    std::fs::create_dir_all(d.join("code")).unwrap();
     std::fs::create_dir_all(d.join("data")).unwrap();
     std::fs::write(d.join("mod.json"), r#"{"id": "netmod", "name": "通信の試し", "version": "1.0", "type": "addon"}"#).unwrap();
-    std::fs::write(d.join("code").join("hello.py"), "print('hello')\n").unwrap();
     // CHUNK（512 KB）より大きい：分けて送る
     let big: Vec<u8> = (0..1_300_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
     std::fs::write(d.join("data").join("big.bin"), &big).unwrap();
@@ -391,35 +381,24 @@ fn make_mod(root: &Path) -> Vec<u8> {
 }
 
 #[test]
-fn mod_files_transfer_with_consent() {
+fn mod_files_transfer() {
     let dir = tmp("modroot");
     let hm = dir.join("host_mods");
     let big = make_mod(&hm);
     let mut cs = make_host("mods", &["netmod"], "", Some(&hm), None);
-    // 自分の mods/ が空：ホストの MOD のプログラムは「違う」ので聞かれる。断ると参加しない
+    // 自分の mods/ が空：ファイルを全部受け取る（SHA-1 が同じ）
     let jc = cs.join_cfg("bob", "");
-    let (r, asked) = cs.try_join(jc, Some(false));
-    let asked = asked.expect("聞かれた");
-    assert!(asked.iter().any(|a| a.contains("netmod")), "{asked:?}");
-    assert!(r.as_ref().err().map_or(false, |e| e.contains("動かさない")), "{:?}", r.err());
-    assert!(!cs.dir.join("cache").join("netmod").join("code").exists(), "断ったのにプログラムを受け取った");
-    // 動かしてよいと答えると、ファイルを全部受け取る（SHA-1 が同じ）
-    let jc = cs.join_cfg("bob", "");
-    let (r, asked) = cs.try_join(jc, Some(true));
-    assert!(asked.is_some());
-    let res = r.expect("参加できる");
+    let res = cs.try_join(jc).expect("参加できる");
     let got = std::fs::read(res.mods_dir.join("netmod").join("data").join("big.bin")).unwrap();
     assert_eq!(net::sha1_hex(&got), net::sha1_hex(&big));
-    assert!(res.mods_dir.join("netmod").join("code").join("hello.py").exists());
     let cw = load_joined_world(&res, cfg(), None, false).expect("読み込める");
     assert!(cw.registry.loaded_mods.contains(&"netmod".to_string()), "受け取った MOD を読み込んだ");
     drop(res);
-    // 自分の mods/ と同じ物なら聞かない（写すだけ）
+    // 自分の mods/ と同じ物なら写すだけ
     let _ = std::fs::remove_dir_all(cs.dir.join("cache"));
     let mut jc = cs.join_cfg("bob", "");
     jc.my_mods = Some(hm.clone());
-    let (r, asked) = cs.try_join(jc, Some(false));
-    assert!(asked.is_none(), "同じ物なのに聞かれた");
+    let r = cs.try_join(jc);
     assert!(r.is_ok(), "{:?}", r.err());
     drop(cs);
     let _ = std::fs::remove_dir_all(&dir);

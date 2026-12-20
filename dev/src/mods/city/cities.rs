@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::planet::Planet;
 use crate::core::world::World;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{self, M3, V3};
 use crate::util::Val;
 
@@ -218,8 +218,8 @@ pub fn build_surface_city(city: &mut City, planet: &Planet, center_dir: V3, rng:
         let ctr = madd(ce.c, out, half - 0.1);
         let cd = unit(sub(ctr, pc));
         let top2 = (ce.top * 100.0).round() / 100.0;
-        let h = py_hash_tuple(&[py_hash_f64(top2), py_hash_i64(ce.key.0), py_hash_i64(ce.key.1)]);
-        let nc = NEON[(h.unsigned_abs() % 6) as usize];
+        let h = mix_hash(&[top2.to_bits(), ce.key.0 as u64, ce.key.1 as u64]);
+        let nc = NEON[(h % 6) as usize];
         city.add(sub(madd(pc, cd, ce.top + 0.03), city.x), [side, fr[1], out], [half, 0.04, 0.08], nc, Some(nc), false, -1, "neon");
     };
     let run = block - 2.0 * STRIP - 0.4;
@@ -576,7 +576,7 @@ impl CityManager {
     /// 惑星ごとの種（元の seed のタプル）を "|" でつないだもの
     pub fn seed_key(pl: &Planet) -> String {
         let c0 = pl.center0;
-        format!("{}|{}|{}|{}|{}", pl.id, pl.seed, py_round(pl.radius), py_round(c0[0]), py_round(c0[2]))
+        format!("{}|{}|{}|{}|{}", pl.id, pl.seed, round_i(pl.radius), round_i(c0[0]), round_i(c0[2]))
     }
 
     fn generate(&mut self, w: &World) {
@@ -600,7 +600,7 @@ impl CityManager {
             }
             let n_surf = match spacing {
                 None => 1,
-                Some(sp) => (py_round(4.0 * std::f64::consts::PI * pl.radius * pl.radius / (sp * sp)) as usize).max(2),
+                Some(sp) => (round_i(4.0 * std::f64::consts::PI * pl.radius * pl.radius / (sp * sp)) as usize).max(2),
             };
             let th0 = rng.uniform(0.0, 2.0 * std::f64::consts::PI);
             let dirs = fib_dirs(n_surf, th0);
@@ -1043,7 +1043,7 @@ impl CityManager {
     }
 }
 
-/// 回転行列を直交に戻す（numpy の svd の u @ vt と同じ）
+/// 回転行列を直交に戻す
 pub fn orthonormalize(r: &M3) -> M3 {
     let m = nalgebra::Matrix3::new(r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1], r[2][2]);
     let svd = m.svd(true, true);

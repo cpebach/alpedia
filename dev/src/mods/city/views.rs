@@ -3,7 +3,7 @@
 use crate::client::gfx::{DynMesh, Gfx};
 use crate::client::play::render::{shade_rs, sun, AMBIENT};
 use crate::mods::scene_view::quad_tris;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{self, M3, V3};
 
 use super::citylife;

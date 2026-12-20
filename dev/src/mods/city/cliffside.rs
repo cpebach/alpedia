@@ -17,7 +17,7 @@ use std::f64::consts::PI;
 
 use crate::core::buildkit::{anchored, Kit, LightOpt, Side, Vox};
 use crate::core::planet::Planet;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{M3, V3};
 use crate::util::ValExt;
 
@@ -109,7 +109,7 @@ pub struct Site {
     pub score: f64,
 }
 
-/// numpy の argsort(-v)（安定）
+/// 大きい順の番号（同じ値は元の順）
 fn order_desc(v: &[f64], idx: &[usize]) -> Vec<usize> {
     let mut o = idx.to_vec();
     o.sort_by(|a, b| v[*b].partial_cmp(&v[*a]).unwrap_or(Ordering::Equal));
@@ -789,8 +789,8 @@ pub fn realize(city: &City, bl: &BlockEntry) -> Option<(Vec<Vox>, V3, M3, f64, S
     let fr = city.f.unwrap_or_else(crate::util::v3::eye);
     let mut k = Kit::new();
     for h in houses {
-        let hx = py_round((h.i as f64 * LOT - HALF) - ox);
-        let hz = py_round((h.j as f64 * LOT - HALF) - oz);
+        let hx = round_i((h.i as f64 * LOT - HALF) - ox);
+        let hz = round_i((h.j as f64 * LOT - HALF) - oz);
         let mut rng = Rng::new(h.seed);
         house_voxels(&mut k, hx, hz, h.base - y0, h.lo - y0, h.stories, &h.wall, &mut rng, style, h.door, h.balcony, h.church);
     }

@@ -113,7 +113,7 @@ pub fn extent(city: &City) -> f64 {
 
 /// 向きつきの箱 → (セル, 素材, None) のリスト・原点（セル (0,0,0) の角、街ローカル）
 fn box_voxels(c: V3, a: &M3, e: V3, s: f64, mat: &str, shell: bool, floor: bool) -> (Vec<([i64; 3], String)>, V3) {
-    let n: Vec<i64> = (0..3).map(|k| py_round(2.0 * e[k] / s).max(1)).collect();
+    let n: Vec<i64> = (0..3).map(|k| round_i(2.0 * e[k] / s).max(1)).collect();
     let half = [n[0] as f64 * s / 2.0, if floor { e[1] } else { n[1] as f64 * s / 2.0 }, n[2] as f64 * s / 2.0];
     let mut sum = [0.0; 3];
     for k in 0..3 {
@@ -192,7 +192,7 @@ pub fn plan(city: &City, planet: &Planet) -> Vec<PlanItem> {
             let (v, org) = box_voxels(bx.c, &a0, bx.e, s, bx.mat.as_deref().unwrap_or(mat), shell, floor);
             let o0 = *org0.get_or_insert(org);
             let rel = v3::mv(&a0, sub(org, o0));
-            let off = [py_round(rel[0] / s), py_round(rel[1] / s), py_round(rel[2] / s)];
+            let off = [round_i(rel[0] / s), round_i(rel[1] / s), round_i(rel[2] / s)];
             for (cell, m) in v {
                 let key = [cell[0] + off[0], cell[1] + off[1], cell[2] + off[2]];
                 let val = if bx.door {

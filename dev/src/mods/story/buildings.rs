@@ -289,7 +289,7 @@ pub fn union_ship(length: i64, width: i64, flagship: bool) -> Vec<Vox> {
     anchor_center(&k.voxels())
 }
 
-/// Python の int()（0 へ向けて切り捨て）
+/// 0 へ向けて切り捨て
 fn pint(x: f64) -> i64 {
     x.trunc() as i64
 }

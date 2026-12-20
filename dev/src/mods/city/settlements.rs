@@ -11,7 +11,7 @@ use std::f64::consts::PI;
 
 use crate::core::buildkit::{anchored, Kit, LightOpt, Side, Vox};
 use crate::core::planet::Planet;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{M3, V3};
 
 use super::cities::{base_name, fmax, fmin, name_of, region_of, GenCtx};

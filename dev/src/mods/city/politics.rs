@@ -7,7 +7,7 @@
 //! - サバイバルで、街があるときだけ動く。保存は world.json の "politics"（そのまま読み書きする）。
 
 use crate::core::world::World;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::val::{json, obj_mut};
 use crate::util::{Dict, Val, ValExt};
 

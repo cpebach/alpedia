@@ -6,7 +6,7 @@
 
 use crate::core::planet::Planet;
 use crate::core::scenery::{cols, unit, BoxOpt, Map, Scenery, DARK, MOON_G, OFF};
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{self, M3, V3};
 
 /// 月の発着場：ガイアの真下の点から、月の北へこの角度（ガイアが地平線の上に低く見える）

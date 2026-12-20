@@ -1,5 +1,5 @@
-//! ブロックプログラム：前の版と同じ Python・要約になるか。
-//! tests/data/blocks_ref.json は前の版で作った見本（各文・各ハット・式パレットの各式・全部入り）。
+//! ブロックプログラム：見本（tests/data/blocks_ref.json）と同じ Python・要約になるか。
+//! tests/data/blocks_ref.json は見本（各文・各ハット・式パレットの各式・全部入り）。
 
 use alpedia::script::blocks;
 use serde_json::Value;

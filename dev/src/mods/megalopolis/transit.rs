@@ -543,7 +543,7 @@ pub fn resample(d: &[V3], r: f64, step: f64) -> Vec<V3> {
         s.push(acc);
     }
     let total = *s.last().unwrap();
-    let n = (crate::mods::city::util::py_round(total / step).max(2)) as usize;
+    let n = (crate::mods::city::util::round_i(total / step).max(2)) as usize;
     let ss = np::linspace(0.0, total, n + 1);
     ss.iter()
         .map(|&sv| {
@@ -596,8 +596,8 @@ fn grade_leg(pl: &Planet, p0: V3, p1: V3, avoid: &[(V3, f64)], uu: f64, ww: f64,
     }
     let idx = |p: V3| -> usize {
         let q = sub(scl(p, r), scl(m, r * dot(p, m)));
-        let i = crate::mods::city::util::py_round((dot(q, e1) + uu) / sp).clamp(0, nu as i64 - 1) as usize;
-        let j = crate::mods::city::util::py_round((dot(q, e2) + ww) / sp).clamp(0, nv as i64 - 1) as usize;
+        let i = crate::mods::city::util::round_i((dot(q, e1) + uu) / sp).clamp(0, nu as i64 - 1) as usize;
+        let j = crate::mods::city::util::round_i((dot(q, e2) + ww) / sp).clamp(0, nv as i64 - 1) as usize;
         i * nv + j
     };
     let (s0, t0) = (idx(p0), idx(p1));
@@ -610,7 +610,7 @@ fn grade_leg(pl: &Planet, p0: V3, p1: V3, avoid: &[(V3, f64)], uu: f64, ww: f64,
     }
     let h: Vec<f64> = g.iter().map(|x| x - r).collect();
     let cost = crate::phys::GradeCost { climb: CLIMB_COST, steep: FINE_STEEP, grade: P::GRADE * FINE_GRADE, greed: FINE_GREED,
-                                        reach: 3.max(crate::mods::city::util::py_round(FINE_REACH / sp)), earth: EARTH_SCALE };
+                                        reach: 3.max(crate::mods::city::util::round_i(FINE_REACH / sp)), earth: EARTH_SCALE };
     let path = crate::phys::grade_path(&h, &extra, nu, nv, sp, s0, t0, &cost).ok()?;
     if path.is_empty() {
         return None;
@@ -925,7 +925,7 @@ pub fn bridge_anchors(pl: &Planet, node: &Node) -> Vec<(V3, V3, f64, f64)> {
     let h = |b: usize, j: usize| g[b * ns + j] - r;
     let wet = |b: usize, j: usize| w[b * ns + j] > g[b * ns + j] + 0.2;
     let h_town = P::ground1(pl, d).0 - r;
-    let nl = crate::mods::city::util::py_round(BRIDGE_LAND / BRIDGE_STEP) as usize;
+    let nl = crate::mods::city::util::round_i(BRIDGE_LAND / BRIDGE_STEP) as usize;
     let mut out: Vec<(f64, usize, usize, f64)> = vec![];
     for b in 0..angs.len() {
         if wet(b, 0) {
@@ -1028,8 +1028,8 @@ impl FaceGrid {
             }
         }
         let n = self.n as i64;
-        let ci = (crate::mods::city::util::py_round(i)).clamp(0, n - 1);
-        let cj = (crate::mods::city::util::py_round(j)).clamp(0, n - 1);
+        let ci = (crate::mods::city::util::round_i(i)).clamp(0, n - 1);
+        let cj = (crate::mods::city::util::round_i(j)).clamp(0, n - 1);
         let (r0, c0) = ((ci - DESC_WIN).max(0) as usize, (cj - DESC_WIN).max(0) as usize);
         let r1 = ((ci + DESC_WIN + 1) as usize).min(self.n);
         let c1 = ((cj + DESC_WIN + 1) as usize).min(self.n);
@@ -1135,7 +1135,7 @@ pub struct DescCache {
 impl DescCache {
     fn face(&mut self, pl: &Planet, p0: V3) -> usize {
         let r = pl.radius;
-        let kf = |x: f64| crate::mods::city::util::py_round(x * r / DESC_GRID_SNAP);
+        let kf = |x: f64| crate::mods::city::util::round_i(x * r / DESC_GRID_SNAP);
         let key = (kf(p0[0]), kf(p0[1]), kf(p0[2]));
         if let Some(k) = self.faces.iter().position(|(k, _)| *k == key) {
             return k;
@@ -1194,7 +1194,7 @@ fn face_ahead(fg: &mut FaceGrid, p: V3, lev: f64, side: f64) -> V3 {
 /// cliff_descent の片側（岩を左 side=+1・右 -1 に見る）
 fn descend(cache: &mut DescCache, pl: &Planet, p0: V3, t0: V3, h0: f64, side: f64, floor: f64) -> (Vec<V3>, Vec<f64>, Vec<bool>) {
     let r = pl.radius;
-    let rd = |x: f64| crate::mods::city::util::py_round(x);
+    let rd = |x: f64| crate::mods::city::util::round_i(x);
     let key = format!("{side}|{}|{}|{}|{}|{}|{}|{}|{}", rd(floor), rd(h0), rd(p0[0] * r), rd(p0[1] * r), rd(p0[2] * r), rd(t0[0] * 100.0), rd(t0[1] * 100.0), rd(t0[2] * 100.0));
     if let Some(hit) = cache.desc.get(&key) {
         return hit.clone();
@@ -1331,7 +1331,7 @@ pub fn down_stair(pl: &Planet, p: V3, u: V3, out: V3) -> Option<(f64, Vec<(i64, 
     let n = (run / build::STAIR_S).ceil() as i64 + 2;
     let mut j = DOWN_LEG / 2;
     while j < n - 4 {
-        let xi = (crate::mods::city::util::py_round(run - j as f64 * build::STAIR_S)).clamp(0, x.len() as i64 - 1) as usize;
+        let xi = (crate::mods::city::util::round_i(run - j as f64 * build::STAIR_S)).clamp(0, x.len() as i64 - 1) as usize;
         let y_bot = (1.0 - STAIR_RISE * run) + (j.div_euclid(2) - 1) as f64 * build::STAIR_S;
         let depth = norm(madd(p, u, y_bot)) - g[xi];
         if depth > build::STAIR_S {

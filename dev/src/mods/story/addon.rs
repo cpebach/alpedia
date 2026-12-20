@@ -30,7 +30,7 @@ use crate::mods::lunaport::LunaPortAddon;
 use crate::mods::scenario_blocks::{MissileOpt, WeaponsAddon};
 use crate::mods::soredemo_cast::CastAddon;
 use crate::script::blocks;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{self, add, cross, dot, madd, mv, norm, scl, sub, unit_or, M3, V3};
 use crate::util::val::{as_v3, truthy, v3_val};
 use crate::util::{paths, Dict, Val, ValExt};

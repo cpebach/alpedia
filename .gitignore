@@ -10,7 +10,6 @@ dev/cache/
 # パッケージ版（作った物・ダウンロードの置き場）
 packages/windows/Alpedia/
 packages/windows/dist/
-packages/windows/build/cache/
 _repo_export.tar
 dev/photos/
 # エンドロールのロゴの絵（各社の意向を確かめるまでリポジトリに入れない。一覧は dev/mods/story/credits/README.md）

@@ -1,17 +1,17 @@
-//! 街 MOD の小さな道具：向きのフレーム・回転・種から作る乱数・地表の高さ・Python と同じハッシュ。
+//! 街 MOD の小さな道具：向きのフレーム・回転・種から作る乱数・地表の高さ・ハッシュ。
 
 use crate::core::planet::Planet;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{self, M3, V3};
 use crate::util::ValExt;
 
-/// 長さ 1 に（numpy の v / np.linalg.norm(v) と同じ順の計算）
+/// 長さ 1 に
 pub fn unit(a: V3) -> V3 {
     let n = norm(a);
     [a[0] / n, a[1] / n, a[2] / n]
 }
 
-/// np.linalg.norm と同じ（sqrt(x²+y²+z²)）
+/// 長さ（sqrt(x²+y²+z²)）
 pub fn norm(a: V3) -> f64 {
     (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
 }
@@ -79,17 +79,9 @@ pub fn rng_of(key: &str) -> Rng {
     Rng::from_u128(u64::from_le_bytes(b) as u128)
 }
 
-/// Python の round（偶数への丸め）を整数に
-pub fn py_round(x: f64) -> i64 {
-    let r = x.round();
-    if (x - x.trunc()).abs() == 0.5 {
-        let t = x.trunc();
-        if (t as i64) % 2 == 0 {
-            return t as i64;
-        }
-        return r as i64;
-    }
-    r as i64
+/// 四捨五入して整数に
+pub fn round_i(x: f64) -> i64 {
+    x.round() as i64
 }
 
 /// 惑星の (地表の半径, 水面の半径)（元の cities._ground。キャッシュのタイルを作らずノイズから）
@@ -161,87 +153,21 @@ pub fn water_near(pl: &Planet, dirs: &[V3], rings: &[f64], n: usize) -> Vec<Vec<
     out
 }
 
-// ---------------------------------------------------------------- Python のハッシュ（数の tuple だけ。毎回同じ）
+// ---------------------------------------------------------------- ハッシュ（毎回同じ）
 
-const PY_MOD: u64 = (1u64 << 61) - 1;
-const PY_BITS: u32 = 61;
-
-/// Python の hash(float)
-pub fn py_hash_f64(v: f64) -> i64 {
-    if v.is_nan() || v.is_infinite() {
-        return 0;
+/// 数の並びのハッシュ（splitmix64 で混ぜる。毎回同じ）
+pub fn mix_hash(items: &[u64]) -> u64 {
+    let mut h: u64 = 0x243f_6a88_85a3_08d3;
+    for &x in items {
+        let mut z = (h ^ x).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        h = z ^ (z >> 31);
     }
-    let (mut m, mut e) = frexp(v);
-    let mut sign: i64 = 1;
-    if m < 0.0 {
-        sign = -1;
-        m = -m;
-    }
-    let mut x: u64 = 0;
-    while m != 0.0 {
-        x = ((x << 28) & PY_MOD) | (x >> (PY_BITS - 28));
-        m *= 268435456.0;
-        e -= 28;
-        let y = m as u64;
-        m -= y as f64;
-        x += y;
-        if x >= PY_MOD {
-            x -= PY_MOD;
-        }
-    }
-    let e = if e >= 0 { (e as u32) % PY_BITS } else { PY_BITS - 1 - (((-1 - e) as u32) % PY_BITS) };
-    x = ((x << e) & PY_MOD) | (x >> (PY_BITS - e));
-    let mut r = x as i64 * sign;
-    if r == -1 {
-        r = -2;
-    }
-    r
+    h
 }
 
-fn frexp(v: f64) -> (f64, i32) {
-    if v == 0.0 {
-        return (0.0, 0);
-    }
-    let bits = v.to_bits();
-    let exp = ((bits >> 52) & 0x7ff) as i32;
-    if exp == 0 {
-        let (m, e) = frexp(v * (1u64 << 54) as f64);
-        return (m, e - 54);
-    }
-    let e = exp - 1022;
-    let m = f64::from_bits((bits & !(0x7ffu64 << 52)) | (1022u64 << 52));
-    (m, e)
-}
-
-/// Python の hash(int)
-pub fn py_hash_i64(n: i64) -> i64 {
-    let a = (n.unsigned_abs() % PY_MOD) as i64;
-    let mut r = if n < 0 { -a } else { a };
-    if r == -1 {
-        r = -2;
-    }
-    r
-}
-
-/// Python の hash(tuple)（要素のハッシュから）
-pub fn py_hash_tuple(items: &[i64]) -> i64 {
-    const P1: u64 = 11400714785074694791;
-    const P2: u64 = 14029467366897019727;
-    const P5: u64 = 2870177450012600261;
-    let mut acc = P5;
-    for &h in items {
-        acc = acc.wrapping_add((h as u64).wrapping_mul(P2));
-        acc = acc.rotate_left(31);
-        acc = acc.wrapping_mul(P1);
-    }
-    acc = acc.wrapping_add((items.len() as u64) ^ (P5 ^ 3527539));
-    if acc == u64::MAX {
-        return 1546275796;
-    }
-    acc as i64
-}
-
-/// 文字の安定したハッシュ（元は Python の hash(str) で、起動ごとに変わっていた。ここでは SHA-256 から毎回同じ値）
+/// 文字の安定したハッシュ（SHA-256 から。毎回同じ値）
 pub fn stable_hash(s: &str) -> u64 {
     let h = crate::net::auth::sha256(s.as_bytes());
     let mut b = [0u8; 8];
@@ -249,43 +175,14 @@ pub fn stable_hash(s: &str) -> u64 {
     u64::from_le_bytes(b) & 0x7fff_ffff_ffff_ffff
 }
 
-/// numpy の rng.choice(pop, size, replace=False)（Floyd の方法＋並べ替え。pop が 10000 以下のとき numpy と同じ並び）
+/// 0..pop から重ならずに size 個（並びは乱数のまま）
 pub fn choice_noreplace(r: &mut Rng, pop: usize, size: usize) -> Vec<usize> {
-    let size = size.min(pop);
-    if size == 0 {
-        return vec![];
-    }
-    let set_size = (1.2 * size as f64) as u64;
-    let mut mask = set_size;
-    for s in [1, 2, 4, 8, 16, 32] {
-        mask |= mask >> s;
-    }
-    let set_size = (1 + mask) as usize;
-    let mut hs = vec![u64::MAX; set_size];
-    let mut idx = vec![0usize; size];
-    for j in (pop - size)..pop {
-        let val = r.integers(0, j as i64 + 1) as u64;
-        let mut loc = (val & mask) as usize;
-        while hs[loc] != u64::MAX && hs[loc] != val {
-            loc = (loc + 1) & mask as usize;
-        }
-        if hs[loc] == u64::MAX {
-            hs[loc] = val;
-            idx[j + size - pop] = val as usize;
-        } else {
-            let mut loc = (j as u64 & mask) as usize;
-            while hs[loc] != u64::MAX {
-                loc = (loc + 1) & mask as usize;
-            }
-            hs[loc] = j as u64;
-            idx[j + size - pop] = j;
-        }
-    }
-    r.shuffle(&mut idx);
-    idx
+    let mut v = r.permutation(pop);
+    v.truncate(size.min(pop));
+    v
 }
 
-/// numpy の percentile（線形補間）
+/// 百分位数（線形補間）
 pub fn percentile(v: &[f64], q: f64) -> f64 {
     let mut s = v.to_vec();
     s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -299,7 +196,7 @@ pub fn percentile(v: &[f64], q: f64) -> f64 {
     s[lo] + (s[hi] - s[lo]) * t
 }
 
-/// 行が軸のフレームを列が軸の行列に（np.stack(..., axis=1)）
+/// 行が軸のフレームを列が軸の行列に
 pub fn cols(f: M3) -> M3 {
     v3::transpose(&f)
 }
@@ -313,13 +210,16 @@ pub fn defn_f(pl: &Planet, k: &str, d: f64) -> f64 {
 mod tests {
     use super::*;
     #[test]
-    fn py_hashes() {
-        // Python: hash(1.25) == 576460752303423489, hash((1.25, 2, -3)) は 3.8 以降の xxHash
-        assert_eq!(py_hash_f64(1.25), 576460752303423489);
-        assert_eq!(py_hash_f64(-0.5), -1152921504606846976);
-        assert_eq!(py_hash_i64(-1), -2);
-        assert_eq!(py_round(2.5), 2);
-        assert_eq!(py_round(3.5), 4);
-        assert_eq!(py_round(-2.5), -2);
+    fn small_tools() {
+        assert_eq!(mix_hash(&[1, 2, 3]), mix_hash(&[1, 2, 3]));
+        assert_ne!(mix_hash(&[1, 2, 3]), mix_hash(&[3, 2, 1]));
+        assert_eq!(round_i(2.5), 3);
+        assert_eq!(round_i(-2.4), -2);
+        let mut r = Rng::new(3);
+        let mut c = choice_noreplace(&mut r, 20, 8);
+        c.sort();
+        c.dedup();
+        assert_eq!(c.len(), 8);
+        assert_eq!(percentile(&[1.0, 2.0, 3.0, 4.0, 5.0], 50.0), 3.0);
     }
 }

@@ -3,7 +3,7 @@
 //! 前の main/planet.py の Planet と main/terrain_earth.py の EarthPlanet を 1 つにした物。
 //! - 球の惑星（terrain = "sphere"）：球に起伏をつけた地形。鉱床・火山の色。
 //! - 地球型（terrain = "earth"）：山・丘・海・池（水たまり）・洞窟のある地形。池・洞窟は seed から決まる
-//!   （numpy の default_rng と同じ並びの乱数 `nprand::Rng` で、前と同じ順に作るので、同じ種なら同じ地形になる）。
+//!   （種から作る乱数 `util::rng::Rng` で作るので、同じ種なら同じ地形になる）。
 //! すべて seed から決まるので、保存するのは掘削跡だけでよい。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,7 +13,7 @@ use crate::phys::body::PlanetCtx;
 use crate::phys::features::{Feature, Kind};
 use crate::phys::planet::flood_depth;
 use crate::phys::shape_api::{EarthParams, PlanetParams, PlanetShape, SDF_EPS};
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{self, V3};
 use crate::util::val::{as_f64, as_i64, as_v3, num, truthy, v3_val};
 use crate::util::{Val, ValExt};
@@ -264,7 +264,7 @@ fn need_f(d: &Val, k: &str) -> Result<f64, String> {
     d.get(k).and_then(as_f64).ok_or_else(|| format!("惑星の定義に {k} がありません"))
 }
 
-/// 洞窟の飾りの乱数（numpy を呼ばない小さな乱数。splitmix64）
+/// 洞窟の飾りの乱数（小さな乱数。splitmix64）
 struct Sm(u64);
 impl Sm {
     fn next(&mut self) -> u64 {

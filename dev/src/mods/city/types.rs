@@ -1,4 +1,4 @@
-//! 街（City）とその部品の型（元の cities.City。Python では動的に足していた欄も、ここでは型の欄にした）。
+//! 街（City）とその部品の型。
 
 use std::rc::Rc;
 

@@ -5,9 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::planet::Planet;
 use crate::mods::city::types::City;
-use crate::mods::city::util::py_round;
+use crate::mods::city::util::round_i;
 use crate::mods::city::{blockify, citylife, metro};
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{M3, V3};
 
 use super::build as BLD;
@@ -311,7 +311,7 @@ pub fn build(pl: &Planet, pi: usize, site: &Site, mplan: &Plan, seed: &Seed) -> 
             let nf = floors.len() as f64;
             for (j, hf) in floors.iter().enumerate() {
                 let (iw, id_, _) = h.inner();
-                let name = format!("{} タワー {} m の階", site.name, py_round(*hf));
+                let name = format!("{} タワー {} m の階", site.name, round_i(*hf));
                 metro::build_view_floor(&mut c, &mut rng, h.at((h.x_lo + h.x_hi) / 2.0, (h.z_lo + h.z_hi) / 2.0, *hf), h.fr(), iw, id_, fbs[j], lobby,
                                         (j as f64 - (nf - 1.0) / 2.0) * 2.2, &name, Some(h.b.id.clone()), Some(bt));
             }

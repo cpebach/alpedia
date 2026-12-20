@@ -3,7 +3,7 @@
 //! 地表の色を塗り替えるだけ（地形の形は変えない）。塗った所には草木が生えない。計画から毎回同じに作るので、セーブには入れない。
 
 use crate::core::planet::Planet;
-use crate::mods::city::util::py_round;
+use crate::mods::city::util::round_i;
 use crate::util::v3::V3;
 
 use super::np::{self, norm};
@@ -72,10 +72,10 @@ pub fn site_grid(site: &Site, seed: &Seed) -> Option<(f64, f64, usize, usize, Ve
     }
     let vget = |kind: &str| &var.iter().find(|x| x.0 == kind).unwrap().1;
     let rect = |l: (f64, f64), h: (f64, f64)| -> (usize, usize, usize, usize) {
-        let i0 = py_round((l.0 - x0) / CELL).max(0) as usize;
-        let k0 = py_round((l.1 - z0) / CELL).max(0) as usize;
-        let i1 = py_round((h.0 - x0) / CELL).max(0) as usize;
-        let k1 = py_round((h.1 - z0) / CELL).max(0) as usize;
+        let i0 = round_i((l.0 - x0) / CELL).max(0) as usize;
+        let k0 = round_i((l.1 - z0) / CELL).max(0) as usize;
+        let i1 = round_i((h.0 - x0) / CELL).max(0) as usize;
+        let k1 = round_i((h.1 - z0) / CELL).max(0) as usize;
         (i0.min(nx), i1.min(nx), k0.min(nz), k1.min(nz))
     };
     let mut codes = vec![0u8; nx * nz];

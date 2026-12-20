@@ -5,12 +5,12 @@
 //! ```
 //!
 //! 左半分（256×512）：落ちる水の筋（縦につなげても継ぎ目が出ない。シェーダーが下へ流す）。
-//! 右半分（256×512）：しぶき（白いもや。滝つぼに置く）。乱数は numpy の default_rng(5) と同じ並び（毎回同じ絵）。
+//! 右半分（256×512）：しぶき（白いもや。滝つぼに置く）。乱数は種を決めてある（毎回同じ絵）。
 
 use std::f64::consts::PI;
 
 use super::pilimg::Img;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 
 const W: usize = 256;
 const H: usize = 512;

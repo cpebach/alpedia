@@ -2,7 +2,7 @@
 //!
 //! 参加の流れ（[`Joiner`]、別スレッド）：
 //!     つなぐ → 名前を送る（合言葉の問いに答える）→ MOD のファイルの一覧を受け取り、足りない物だけ受け取る
-//!     （自分の mods/ に同じ物があれば写す。自分の物と違うプログラムがあれば、動かしてよいかを先に聞く）
+//!     （自分の mods/ に同じ物があれば写す）
 //!     → ワールドの中身を受け取って、この PC の saves/.net/world に書く
 //! その後、メインスレッドで [`load_joined_world`] でそのワールドを読み込み（MOD は受け取った物から）、
 //! [`ClientSession::new`] でつないで遊ぶ。
@@ -77,7 +77,7 @@ pub struct JoinCfg {
     pub password: String,
     /// プレイヤーの見た目（None ならホストのワールドの既定）
     pub skin: Option<String>,
-    /// 自分の mods/（同じ物は写す・違うプログラムは聞く）。None ならゲームの mods/
+    /// 自分の mods/（同じ物は写す）。None ならゲームの mods/
     pub my_mods: Option<PathBuf>,
     /// 受け取った MOD を置く所。None なら cache/net_mods
     pub cache_dir: Option<PathBuf>,
@@ -126,8 +126,6 @@ struct JoinState {
     done: bool,
     error: Option<String>,
     cancelled: bool,
-    consent: Option<Vec<String>>,
-    consent_answer: Option<bool>,
     result: Option<JoinResult>,
     conn: Option<Conn>,
 }
@@ -171,13 +169,6 @@ impl Joiner {
     pub fn error(&self) -> Option<String> {
         self.st.lock().unwrap().error.clone()
     }
-    /// ホストの MOD に、自分の物と違うプログラムがあるとき、その MOD の名前
-    pub fn consent(&self) -> Option<Vec<String>> {
-        self.st.lock().unwrap().consent.clone()
-    }
-    pub fn answer_consent(&self, yes: bool) {
-        self.st.lock().unwrap().consent_answer = Some(yes);
-    }
     pub fn cancel(&self) {
         let mut s = self.st.lock().unwrap();
         s.cancelled = true;
@@ -214,12 +205,6 @@ impl Joiner {
 impl menu::Joiner for Joiner {
     fn status(&self) -> String {
         Joiner::status(self)
-    }
-    fn consent(&self) -> Option<Vec<String>> {
-        Joiner::consent(self)
-    }
-    fn answer_consent(&mut self, yes: bool) {
-        Joiner::answer_consent(self, yes)
     }
     fn cancel(&mut self) {
         Joiner::cancel(self)
@@ -370,45 +355,6 @@ fn join(st: &Arc<Mutex<JoinState>>, cfg: &JoinCfg) -> Result<JoinResult, JoinErr
     }
     let my_mods = cfg.my_mods.clone().unwrap_or_else(paths::mods);
     let cache = cfg.cache_dir.clone().unwrap_or_else(mods_cache);
-    // 自分の mods/ と違う（か、自分に無い）プログラムを持つ MOD は、動かしてよいかを先に聞く
-    let mut foreign = vec![];
-    for (mid, files) in &manifest {
-        let mut n_py = 0;
-        let mut differ = false;
-        for (rel, size, sha) in files {
-            if !rel.to_lowercase().ends_with(".py") {
-                continue;
-            }
-            n_py += 1;
-            differ |= !file_ok(&my_mods.join(mid).join(rel), *size, sha);
-        }
-        if n_py > 0 && differ {
-            foreign.push(format!("{mid}（プログラム {n_py} 個）"));
-        }
-    }
-    if !foreign.is_empty() {
-        {
-            let mut s = st.lock().unwrap();
-            s.consent = Some(foreign);
-            s.consent_answer = None;
-            s.status = "ホストの MOD のプログラムを動かしてよいか、確かめてください".into();
-        }
-        loop {
-            let (c, a) = {
-                let s = st.lock().unwrap();
-                (s.cancelled, s.consent_answer)
-            };
-            if c {
-                return Err(JoinErr("やめました".into()));
-            }
-            match a {
-                Some(false) => return Err(JoinErr("やめました（ホストの MOD のプログラムを動かさないことにしました）".into())),
-                Some(true) => break,
-                None => std::thread::sleep(Duration::from_millis(50)),
-            }
-        }
-        st.lock().unwrap().consent = None;
-    }
     // MOD：足りない物だけ受け取る
     let mut need: Vec<Val> = vec![];
     let mut asked: HashSet<(String, String)> = HashSet::new();

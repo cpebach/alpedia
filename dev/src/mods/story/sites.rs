@@ -11,7 +11,7 @@ use crate::core::buildkit::{anchor_dev, anchored, Vox};
 use crate::core::construct::Cell;
 use crate::core::planet::Planet;
 use crate::core::scenery::{BoxOpt, Map, Scenery, CONC, CYAN, DARK, LIME, METAL, OFF, ORANGE, ROCK, ROCK2, ROCK3, WARM, WHITE};
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{self, V3};
 use crate::util::Val;
 

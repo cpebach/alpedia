@@ -109,7 +109,7 @@ struct Cl {
 }
 
 /// 地下都市を組み立てる。区画が少なすぎれば false
-pub fn build(city: &mut City, pl: &Planet, cv: &Cavern, rng: &mut crate::util::nprand::Rng) -> bool {
+pub fn build(city: &mut City, pl: &Planet, cv: &Cavern, rng: &mut crate::util::rng::Rng) -> bool {
     let pc = pl.center;
     let u = unit(cv.c);
     let fr = frame_toward(u, sub(cv.entry, cv.c));

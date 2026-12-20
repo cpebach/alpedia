@@ -7,8 +7,8 @@ use serde_json::json;
 
 use crate::core::buildkit::{self, Kit, Side, Vox};
 use crate::core::planet::Planet;
-use crate::mods::city::util::py_round;
-use crate::util::nprand::Rng;
+use crate::mods::city::util::round_i;
+use crate::util::rng::Rng;
 use crate::util::v3::{M3, V3};
 use crate::util::Val;
 
@@ -43,9 +43,9 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
     let mut r = Rng::new(b.seed);
     let (st, h) = (b.style, b.h);
     let s = cell_size(st, h);
-    let nx = 3.max(py_round(b.w / s)) as i64;
-    let nz = 3.max(py_round(b.d / s)) as i64;
-    let ny = 2.max(py_round(h / s)) as i64;
+    let nx = 3.max(round_i(b.w / s)) as i64;
+    let nz = 3.max(round_i(b.d / s)) as i64;
+    let ny = 2.max(round_i(h / s)) as i64;
     if st == "tank" || st == "chimney" {
         let mut k = Kit::new();
         if st == "tank" {
@@ -172,7 +172,7 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
 /// 建物 b の (セルの大きさ, nx, ny, nz)
 pub fn dims(b: &Building) -> (f64, i64, i64, i64) {
     let s = cell_size(b.style, b.h);
-    (s, 3.max(py_round(b.w / s)), 2.max(py_round(b.h / s)), 3.max(py_round(b.d / s)))
+    (s, 3.max(round_i(b.w / s)), 2.max(round_i(b.h / s)), 3.max(round_i(b.d / s)))
 }
 
 /// 建物の置き場所
@@ -675,7 +675,7 @@ pub const STAIR_S: f64 = 0.5;
 
 /// ホームの外の縁から地上までの階段（長さ run m）。legs：柱 [(セル j, 段の下から下へのセルの数)]
 pub fn stair(run: f64, legs: &[(i64, i64)]) -> Vec<Vox> {
-    let w = py_round(super::transit::STAIR_W / STAIR_S);
+    let w = round_i(super::transit::STAIR_W / STAIR_S);
     let n = (run / STAIR_S).ceil() as i64 + 2;
     let mut v: IndexMap<[i64; 3], &str> = IndexMap::new();
     for j in 0..n {

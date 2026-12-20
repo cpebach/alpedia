@@ -8,7 +8,7 @@
 use indexmap::IndexMap;
 
 use crate::core::world::World;
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 use crate::util::v3::{M3, V3};
 use crate::util::val::{json, obj_mut};
 use crate::util::{Dict, Val, ValExt};
@@ -64,7 +64,7 @@ pub const FIRST: [&str; 16] = ["カイ", "ユナ", "レン", "ミオ", "ジン",
 pub const LAST: [&str; 10] = ["-07", "・K", "・ゼロ", "・ネオ", "-X", "・ブルー", "・V", "-22", "・シン", ""];
 pub const STARTER_CREDITS: f64 = 200.0;
 
-/// Python の round(x, 2)
+/// 小数 2 桁に丸める
 pub fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
@@ -111,14 +111,14 @@ pub fn grade(g: &str) -> (f64, &'static str) {
 pub fn home_price(city: &City, home: &Home) -> f64 {
     let mut rng = rng_of(&format!("home|{}", home.id));
     let mult = grade(&home.grade).0;
-    (py_round(region_info(city).home * mult * rng.uniform(0.8, 1.2) / 10.0) * 10) as f64
+    (round_i(region_info(city).home * mult * rng.uniform(0.8, 1.2) / 10.0) * 10) as f64
 }
 
 pub const RENT_SECONDS: f64 = 3600.0;
 pub const RENT_RATE: f64 = 0.1;
 
 pub fn rent_price(city: &City, home: &Home) -> f64 {
-    py_round(home_price(city, home) * RENT_RATE) as f64
+    round_i(home_price(city, home) * RENT_RATE) as f64
 }
 
 // ---------------------------------------------------------------------------

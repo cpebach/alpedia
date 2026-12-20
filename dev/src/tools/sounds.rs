@@ -5,12 +5,12 @@
 //! ```
 //!
 //! どれも短いモノラル 22.05kHz。_loop の付く物はつなぎ目なく繰り返せる（推進機・ジェットパック・アクチュエーターの音）。
-//! 乱数は前の版（numpy の default_rng(7)）と同じ並びなので、前と同じ音（同じバイト）ができる。
+//! 乱数は種を決めてあるので、毎回同じ音ができる。
 
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
-use crate::util::nprand::Rng;
+use crate::util::rng::Rng;
 
 const SR: f64 = 22050.0;
 

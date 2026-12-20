@@ -1,14 +1,16 @@
-//! 素材を数式で作る道具（ゲームのワールドは使わない）。実行ファイル `alpedia-tools` から呼ぶ。
+//! 素材を数式で作る道具と、配布用のパッケージを作る道具（ゲームのワールドは使わない）。実行ファイル `alpedia-tools` から呼ぶ。
 //!
 //! ```text
 //!     alpedia-tools make-sounds            効果音 sauce/sounds/*.wav
 //!     alpedia-tools make-plant-textures    草・木の絵 sauce/textures/plants.png
 //!     alpedia-tools make-water-textures    滝の絵 sauce/textures/waterfall.png
+//!     alpedia-tools package [--zip] [--test]  配布用のパッケージ packages/windows/Alpedia（package.rs）
 //! ```
 //!
-//! どれも `--out <フォルダ>` で書く所を変えられる（確かめるときに本物を上書きしないように）。
-//! 乱数・絵の描き方は前の版（Python の numpy と Pillow）と同じなので、同じ物ができる。
+//! 絵と音の道具は `--out <フォルダ>` で書く所を変えられる（確かめるときに本物を上書きしないように）。
+//! 乱数は種を決めてあるので、毎回同じ物ができる。
 
+pub mod package;
 pub mod pilimg;
 pub mod plant_textures;
 pub mod sounds;
@@ -19,10 +21,11 @@ use std::path::PathBuf;
 /// 道具の名前・説明・入り口
 pub type ToolFn = fn(&[String]) -> Result<(), String>;
 
-pub const TOOLS: [(&str, &str, ToolFn); 3] = [
+pub const TOOLS: [(&str, &str, ToolFn); 4] = [
     ("make-sounds", "効果音（sauce/sounds/*.wav）を作る", sounds::run),
     ("make-plant-textures", "草・木の絵（sauce/textures/plants.png）を作る", plant_textures::run),
     ("make-water-textures", "滝の絵（sauce/textures/waterfall.png）を作る", water_textures::run),
+    ("package", "配布用のパッケージ（packages/windows/Alpedia）を作る。--zip・--test", package::run),
 ];
 
 /// 名前で道具を探して動かす

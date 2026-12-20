@@ -40,6 +40,10 @@ log = { version = "0.4", features = ["std"] }
 openh264 = "0.9"
 symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }
 
+[build-dependencies]
+# Windows の実行ファイルのアイコン（build.rs）
+embed-resource = "3"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

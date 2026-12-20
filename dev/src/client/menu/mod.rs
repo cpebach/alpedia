@@ -89,12 +89,6 @@ pub trait LanBrowser {
 pub trait Joiner {
     /// 今していること（画面に出す）
     fn status(&self) -> String;
-    /// ホストの MOD に、自分の物と違うプログラムがあるとき、その MOD の名前（動かしてよいか聞く）
-    fn consent(&self) -> Option<Vec<String>> {
-        None
-    }
-    /// 聞いたことへの答え
-    fn answer_consent(&mut self, yes: bool) {}
     fn cancel(&mut self);
     fn cancelled(&self) -> bool;
     fn error(&self) -> Option<String>;
@@ -203,7 +197,6 @@ pub struct MainMenu {
     lan_key: String,
     lan_t: f64,
     join_text: Option<TextId>,
-    consent_shown: bool,
 }
 
 /// 押したら画面を書き換えて作り直す
@@ -301,7 +294,7 @@ impl Default for MainMenu {
 impl MainMenu {
     pub fn new() -> Self {
         MainMenu { page: Page::Main, selected: None, page_index: 0, status: String::new(), new: None, ws: None, gs: None, keys_opened: false,
-                   browser: None, lan: vec![], lan_key: String::new(), lan_t: 0.0, join_text: None, consent_shown: false }
+                   browser: None, lan: vec![], lan_key: String::new(), lan_t: 0.0, join_text: None }
     }
 
     /// 知らせの文を出して最初の画面に（作り直しは呼ぶ側）
@@ -608,7 +601,6 @@ impl MainMenu {
         match cx.app.host.join(host, port, &name, &pw) {
             Ok(j) => {
                 cx.app.joining = Some(j);
-                self.consent_shown = false;
                 self.status.clear();
                 self.go(cx, Page::Joining);
             }
@@ -645,19 +637,6 @@ impl MainMenu {
             }
             m.go(cx, Page::Multi);
         }), (0.25, 0.055), Some(rgb(0.4, 0.3, 0.2)), true);
-        // ホストの MOD に、自分の物と違うプログラムがあるとき：一覧を見せて、動かしてよいかを聞く
-        if let Some(names) = app.joining.as_ref().and_then(|j| j.consent()).filter(|n| !n.is_empty()) {
-            self.consent_shown = true;
-            t(b, &format!("ホストの次の MOD には、あなたの PC の物と違う（か、あなたに無い）プログラムがあります：\n{}\n\
-                           参加すると、このプログラムがあなたの PC で動きます（ふつうのプログラムと同じことができます）。\n\
-                           よく知っている相手のワールドのときだけ「動かして参加する」を押してください。", names.join("、")),
-              (0.0, -0.3), 0.75, C, rgb(1.0, 0.85, 0.5));
-            btn(b, "動かして参加する", (0.0, -0.45), on(|_, cx| {
-                if let Some(j) = cx.app.joining.as_mut() {
-                    j.answer_consent(true);
-                }
-            }), (0.3, 0.055), Some(rgb(0.5, 0.35, 0.15)), true);
-        }
         self.status_line(b);
     }
 
@@ -1167,15 +1146,9 @@ impl Screen<MenuCtx> for MainMenu {
         match self.page {
             Page::Multi => self.poll_lan(cx, dt),
             Page::Joining => {
-                let (st, consent) = match cx.app.joining.as_ref() {
-                    Some(j) => (j.status(), j.consent().map_or(false, |c| !c.is_empty())),
-                    None => return,
-                };
+                let Some(st) = cx.app.joining.as_ref().map(|j| j.status()) else { return };
                 if let Some(id) = self.join_text {
                     cx.set_text(id, &st);
-                }
-                if consent && !self.consent_shown {
-                    cx.rebuild();
                 }
             }
             _ => {}

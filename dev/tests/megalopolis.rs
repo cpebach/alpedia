@@ -181,13 +181,16 @@ fn lines_follow_terrain_and_paving() {
     // 舗装：区画はコンクリート・道はアスファルト・街の外は塗らない
     let shape = pl.shape();
     let t = plan.sites.iter().find(|s| s.kind == "tokyo").unwrap();
-    let lot = t.blocks.iter().find(|b| b.kind == "lot").unwrap();
     let lp: Vec<V3> = plan.lines.iter().flat_map(|ln| np::units(&ln.p)).collect();
     let outs: Vec<(f64, f64)> = (0..16).map(|k| {
         let a = k as f64 * std::f64::consts::TAU / 16.0;
         (a.cos() * (t.r + 600.0), a.sin() * (t.r + 600.0))
     }).collect();
     let dist_l = |q: V3| lp.iter().map(|p| acos(v3::dot(*p, q))).fold(f64::INFINITY, f64::min);
+    // 線路から離れた区画（区画の真ん中と、その横の道）
+    let lot = t.blocks.iter().filter(|b| b.kind == "lot").find(|b| {
+        dist_l(P::along(t.d, &t.f, b.x, b.z, pl.radius)) * pl.radius > 40.0 && dist_l(P::along(t.d, &t.f, b.x + 35.0, b.z, pl.radius)) * pl.radius > 40.0
+    }).expect("線路から離れた区画");
     let (ox, oz) = *outs.iter().max_by(|a, b| {
         dist_l(P::along(t.d, &t.f, a.0, a.1, pl.radius)).partial_cmp(&dist_l(P::along(t.d, &t.f, b.0, b.1, pl.radius))).unwrap()
     }).unwrap();
@@ -277,9 +280,13 @@ fn streaming_and_trains() {
     };
     let up = [rm[0][1], rm[1][1], rm[2][1]];
     let wait = v3::add(x, v3::scl(up, 30.0));
-    hold(&mut w, wait, 1.0);
-    let cars: Vec<String> = w.constructs.keys().filter(|k| k.starts_with("mt-")).cloned().collect();
-    assert!(!cars.is_empty(), "近くの電車は車両を作る");
+    // 時刻表で電車が近くに来るまで待つ（長くても 2 分）
+    let mut waited = 0.0;
+    while waited < 120.0 && !w.constructs.keys().any(|k| k.starts_with("mt-")) {
+        hold(&mut w, wait, 2.0);
+        waited += 2.0;
+    }
+    assert!(w.constructs.keys().any(|k| k.starts_with("mt-")), "近くの電車は車両を作る");
     let mut moving = false;
     for _ in 0..16 {
         let here: Vec<(String, V3)> = w.constructs.iter().filter(|(k, _)| k.starts_with("mt-")).map(|(k, c)| (k.clone(), c.center_of_mass())).collect();
