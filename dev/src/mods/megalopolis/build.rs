@@ -258,19 +258,50 @@ pub const SHELF_BRACKET: i64 = 6;
 pub const SHELF_WALL_MAX: i64 = 16;
 pub const SHELF_DROP_MAX: i64 = 24;
 
+/// 単線の区間の幅（セル）
+pub const SINGLE_W: i64 = 10;
+
+/// 区間のレールの並べ方
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lay {
+    /// 複線（幅 SEG_W）
+    Double,
+    /// 複線の幅の真ん中に 1 本（終点の駅のホームの線。A-57）
+    Center,
+    /// レールなし（終点の分岐器の下。レールは分岐器のほうにある）
+    Empty,
+    /// 単線（幅 SINGLE_W）
+    Single,
+}
+
+impl Lay {
+    pub fn width(self) -> i64 {
+        if self == Lay::Single { SINGLE_W } else { SEG_W }
+    }
+    pub fn rails(self) -> &'static [i64] {
+        match self {
+            Lay::Double => &RAIL_X,
+            Lay::Center => &[7, 10],
+            Lay::Empty => &[],
+            Lay::Single => &[3, 6],
+        }
+    }
+}
+
 /// 長さ n_len セルの区間（kind：ground・viaduct・bridge・cut・tunnel・shelf）
-pub fn segment(n_len: i64, pier_depth: f64, ballast: &str, kind: &str, portal: (bool, bool), shelf: Option<(i64, f64, f64)>) -> Vec<Vox> {
+pub fn segment(n_len: i64, pier_depth: f64, ballast: &str, kind: &str, portal: (bool, bool), shelf: Option<(i64, f64, f64)>, lay: Lay) -> Vec<Vox> {
+    let w = lay.width();
     let mut v: IndexMap<[i64; 3], &str> = IndexMap::new();
     for i in 0..n_len {
-        for x in 0..SEG_W {
+        for x in 0..w {
             v.insert([x, 0, i], ballast);
         }
-        for x in RAIL_X {
+        for &x in lay.rails() {
             v.insert([x, 2, i], "rail");
         }
     }
     if let (true, Some((down, drop, wall))) = (kind == "shelf", shelf) {
-        let (xe, xw) = if down > 0 { (SEG_W - 1, 0) } else { (0, SEG_W - 1) };
+        let (xe, xw) = if down > 0 { (w - 1, 0) } else { (0, w - 1) };
         let inward = if down > 0 { -1 } else { 1 };
         let nw = ((wall.max(0.0) / SEG_S).ceil() as i64).min(SHELF_WALL_MAX);
         let nd = ((drop.max(0.0) / SEG_S).ceil() as i64).min(SHELF_DROP_MAX);
@@ -293,14 +324,14 @@ pub fn segment(n_len: i64, pier_depth: f64, ballast: &str, kind: &str, portal: (
     if kind == "viaduct" || kind == "bridge" {
         let rail = if kind == "bridge" { "steel" } else { "concrete" };
         for i in 0..n_len {
-            for x in [0, SEG_W - 1] {
+            for x in [0, w - 1] {
                 let ys: &[i64] = if kind == "bridge" { &[1, 2, 3] } else { &[1, 2] };
                 for &y in ys {
                     v.insert([x, y, i], rail);
                 }
             }
             if kind == "bridge" {
-                for x in [0, 1, SEG_W - 2, SEG_W - 1] {
+                for x in [0, 1, w - 2, w - 1] {
                     v.insert([x, -1, i], "steel");
                 }
             }
@@ -313,11 +344,11 @@ pub fn segment(n_len: i64, pier_depth: f64, ballast: &str, kind: &str, portal: (
                 continue;
             }
             let pr = (PORTAL_R / SEG_S) as i64;
-            for x in (-pr + SEG_W / 2)..(pr + SEG_W / 2) {
+            for x in (-pr + w / 2)..(pr + w / 2) {
                 for y in 0..((yc + PORTAL_R) / SEG_S) as i64 {
-                    let xm = (x as f64 + 0.5) * SEG_S - SEG_W as f64 * SEG_S / 2.0;
+                    let xm = (x as f64 + 0.5) * SEG_S - w as f64 * SEG_S / 2.0;
                     let ym = (y as f64 + 0.5) * SEG_S;
-                    if xm.hypot(ym - yc) >= TUN_IN && (ym >= 0.5 || xm.abs() > SEG_W as f64 * SEG_S / 2.0) {
+                    if xm.hypot(ym - yc) >= TUN_IN && (ym >= 0.5 || xm.abs() > w as f64 * SEG_S / 2.0) {
                         v.insert([x, y, end], "concrete");
                     }
                 }
@@ -326,7 +357,7 @@ pub fn segment(n_len: i64, pier_depth: f64, ballast: &str, kind: &str, portal: (
     }
     if pier_depth > 0.5 {
         let n = (pier_depth / SEG_S).ceil() as i64;
-        let xs = if kind == "bridge" { 5..13 } else { 6..12 };
+        let xs = if w == SINGLE_W { 3..7 } else if kind == "bridge" { 5..13 } else { 6..12 };
         for j in 1..=n {
             for x in xs.clone() {
                 for i in 0..3 {
@@ -340,14 +371,73 @@ pub fn segment(n_len: i64, pier_depth: f64, ballast: &str, kind: &str, portal: (
         .collect()
 }
 
-/// 世界の点 P0 → P1（真ん中・レールの上面）の区間の (原点, 回転, 長さのセル数)
-pub fn segment_place(p0: V3, p1: V3, u0: V3) -> (V3, M3, i64) {
+/// 世界の点 P0 → P1（真ん中・レールの上面）の幅 w セルの区間の (原点, 回転, 長さのセル数)
+pub fn segment_place(p0: V3, p1: V3, u0: V3, w: i64) -> (V3, M3, i64) {
     let fwd = unit(sub(p1, p0));
     let up = unit(sub(u0, scl(fwd, dot(u0, fwd))));
     let right = cross(up, fwd);
     let n = (norm(sub(p1, p0)) / SEG_S).ceil() as i64 + 1;
-    let org = sub(sub(p0, scl(up, RAIL_TOP)), scl(right, SEG_W as f64 * SEG_S / 2.0));
+    let org = sub(sub(p0, scl(up, RAIL_TOP)), scl(right, w as f64 * SEG_S / 2.0));
     (org, cols(right, up, fwd), n)
+}
+
+// ---------------------------------------------------------------------------
+// 終点の分岐器（A-57）：ホームの 1 本の線から、到着の線・出発の線へ、レールの区間をヒンジで振って切り替える。
+// 区間と同じ並び（セル 0.5 m・幅 SEG_W）。z = 0 がホームの側（かかと）、z = n_len - 1 が複線の側（先）
+// ---------------------------------------------------------------------------
+/// ヒンジのセル（z）。0〜SW_HINGE - 1 は固定の台とレール、SW_HINGE + 1 から先が振れる区間
+pub const SW_HINGE: i64 = 2;
+/// 振れる区間の振れ方：ヒンジの角度 + でレールの先が左（-x）へ（tests/megalopolis.rs の switch_moves_rails で確かめる）
+pub const SW_SIGN: f64 = -1.0;
+/// 切り替えの速さ（度/秒）
+pub const SW_SPEED: f64 = 2.5;
+
+/// 振れる区間の先を、区間の終わりより手前で止めるセル数（振れても次の区間のレールに重ならない。重なると車輪が当たって止まる）
+pub const SW_TOE_CUT: i64 = 3;
+
+/// 振れる区間のセルの終わり（含まない）
+fn switch_end(n_len: i64) -> i64 {
+    (n_len - SW_TOE_CUT).max(SW_HINGE + 3)
+}
+
+/// 振れる区間の長さ（ヒンジの軸からレールの先の端まで m）
+pub fn switch_reach(n_len: i64) -> f64 {
+    (switch_end(n_len) - (SW_HINGE + 1)) as f64 * SEG_S
+}
+
+/// レールの先を横へ off m 寄せるヒンジの角度（度）
+pub fn switch_angle(n_len: i64, off: f64) -> f64 {
+    SW_SIGN * (off / switch_reach(n_len)).clamp(-1.0, 1.0).asin().to_degrees()
+}
+
+/// 分岐器のブロック（まっすぐの形で作り、ヒンジが angle 度へ振る）
+pub fn switch(n_len: i64, angle: f64) -> Vec<Vox> {
+    let mut v: Vec<Vox> = vec![];
+    let rails = Lay::Center.rails();
+    // 固定の台（かかとの側）とレール
+    for z in 0..SW_HINGE {
+        for x in 4..14 {
+            v.push(([x, 1, z], "concrete".into(), None));
+        }
+        for &x in rails {
+            v.push(([x, 2, z], "steel".into(), Some(json!({"def": "rail", "dir": 4}))));
+        }
+    }
+    v.push(([2, 1, 0], "steel".into(), Some(json!({"def": "battery", "dir": 2, "state": {"charge": 1.0e7}}))));
+    v.push(([3, 1, 0], "concrete".into(), None));
+    // ヒンジ：線路の真ん中（セル 8 の +x の辺）を縦の軸に、振れる区間を左右へ振る
+    v.push(([8, 1, SW_HINGE], "steel".into(), Some(json!({"def": "hinge", "dir": 4, "name": "分岐器",
+        "state": {"hinge": 1, "angle": 0.0, "angle_target": angle, "rot_speed": SW_SPEED}}))));
+    for z in (SW_HINGE + 1)..switch_end(n_len) {
+        for x in 6..12 {
+            v.push(([x, 1, z], "steel".into(), None));
+        }
+        for &x in rails {
+            v.push(([x, 2, z], "steel".into(), Some(json!({"def": "rail", "dir": 4}))));
+        }
+    }
+    let base: Vec<[i64; 3]> = vec![[4, 1, 0], [13, 1, 0], [4, 1, SW_HINGE - 1], [13, 1, SW_HINGE - 1]];
+    crate::core::buildkit::anchored_inside(&v, &base)
 }
 
 // ---------------------------------------------------------------------------
@@ -356,32 +446,61 @@ pub fn segment_place(p0: V3, p1: V3, u0: V3) -> (V3, M3, i64) {
 pub const STATION_LEN: i64 = 120;
 pub const STATION_TOWER: (i64, i64) = (25, 26);
 
-pub fn sign_cell(side: i64) -> [i64; 3] {
+pub fn sign_cell(side: i64, len: i64) -> [i64; 3] {
     if side > 0 {
-        [5, 3, STATION_LEN / 2 + 6]
+        [5, 3, len / 2 + 6]
     } else {
-        [-5, 3, STATION_LEN / 2 + 6]
+        [-5, 3, len / 2 + 6]
     }
 }
 
-/// 駅（ホームの上面がレールの上面より 1 m 上）。enclosed：都心の駅ビル
-pub fn station(enclosed: bool) -> Vec<Vox> {
+/// 駅の形
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StationShape {
+    /// 都心の駅ビル
+    pub enclosed: bool,
+    /// 線路が 1 本（真ん中）：ホームを線路に寄せる（単線・終点。A-57）
+    pub near: bool,
+    /// 長さ（m）
+    pub len: i64,
+    /// 斜面の駅：谷側（+1 右・-1 左）のホームの下に支えを張り出す。0 は平らな所
+    pub ledge: i64,
+}
+
+/// 駅（ホームの上面がレールの上面より 1 m 上）
+pub fn station(sh: StationShape) -> Vec<Vox> {
     let mut k = Kit::new();
-    let l = STATION_LEN as f64;
+    let len = sh.len;
+    let l = len as f64;
+    let inner = if sh.near { 2.0 } else { 4.0 };
     for side in [-1, 1] {
-        let (xa, xb) = if side > 0 { (4.0, 8.0) } else { (-8.0, -4.0) };
+        let (xa, xb) = if side > 0 { (inner, 8.0) } else { (-8.0, -inner) };
         let edge = if side > 0 { xa } else { xb };
         k.fill(xa, 0.0, 0.0, xb, 0.0, l - 1.0, "concrete");
         k.paint("hull_yellow", edge, 0.0, 0.0, edge, 0.0, l - 1.0, None);
         let x = if side > 0 { xb - 1.0 } else { xa + 1.0 };
         let mut z = 4;
-        while z < STATION_LEN {
+        while z < len {
             k.fill(x, 1.0, z as f64, x, 4.0, z as f64, "steel");
             z += 12;
         }
         k.fill(xa, 5.0, 0.0, xb, 5.0, l - 1.0, "hull_dark");
+        // 斜面の駅：谷側のホームを斜めの支えで張り出す（高い柱の上に載せない）
+        if sh.ledge == side {
+            let mut z = 2;
+            while z < len - 1 {
+                for j in 0..7 {
+                    let xo = 8.0 - j as f64;
+                    let xs = if side > 0 { xo } else { -xo };
+                    k.fill(xs, -1.0 - j as f64, z as f64, xs, -1.0 - j as f64, z as f64 + 1.0, "concrete");
+                }
+                z += 8;
+            }
+            k.fill(if side > 0 { 8.0 } else { -8.0 }, 1.0, 0.0, if side > 0 { 8.0 } else { -8.0 }, 1.0, l - 1.0, "steel");
+        }
     }
-    let m = (STATION_LEN / 2) as f64;
+    let enclosed = sh.enclosed;
+    let m = (len / 2) as f64;
     k.fill(-8.0, 7.0, m - 2.0, 8.0, 7.0, m + 2.0, "concrete");
     k.fill(-8.0, 8.0, m - 2.0, 8.0, 8.0, m - 2.0, "glass");
     k.fill(-8.0, 8.0, m + 2.0, 8.0, 8.0, m + 2.0, "glass");
@@ -391,9 +510,9 @@ pub fn station(enclosed: bool) -> Vec<Vox> {
     if enclosed {
         station_building(&mut k, l, m);
     }
-    let mut v: Vec<Vox> = k.voxels().into_iter().filter(|x| x.0 != sign_cell(1) && x.0 != sign_cell(-1)).collect();
+    let mut v: Vec<Vox> = k.voxels().into_iter().filter(|x| x.0 != sign_cell(1, len) && x.0 != sign_cell(-1, len)).collect();
     for side in [1, -1] {
-        v.push((sign_cell(side), "steel".into(), Some(json!({"def": "computer", "dir": if side > 0 { 1 } else { 0 }, "name": "発車案内"}))));
+        v.push((sign_cell(side, len), "steel".into(), Some(json!({"def": "computer", "dir": if side > 0 { 1 } else { 0 }, "name": "発車案内"}))));
     }
     v
 }
@@ -423,11 +542,11 @@ fn station_building(k: &mut Kit, l: f64, m: f64) {
     k.paint("hull_teal", -w, h + th - 2.0, z0, w, h + th - 2.0, z1, None);
 }
 
-/// 駅の真ん中の点 P・上 U・線路の向き T → (原点, 回転)
-pub fn station_place(p: V3, u: V3, t: V3) -> (V3, M3) {
+/// 駅の真ん中の点 P・上 U・線路の向き T・長さ len m → (原点, 回転)
+pub fn station_place(p: V3, u: V3, t: V3, len: i64) -> (V3, M3) {
     let up = unit(sub(u, scl(t, dot(u, t))));
     let right = cross(up, t);
-    let org = sub(sub(p, scl(t, STATION_LEN as f64 / 2.0)), scl(right, 0.5));
+    let org = sub(sub(p, scl(t, len as f64 / 2.0)), scl(right, 0.5));
     (org, cols(right, up, t))
 }
 

@@ -453,6 +453,18 @@ fn industrial(r: &mut Rng, rk: f64, blocks: &mut Vec<Block>) -> Vec<Lay> {
 // ---------------------------------------------------------------------------
 
 /// 真ん中の点 P の左右 side m の線路
+/// 点ごとに横へずらす量を変えた offset_track
+pub fn offset_track_w(p: &[V3], u: &[V3], side: &[f64]) -> Vec<V3> {
+    let t = np::gradient3(p);
+    (0..p.len())
+        .map(|i| {
+            let tt = unit(t[i]);
+            let right = unit(cross(u[i], tt));
+            madd(p[i], right, side[i])
+        })
+        .collect()
+}
+
 pub fn offset_track(p: &[V3], u: &[V3], side: f64) -> Vec<V3> {
     let t = np::gradient3(p);
     (0..p.len())

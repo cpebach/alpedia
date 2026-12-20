@@ -1,4 +1,5 @@
-//! 電車の時刻表：路線を各駅に止まりながら終点まで行き、終点で隣の線路に移って折り返す。
+//! 電車の時刻表：路線を各駅に止まりながら終点まで行き、終点で折り返す。
+//! 複線の終点は分岐器でホームの 1 本の線に入り、分岐器を出発の線へ切り替えて戻る（横へずらさない。A-57）。
 //!
 //! 位置・次の駅・各駅に次の電車が来るまでの時間は、ワールドの時刻だけで決まる（保存しない）。
 
@@ -8,7 +9,6 @@ pub const VMAX: f64 = 33.0;
 pub const ACC: f64 = 0.7;
 pub const DWELL_MID: f64 = 20.0;
 pub const DWELL_END: f64 = 30.0;
-pub const SWITCH: f64 = 12.0;
 pub const TRAIN_EVERY: f64 = 9000.0;
 pub const CARS: i64 = 3;
 
@@ -84,8 +84,6 @@ pub struct State {
     /// 止まっている駅
     pub at: Option<usize>,
     pub next: i64,
-    /// 線路の混ぜ具合 0〜1（0：向きの線路）
-    pub blend: f64,
 }
 
 /// 1 つの路線の 1 周（往復）の時刻表
@@ -131,18 +129,10 @@ impl Timeline {
             }
         }
         match *e {
-            Ev::Dwell { t: t0, dur, i, d } => {
-                let k = self.stops.len() - 1;
-                let mut blend = 0.0;
-                if i == 0 || i == k {
-                    let a = (tt - t0 - (dur - SWITCH) / 2.0) / SWITCH;
-                    blend = 1.0 - a.clamp(0.0, 1.0);
-                }
-                State { s: self.stops[i], v: 0.0, dir: d, at: Some(i), next: i as i64 + d, blend }
-            }
+            Ev::Dwell { i, d, .. } => State { s: self.stops[i], v: 0.0, dir: d, at: Some(i), next: i as i64 + d },
             Ev::Run { t: t0, i, d, j, f, .. } => {
                 let (x, v) = f.at(tt - t0);
-                State { s: self.stops[i] + d as f64 * x, v: d as f64 * v, dir: d, at: None, next: j as i64, blend: 0.0 }
+                State { s: self.stops[i] + d as f64 * x, v: d as f64 * v, dir: d, at: None, next: j as i64 }
             }
         }
     }

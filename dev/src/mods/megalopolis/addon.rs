@@ -39,6 +39,8 @@ pub const TRAIN_CORR: f64 = 4.0;
 pub const TRAIN_STOP_TOL: f64 = 0.5;
 pub const TRAIN_LOST_M: f64 = 60.0;
 pub const LOST_SEC: f64 = 5.0;
+/// 終点を出た電車が分岐器を通り過ぎるまで、分岐器を出発の線に向けておく距離（m）
+pub const SWITCH_CLEAR: f64 = 240.0;
 pub const CHECK: f64 = 1.0;
 pub const CHECK_BUSY: f64 = 0.15;
 pub const PER_CHECK: usize = 4;
@@ -104,9 +106,11 @@ pub enum ObjKind {
     /// 建物（plan.buildings の番号）
     Building(usize),
     /// 線路の区間
-    Segment { line: usize, i: usize, pier: f64, seg: &'static str, portal: (bool, bool), shelf: Option<(i64, f64, f64)> },
+    Segment { line: usize, i: usize, pier: f64, seg: &'static str, portal: (bool, bool), shelf: Option<(i64, f64, f64)>, lay: build::Lay },
     /// 駅
-    Station { p: V3, u: V3, t: V3, big: bool, line: usize, si: usize },
+    Station { p: V3, u: V3, t: V3, line: usize, si: usize, shape: build::StationShape },
+    /// 終点の分岐器（A-57）：路線・端（0 始まり・1 終わり）・区間
+    Switch { line: usize, end: usize, i: usize },
     /// 駅の階段
     Stair { base: V3, u: V3, out: V3, run: f64, legs: Vec<(i64, i64)>, name: String },
     /// 港の桟橋（plan.ports の番号）
@@ -150,11 +154,11 @@ pub struct MegaAddon {
     pub cars: HashMap<String, usize>,
     lost: HashMap<String, f64>,
     bats: HashMap<String, Vec<usize>>,
-    swap: HashSet<String>,
     /// 編成：(路線の番号, 時刻のずれ)
     pub trains: Vec<(usize, f64)>,
     pub route_tracks: Vec<RouteTracks>,
     dt_disp: f64,
+    swt: f64,
     /// (航路の番号, 線路)
     pub ferries: Vec<(usize, Track)>,
     pub boats: HashMap<String, usize>,
@@ -205,6 +209,24 @@ impl MegaAddon {
         for (li, ln) in plan.lines.iter().enumerate() {
             let (pm, u, g) = (&ln.p, &ln.u, &ln.ground);
             let ks = &ln.kinds;
+            let lay_of = |i: usize| -> build::Lay {
+                if ln.single {
+                    return build::Lay::Single;
+                }
+                match ln.sw {
+                    [Some(a), _] if i == a || i == a + 1 => build::Lay::Empty,
+                    [_, Some(b)] if i == b || i == b + 1 => build::Lay::Empty,
+                    [Some(a), _] if i < a => build::Lay::Center,
+                    [_, Some(b)] if i > b + 1 => build::Lay::Center,
+                    _ => build::Lay::Double,
+                }
+            };
+            for (end, sw) in ln.sw.iter().enumerate() {
+                if let Some(i) = *sw {
+                    objs.push(Obj { id: format!("msw-{}-{end}", ln.id), kind: ObjKind::Switch { line: li, end, i }, near: NEAR_T, far: FAR_T,
+                                    p: v3::add(pc, pm[i]), skip: false });
+                }
+            }
             for i in 0..pm.len() - 1 {
                 let k = ks.get(i).copied().unwrap_or(transit::GROUND);
                 if k == transit::SHARED {
@@ -214,16 +236,17 @@ impl MegaAddon {
                 let portal = (k == transit::TUNNEL && (i == 0 || ks[i - 1] != transit::TUNNEL),
                               k == transit::TUNNEL && (i == ks.len() - 1 || ks[i + 1] != transit::TUNNEL));
                 let mut shelf = None;
+                let lay = lay_of(i);
                 if k == transit::SHELF && i < ln.side.len() {
                     let gs = ln.side[i];
                     let rr = v3::norm(pm[i]);
                     let down = if gs[0] < gs[1] { 1 } else { -1 };
-                    let f_ = (build::SEG_W as f64 * build::SEG_S / 2.0) / transit::BENCH_SIDE;
+                    let f_ = (lay.width() as f64 * build::SEG_S / 2.0) / transit::BENCH_SIDE;
                     let drop = (rr - gs[0].min(gs[1])) * f_ - build::RAIL_TOP;
                     let wall = (gs[0].max(gs[1]) - rr) * f_ + build::RAIL_TOP;
                     shelf = Some((down, drop, wall));
                 }
-                objs.push(Obj { id: format!("ms-{}-{i}", ln.id), kind: ObjKind::Segment { line: li, i, pier, seg: k, portal, shelf },
+                objs.push(Obj { id: format!("ms-{}-{i}", ln.id), kind: ObjKind::Segment { line: li, i, pier, seg: k, portal, shelf, lay },
                                 near: NEAR_T, far: FAR_T, p: v3::add(pc, pm[i]), skip: false });
             }
             let s = np::cumlen(pm);
@@ -233,7 +256,9 @@ impl MegaAddon {
                 }
                 let (p, t, uu, r) = transit::frame_at(pm, u, &s, st.s);
                 let big = self.sites.get(&st.node).map_or(false, |&k| matches!(plan.sites[k].kind, "tokyo" | "newyork"));
-                objs.push(Obj { id: format!("mst-{}-{si}", ln.id), kind: ObjKind::Station { p, u: uu, t, big, line: li, si }, near: NEAR_T, far: FAR_T,
+                let (len, near) = transit::station_shape(ln, si);
+                let shape = build::StationShape { enclosed: big, near, len, ledge: st.ledge };
+                objs.push(Obj { id: format!("mst-{}-{si}", ln.id), kind: ObjKind::Station { p, u: uu, t, line: li, si, shape }, near: NEAR_T, far: FAR_T,
                                 p: v3::add(pc, p), skip: false });
                 for (side, run, legs) in &st.down {
                     let base = v3::add(v3::add(p, v3::scl(r, side * (transit::STAIR_X + run))), v3::scl(uu, 1.0 - transit::STAIR_RISE * run));
@@ -376,19 +401,29 @@ impl MegaAddon {
                 let (v, org, rot, s, name) = build::realize(b, site, pl)?;
                 mk(&v, org, &rot, s, &format!("{}の{}", site.name, name))
             }
-            ObjKind::Segment { line, i, pier, seg, portal, shelf } => {
+            ObjKind::Segment { line, i, pier, seg, portal, shelf, lay } => {
                 let ln = &plan.lines[*line];
                 let (p0, p1) = (v3::add(pc, ln.p[*i]), v3::add(pc, ln.p[*i + 1]));
-                let (org, rot, n) = build::segment_place(p0, p1, ln.u[*i]);
-                let v = build::segment(n, *pier, "rock", seg, *portal, *shelf);
+                let (org, rot, n) = build::segment_place(p0, p1, ln.u[*i], lay.width());
+                let v = build::segment(n, *pier, "rock", seg, *portal, *shelf, *lay);
                 let v = buildkit::anchored(&v, 4);
                 mk(&v, org, &rot, build::SEG_S, &format!("{}の線路", ln.name))
             }
-            ObjKind::Station { p, u, t, big, line, si } => {
-                let (org, rot) = build::station_place(v3::add(pc, *p), *u, *t);
-                let v = buildkit::anchored(&build::station(*big), 3);
+            ObjKind::Station { p, u, t, line, si, shape } => {
+                let (org, rot) = build::station_place(v3::add(pc, *p), *u, *t, shape.len);
+                let v = buildkit::anchored(&build::station(*shape), 3);
                 let name = format!("{}駅", plan.lines[*line].stations[*si].name);
-                mk(&v, org, &rot, 1.0, &format!("{name}{}", if *big { "ビル" } else { "" }))
+                mk(&v, org, &rot, 1.0, &format!("{name}{}", if shape.enclosed { "ビル" } else { "" }))
+            }
+            ObjKind::Switch { line, end, i } => {
+                let ln = &plan.lines[*line];
+                let (a, b) = (v3::add(pc, ln.p[*i]), v3::add(pc, ln.p[*i + 2]));
+                // かかと（ホームの側）から先（複線の側）へ
+                let (heel, toe) = if *end == 0 { (a, b) } else { (b, a) };
+                let (org, rot, n) = build::segment_place(heel, toe, ln.u[*i + 1], build::SEG_W);
+                let ang = self.switch_angle(world, *line, *end, n);
+                let v = build::switch(n, ang);
+                mk(&v, org, &rot, build::SEG_S, &format!("{}の分岐器", ln.name))
             }
             ObjKind::Stair { base, u, out, run, legs, name } => {
                 let (org, rot) = build::stair_place(v3::add(pc, *base), *u, *out);
@@ -415,16 +450,12 @@ impl MegaAddon {
         let rt = &self.route_tracks[li];
         let pc = pc_of(world, self.planet.unwrap());
         let st = rt.tl.state(t + off);
-        let (tr_d, tr_o) = if st.dir > 0 { (&rt.tr0, &rt.tr1) } else { (&rt.tr1, &rt.tr0) };
+        let tr_d = if st.dir > 0 { &rt.tr0 } else { &rt.tr1 };
         let step = build::CAR_LEN + build::CAR_GAP;
         let mut out = vec![];
         for j in 0..CARS {
             let sc = st.s + (j as f64 - (CARS - 1) as f64 / 2.0) * step * st.dir as f64;
-            let (r, mut x, tv) = tr_d.frame(pc, sc * tr_d.length / rt.len);
-            if st.blend > 0.0 {
-                let (_, xo, _) = tr_o.frame(pc, sc * tr_o.length / rt.len);
-                x = v3::lerp(x, xo, st.blend);
-            }
+            let (r, x, tv) = tr_d.frame(pc, sc * tr_d.length / rt.len);
             out.push((r, x, v3::scl(tv, st.v)));
         }
         (out, (li, st.dir, st.at, st.next))
@@ -443,7 +474,6 @@ impl MegaAddon {
         self.cars.remove(cid);
         self.lost.remove(cid);
         self.bats.remove(cid);
-        self.swap.remove(cid);
     }
 
     /// 編成を作る：まっすぐに作ってから、車両ごとに線路の上の姿勢へ置き直す
@@ -497,16 +527,6 @@ impl MegaAddon {
                 if world.seated_in(&cid) {
                     continue;
                 }
-                if self.swap.contains(&cid) {
-                    let (poses, (_, dd, _, _)) = self.car_poses(world, k, t);
-                    if self.poses_ok(world, li, &poses, dd) {
-                        self.drop_train(world, &cid);
-                        let ps: Vec<Pose> = if dd > 0 { poses } else { poses.into_iter().rev().collect() };
-                        self.make_train(world, &cid, li, &ps);
-                        self.cars.insert(cid.clone(), k);
-                    }
-                    continue;
-                }
                 if d > FAR_C || self.lost.get(&cid).copied().unwrap_or(0.0) > LOST_SEC {
                     self.drop_train(world, &cid);
                 }
@@ -554,7 +574,7 @@ impl MegaAddon {
                     d.state.insert("charge".into(), json!(cap));
                 }
             }
-            let (tr, tr_o) = if st.dir > 0 { (&rt.tr0, &rt.tr1) } else { (&rt.tr1, &rt.tr0) };
+            let tr = if st.dir > 0 { &rt.tr0 } else { &rt.tr1 };
             let xm = c.center_of_mass();
             let (sa, h, side) = tr.nearest(pc, xm);
             let e = st.s - sa * rt.len / tr.length;
@@ -564,19 +584,85 @@ impl MegaAddon {
             }
             let (_, _, tv) = tr.frame(pc, sa.clamp(0.0, tr.length));
             cmds.push((cid.clone(), tv, v_cmd.clamp(-VMAX, VMAX)));
-            let side_o = tr_o.nearest(pc, xm).2;
-            if st.at.is_some() && side > 3.0 && side_o < 3.0 {
-                self.swap.insert(cid.clone());
-            } else {
-                self.swap.remove(&cid);
-            }
-            let far = e.abs() > TRAIN_LOST_M || side.min(side_o) > 3.0 || h > 5.0 || h < -1.0;
+            let far = e.abs() > TRAIN_LOST_M || side > 3.0 || h > 5.0 || h < -1.0;
             let l = if far { self.lost.get(&cid).copied().unwrap_or(0.0) + dt } else { 0.0 };
             self.lost.insert(cid, l);
         }
         if let Some(mut ra) = world.addon::<RailAddon>("rail") {
             for (cid, tv, v) in cmds {
                 ra.cruise(&cid, tv, v, t);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 終点の分岐器（A-57）
+    /// 路線 li の端 end の分岐器を向ける線路（0：tr0・1：tr1）。
+    /// いちばん近い電車が終点に止まっているか出ていくところなら出発の線、そうでなければ着く線
+    pub fn switch_track(&self, li: usize, end: usize, t: f64) -> usize {
+        let Some(rt) = self.route_tracks.get(li) else { return 0 };
+        let k_end = if end == 0 { 0 } else { rt.tl.stops.len() - 1 };
+        let s_end = rt.tl.stops[k_end];
+        let (arrive, depart) = if end == 0 { (1, 0) } else { (0, 1) };
+        let away = if end == 0 { 1 } else { -1 };
+        let mut best: Option<(f64, trains::State)> = None;
+        for &(l, off) in &self.trains {
+            if l != li {
+                continue;
+            }
+            let st = rt.tl.state(t + off);
+            let d = (st.s - s_end).abs();
+            if best.as_ref().map_or(true, |b| d < b.0) {
+                best = Some((d, st));
+            }
+        }
+        let Some((d, st)) = best else { return arrive };
+        if st.at == Some(k_end) || (st.dir == away && d < SWITCH_CLEAR) {
+            depart
+        } else {
+            arrive
+        }
+    }
+
+    /// 分岐器のヒンジの角度（度）：今向ける線路の側へレールの先を寄せる
+    fn switch_angle(&self, world: &World, li: usize, end: usize, n_len: i64) -> f64 {
+        let ti = self.switch_track(li, end, world.time);
+        // tr0 は路線の右（+）。終わりの端の分岐器は路線と逆向きに置くので左右が入れ替わる
+        let side = if ti == 0 { 1.0 } else { -1.0 } * if end == 0 { 1.0 } else { -1.0 };
+        build::switch_angle(n_len, side * P::TRACK_GAP)
+    }
+
+    /// 置いてある分岐器を、時刻表に合わせて切り替える（電池も満たす）
+    fn switches(&mut self, world: &mut World, dt: f64) {
+        self.swt += dt;
+        if self.swt < 0.25 {
+            return;
+        }
+        self.swt = 0.0;
+        let ids: Vec<(String, usize, usize, usize)> = self.objs.iter().filter_map(|o| match o.kind {
+            ObjKind::Switch { line, end, i } if world.constructs.contains_key(&o.id) => Some((o.id.clone(), line, end, i)),
+            _ => None,
+        }).collect();
+        for (cid, li, end, i) in ids {
+            let Some(plan) = self.plan.as_ref() else { return };
+            let ln = &plan.lines[li];
+            let n = (v3::dist(ln.p[i], ln.p[i + 2]) / build::SEG_S).ceil() as i64 + 1;
+            let ang = self.switch_angle(world, li, end, n);
+            let Some(c) = world.constructs.get_mut(&cid) else { continue };
+            let mut moved = false;
+            for d in c.devs.iter_mut().flatten() {
+                if d.def == "battery" {
+                    d.state.insert("charge".into(), json!(1.0e7));
+                }
+                if d.def == "hinge" {
+                    let cur = d.state.get("angle_target").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    if (cur - ang).abs() > 0.01 {
+                        d.state.insert("angle_target".into(), json!(ang));
+                        moved = true;
+                    }
+                }
+            }
+            if moved {
+                c.wake(true);
             }
         }
     }
@@ -861,7 +947,8 @@ impl Addon for MegaAddon {
             let stops: Vec<f64> = ln.stations.iter().map(|s| s.s).collect();
             let same: Vec<usize> = ln.stations.iter().enumerate().filter(|(_, s)| s.reverse).map(|(k, _)| k).collect();
             let tl = Timeline::new(stops, &same);
-            let n = trains::trains_for(lc);
+            // 単線は 1 編成（すれ違えないので）
+            let n = if ln.single { 1 } else { trains::trains_for(lc) };
             for k in 0..n {
                 self.trains.push((li, tl.period * k as f64 / n as f64 + 37.0 * li as f64));
             }
@@ -883,7 +970,7 @@ impl Addon for MegaAddon {
         let ids: Vec<String> = world.constructs.keys().cloned().collect();
         for cid in ids {
             if ["mb-", "ms-", "mst-", "mus-", "mp-"].iter().any(|p| cid.starts_with(p)) && !self.kept.contains(&cid) {
-                if !self.by_id.contains_key(&cid) || cid.starts_with("mst-") {
+                if !self.by_id.contains_key(&cid) || cid.starts_with("mst-") || cid.starts_with("msw-") {
                     world.constructs.shift_remove(&cid);
                     continue;
                 }
@@ -930,6 +1017,7 @@ impl Addon for MegaAddon {
         }
         let dt = self.dt;
         self.stream(world);
+        self.switches(world, dt);
         self.trains_make(world, dt);
         self.ferries_make(world, dt);
         self.displays(world, dt);

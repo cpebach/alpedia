@@ -1,6 +1,7 @@
 //! 線路の網（元の transit.network）：大陸ごとに近い所から全部つなぎ（最小全域木）、まっすぐ続く線は 1 本の路線にする。
 //! 線が来なかった所はほかの所とつなぎ直し、それでも来なければ谷を渡る橋をかけてから崖に沿って下る（A-56）。
-//! 同じ町で終わる 2 本は直通にする・町のまわりだけつなぎ直す・町の駅で折り返す（スイッチバック。A-38・A-41）。
+//! 同じ町で終わる 2 本は直通にする・町のまわりだけつなぎ直す（A-38・A-41。町の駅で折り返すスイッチバックは、とがった V 字になるのでやめた）。
+//! どうしても線が来ない町は、高架・トンネルの上限をゆるめてつなぐ（どの町にも駅を作る）。
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,13 +15,10 @@ use super::transit::*;
 
 pub const RETRY_TRIES: usize = 6;
 pub const PLATFORM_GAP: f64 = 45.0;
-pub const SW_JUNC: f64 = 60.0;
-pub const SW_BEND: f64 = 14.0;
 pub const SW_MAX: f64 = 900.0;
 pub const SPLICE_REACH: f64 = 600.0;
 pub const SPLICE_STEP: f64 = 120.0;
 pub const SPLICE_TRIES: usize = 4;
-pub const SW_REACH: f64 = 800.0;
 
 /// 谷を渡る橋：(駅の点, 橋の先（無ければ駅から下る）, 町の標高, 橋の先の標高)
 #[derive(Clone, Debug)]
@@ -80,13 +78,14 @@ impl<'a> Transit<'a> {
 
     pub fn network(&mut self, grid: &Grid, nodes: &[Node], _seed: &Seed) -> Vec<Line> {
         let mut net = Net { grid, nodes, r: grid.r, in_town: vec![], avoid_towns: vec![], routes: vec![], seqs: vec![], used: HashMap::new(),
-                            shift: HashMap::new(), retried: HashSet::new(), bridged: HashSet::new() };
+                            shift: HashMap::new(), retried: HashSet::new(), bridged: HashSet::new(), relaxed: false };
         net.in_town = (0..grid.d.len()).map(|i| nodes.iter().any(|n| dot(grid.d[i], n.d) > ((n.r + 60.0) / grid.r).cos())).collect();
         net.avoid_towns = nodes.iter().map(|n| (n.d, n.r + 60.0)).collect();
         net.run(self);
         let mut routes = net.routes;
         for (k, r) in routes.iter_mut().enumerate() {
             r.id = format!("L{k}");
+            terminal_switches(r);
         }
         routes
     }
@@ -118,6 +117,8 @@ struct Net<'g> {
     shift: HashMap<usize, f64>,
     retried: HashSet<usize>,
     bridged: HashSet<usize>,
+    /// 最後の手（上限をゆるめた道）
+    relaxed: bool,
 }
 
 impl<'g> Net<'g> {
@@ -158,14 +159,19 @@ impl<'g> Net<'g> {
         let mut raw: Vec<V3> = vec![];
         let mut parts: Vec<Vec<V3>> = vec![];
         let mut fine_any = false;
-        let (mut span_seg, mut ledge_seg, mut via_done) = (None::<(f64, f64, f64)>, None::<(Vec<f64>, Vec<f64>)>, false);
+        let (mut span_seg, mut ledge_seg, mut via_done) = (None::<(f64, f64, f64, f64)>, None::<(Vec<f64>, Vec<f64>)>, false);
+        let mut pre_seg: Option<(f64, f64)> = None;
         for i in 0..seq.len() - 1 {
             let g0 = tans[i].map(|t| unit(add(scl(pts[i], r), scl(t, STATION_GUIDE))));
             let g1 = tans[i + 1].map(|t| unit(sub(scl(pts[i + 1], r), scl(t, STATION_GUIDE))));
             if let (Some(v), 0) = (via, i) {
-                let q = v.far.unwrap_or(pts[0]);
-                let br = if v.far.is_some() { densify(&[pts[0], q], r, P::STEP) } else { vec![pts[0]] };
-                let t0 = if v.far.is_some() { sub(q, pts[0]) } else { sub(pts[1], pts[0]) };
+                // 駅は町の縁に沿った線に置き（崖の側へは横に張り出す）、曲がって橋・崖を下る道へ続ける（A-57）
+                let t_raw = if let Some(f) = v.far { sub(f, pts[0]) } else { sub(pts[1], pts[0]) };
+                let (pre, b1) = rim_run(pl, pts[0], t_raw, v.h_town);
+                let q = v.far.unwrap_or(b1);
+                let br = if v.far.is_some() { densify(&[b1, q], r, P::STEP) } else { vec![b1] };
+                let t0 = if v.far.is_some() { sub(q, b1) } else { t_raw };
+                let l_pre = length(&pre, r);
                 let hb = P::ground1(pl, pts[1]).0 - r;
                 let Some((dd, dh)) = cliff_descent(&mut tr.desc, pl, q, t0, v.h_far, pts[1], hb) else { return Built::No };
                 let b = *dd.last().unwrap();
@@ -183,7 +189,8 @@ impl<'g> Net<'g> {
                 keep.push(dd.len() - 1);
                 keep.sort();
                 keep.dedup();
-                let mut head = br.clone();
+                let mut head = pre[..pre.len() - 1].to_vec();
+                head.extend_from_slice(&br);
                 head.extend(keep[1..].iter().map(|&k| dd[k]));
                 let k_ = 3.min(head.len() - 1);
                 let mut tail_in = head[head.len() - k_ - 1..].to_vec();
@@ -194,8 +201,9 @@ impl<'g> Net<'g> {
                 parts.push(part);
                 via_done = true;
                 let l_br = length(&br, r);
-                span_seg = if v.far.is_some() { Some((l_br, v.h_town, v.h_far)) } else { None };
-                let ls: Vec<f64> = cumarc(&dd, r).iter().map(|x| l_br + x).collect();
+                pre_seg = Some((l_pre, v.h_town));
+                span_seg = if v.far.is_some() { Some((l_pre, l_pre + l_br, v.h_town, v.h_far)) } else { None };
+                let ls: Vec<f64> = cumarc(&dd, r).iter().map(|x| l_pre + l_br + x).collect();
                 ledge_seg = Some((ls, dh.iter().map(|x| x + 0.6).collect()));
                 fine_any = true;
                 continue;
@@ -237,23 +245,37 @@ impl<'g> Net<'g> {
         } else {
             smooth_path(&raw, r, P::STEP, SMOOTH_ITERS)
         };
+        let d = despike(&d, r, P::STEP, SPIKE_BEND);
+        // 街・村などへの線は単線：坂を急にでき、地形に沿わせる（トンネル・高架を少なく）
+        let single = !seq.iter().all(|&k| nodes[k].mega);
         let n = d.len();
         let (mut span, mut ledge, mut fixed_h): (Option<Vec<bool>>, Option<Vec<bool>>, Option<Vec<f64>>) = (None, None, None);
-        if span_seg.is_some() || ledge_seg.is_some() {
+        if span_seg.is_some() || ledge_seg.is_some() || pre_seg.is_some() {
             fixed_h = Some(vec![f64::NAN; n]);
             span = Some(vec![false; n]);
             ledge = Some(vec![false; n]);
         }
         let s_ = if fixed_h.is_some() { cumarc(&d, r) } else { vec![] };
-        if let Some((l_, ha, hb)) = span_seg {
-            let sp: Vec<bool> = s_.iter().map(|x| *x <= l_ + 1.0).collect();
+        if let Some((l0, l1, ha, hb)) = span_seg {
+            let sp: Vec<bool> = s_.iter().map(|x| *x >= l0 - 1.0 && *x <= l1 + 1.0).collect();
             let fh = fixed_h.as_mut().unwrap();
             for k in 0..n {
                 if sp[k] {
-                    fh[k] = ha + 0.6 + (hb - ha) * (s_[k] / l_.max(1e-9)).clamp(0.0, 1.0);
+                    fh[k] = ha + 0.6 + (hb - ha) * ((s_[k] - l0) / (l1 - l0).max(1e-9)).clamp(0.0, 1.0);
                 }
             }
             span = Some(sp);
+        }
+        // 町の縁の駅の線：町の高さで平ら。崖の側は棚（横に張り出す）
+        if let Some((l0, ha)) = pre_seg {
+            let fh = fixed_h.as_mut().unwrap();
+            let lg = ledge.as_mut().unwrap();
+            for k in 0..n {
+                if s_[k] < l0 - 1.0 {
+                    fh[k] = ha + 0.6;
+                    lg[k] = true;
+                }
+            }
         }
         if let Some((ls, lh)) = &ledge_seg {
             if ls.len() > 1 {
@@ -268,7 +290,37 @@ impl<'g> Net<'g> {
                 ledge = Some(lg);
             }
         }
-        let Some((pm, g, w)) = profile(pl, &d, fixed_h.as_deref()) else { return Built::No };
+        // 駅の前後は地面の高さにそろえる（高架・トンネルの駅にしない）
+        let s2 = cumarc(&d, r);
+        let total = *s2.last().unwrap_or(&0.0);
+        let mut flat_h = fixed_h.clone().unwrap_or_else(|| vec![f64::NAN; n]);
+        let mut hard = vec![false; n];
+        {
+            let (gg, ww) = P::ground(pl, &d);
+            for (i, _) in seq.iter().enumerate() {
+                let sv = if i == 0 { STOP_END } else if i == seq.len() - 1 { total - STOP_END } else { s2[argmax_dot(&d, pts[i])] };
+                let zone: Vec<usize> = (0..n).filter(|&k| (s2[k] - sv).abs() <= STATION_FLAT && flat_h[k].is_nan()).collect();
+                if zone.is_empty() || zone.iter().any(|&k| ww[k] > gg[k] + 0.2) {
+                    continue;
+                }
+                let mut hs: Vec<f64> = zone.iter().map(|&k| gg[k] - r).collect();
+                hs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                let h = hs[hs.len() / 2] + 0.6;
+                for &k in &zone {
+                    flat_h[k] = h;
+                    hard[k] = true;
+                }
+            }
+        }
+        let (grade, ks) = if single { (TOWN_GRADE, 1) } else { (P::GRADE, 3) };
+        // 駅の前後をそろえると高さが折れる（坂に収まらない）なら、そろえずに作る
+        let smooth_ok = |x: &(Vec<V3>, Vec<f64>, Vec<f64>)| np::bends_deg(&x.0).iter().all(|b| *b <= SPIKE_BEND);
+        let mut prof = profile_g(pl, &d, Some(&flat_h), grade, ks, Some(&hard)).filter(smooth_ok)
+            .or_else(|| profile_g(pl, &d, fixed_h.as_deref(), grade, ks, None));
+        if prof.is_none() && self.relaxed {
+            prof = profile_free(pl, &d, Some(&flat_h), grade);
+        }
+        let Some((pm, g, w)) = prof else { return Built::No };
         let gs = side_ground(pl, &d);
         if via.is_some() {
             let st_ = steep_mask(&gs);
@@ -283,12 +335,12 @@ impl<'g> Net<'g> {
             ledge = Some(lg);
         } else {
             let fixed: Option<Vec<bool>> = span.as_ref().map(|sp| (0..n).map(|k| sp[k] || ledge.as_ref().map_or(false, |l| l[k])).collect());
-            if !shelf_fits(&pm, &g, &w, &gs, fixed.as_deref()) {
+            if !self.relaxed && !shelf_fits(&pm, &g, &w, &gs, fixed.as_deref()) {
                 return Built::No;
             }
         }
         let kind = kinds(&pm, &g, &w, build::RAIL_TOP, Some(&gs), span.as_deref(), ledge.as_deref());
-        if !water_runs_ok(&kind) {
+        if !self.relaxed && !water_runs_ok(&kind) {
             return Built::No;
         }
         let s = np::cumlen(&pm);
@@ -330,6 +382,7 @@ impl<'g> Net<'g> {
             };
             sts.push(Station { node: nodes[ni].id.clone(), name: nodes[ni].name.clone(), s: sv, terminal: i == 0 || i == seq.len() - 1, ..Default::default() });
         }
+        station_ledges(pl, &mut sts, &pm, &d);
         for st in sts.iter_mut() {
             station_cut(pl, st, &pm, &d, &s, &g);
         }
@@ -337,13 +390,14 @@ impl<'g> Net<'g> {
             return Built::No;
         }
         let (a, b) = (&nodes[seq[0]], &nodes[*seq.last().unwrap()]);
-        let tracks = [P::offset_track(&pm, &d, P::TRACK_GAP), P::offset_track(&pm, &d, -P::TRACK_GAP)];
+        let gap = if single { 0.0 } else { P::TRACK_GAP };
+        let tracks = [P::offset_track(&pm, &d, gap), P::offset_track(&pm, &d, -gap)];
         let spv = span.clone().unwrap_or_else(|| vec![false; pm.len()]);
         let line = Line {
             id: String::new(), a: a.id.clone(), b: b.id.clone(), name: format!("{}・{}線", a.name, b.name),
             nodes: seq.iter().map(|&k| nodes[k].id.clone()).collect(), stations: sts, p: pm.clone(), u: d, ground: g, water: w, kinds: kind,
             side: gs, fine: fine_any, town: !seq.iter().all(|&k| nodes[k].mega), bridge: spv.iter().any(|x| *x), span: spv,
-            ledge: ledge.unwrap_or_else(|| vec![false; pm.len()]), via: via.is_some(), tracks, switchback: vec![],
+            ledge: ledge.unwrap_or_else(|| vec![false; pm.len()]), via: via.is_some(), tracks, switchback: vec![], single, sw: [None, None],
         };
         Built::Route(Box::new(line))
     }
@@ -466,6 +520,12 @@ impl<'g> Net<'g> {
                 todo = self.retry();
                 if todo.is_empty() {
                     todo = self.bridge_retry(pl);
+                }
+                if todo.is_empty() && !self.relaxed {
+                    // それでも駅の無い町：高架・トンネル・橋の長さの上限をゆるめて、もう一度つなぐ（どの町にも駅を作る）
+                    self.relaxed = true;
+                    self.retried.clear();
+                    todo = self.retry();
                 }
                 if todo.is_empty() {
                     break;
@@ -609,11 +669,7 @@ impl<'g> Net<'g> {
                             r = None;
                         }
                     }
-                    if r.is_none() {
-                        r = self.switchback(tr.pl, &ra, &rb);
-                        sq_new = a_.clone();
-                        sq_new.extend_from_slice(&b_);
-                    }
+                    let _ = (&a_, &b_);
                     if r.as_ref().map_or(false, |x| self.overlaps(x, &sq_new).is_some()) {
                         r = None;
                     }
@@ -639,113 +695,6 @@ impl<'g> Net<'g> {
                 return;
             }
         }
-    }
-
-    /// ra（町で終わる）と rb（同じ町から始まる）を、町の駅で折り返す 1 本の路線にする（スイッチバック。A-41）
-    fn switchback(&self, pl: &Planet, ra: &Line, rb: &Line) -> Option<Line> {
-        let r = self.r;
-        let (pa, ua) = (&ra.p, &ra.u);
-        let (pb, ub) = (&rb.p, &rb.u);
-        let sa = np::cumlen(pa);
-        let sb = np::cumlen(pb);
-        let back = STOP_END + build::STATION_LEN as f64 / 2.0 + SW_JUNC;
-        if *sa.last()? < back + 200.0 || *sb.last()? < back + 200.0 || ra.stations.len() < 2 || rb.stations.len() < 2 {
-            return None;
-        }
-        if rb.stations[1].s < back + build::STATION_LEN as f64 {
-            return None;
-        }
-        let c = ua.len() - 1;
-        let ij = np::ss_left(&sa, sa.last()? - back);
-        let ret: Vec<V3> = ua[ij..].iter().rev().cloned().collect();
-        let ta = unit(sub(ua[ij - 1], ua[ij + 1]));
-        let jv = ua[ij];
-        let j0 = c + ret.len() - 1;
-        let mut found: Option<(Vec<V3>, Vec<V3>, usize)> = None;
-        let s_next = rb.stations[1].s - build::STATION_LEN as f64 / 2.0 - 20.0;
-        let hi = (back + SW_REACH).min(sb.last()? - 100.0).min(s_next);
-        'outer: for sk in np::arange(back, hi, 50.0) {
-            let k_ = np::ss_left(&sb, sk);
-            if k_ < 1 || k_ >= ub.len() - 2 {
-                continue;
-            }
-            let tb = unit(sub(ub[k_ + 1], ub[k_ - 1]));
-            let kv = ub[k_];
-            let gap = acos_c(dot(jv, kv)) * r;
-            for fr in [0.3, 0.45, 0.7] {
-                let lead = 30f64.max(fr * gap);
-                let ctrl = [jv, unit(add(scl(jv, r), scl(ta, lead))), unit(sub(scl(kv, r), scl(tb, lead))), kv];
-                let cn = smooth_path(&ctrl, r, P::STEP, 30);
-                let lc = length(&cn, r);
-                if lc > SW_MAX {
-                    continue;
-                }
-                let mut dc = ua.clone();
-                dc.extend_from_slice(&ret[1..]);
-                dc.extend_from_slice(&cn[1..]);
-                dc.extend_from_slice(&ub[k_ + 1..]);
-                let lo = (j0 as i64 - 3).max(c as i64 + 1) as usize;
-                let hi2 = (j0 + cn.len() + 3).min(dc.len());
-                let bend = if lo < hi2 { np::bends_deg(&dc[lo..hi2]) } else { vec![] };
-                if bend.is_empty() || bend.iter().cloned().fold(f64::MIN, f64::max) <= SW_BEND {
-                    found = Some((dc, cn, k_));
-                    break 'outer;
-                }
-            }
-        }
-        let (d, con, ik) = found?;
-        let (pm, g, w) = profile(pl, &d, None)?;
-        let gs = side_ground(pl, &d);
-        if !shelf_fits(&pm, &g, &w, &gs, None) {
-            return None;
-        }
-        let mut kind = kinds(&pm, &g, &w, build::RAIL_TOP, Some(&gs), None, None);
-        let nret = ret.len() - 1;
-        for k in kind.iter_mut().skip(c).take(nret) {
-            *k = SHARED;
-        }
-        if !water_runs_ok(&kind) {
-            return None;
-        }
-        let s = np::cumlen(&pm);
-        let at = |i_f: f64| -> f64 {
-            let i0 = (i_f.floor() as i64).clamp(0, s.len() as i64 - 2) as usize;
-            s[i0] + (s[i0 + 1] - s[i0]) * (i_f - i0 as f64)
-        };
-        let idx = |sx: &[f64], s_: f64| -> f64 {
-            let i0 = (np::ss_left(sx, s_) as i64 - 1).clamp(0, sx.len() as i64 - 2) as usize;
-            i0 as f64 + (s_ - sx[i0]) / (sx[i0 + 1] - sx[i0]).max(1e-9)
-        };
-        let mut sts = vec![];
-        for (k, st) in ra.stations.iter().enumerate() {
-            let ix = idx(&sa, st.s);
-            if k == ra.stations.len() - 1 {
-                sts.push(Station { s: at(ix), terminal: false, reverse: true, ..st.clone() });
-                sts.push(Station { s: at(2.0 * c as f64 - ix), terminal: false, alias: true, ..st.clone() });
-            } else {
-                sts.push(Station { s: at(ix), ..st.clone() });
-            }
-        }
-        let off = (c + nret + con.len() - 1) as f64 - ik as f64;
-        for st in &rb.stations[1..] {
-            sts.push(Station { s: at(idx(&sb, st.s) + off), ..st.clone() });
-        }
-        sts[0].terminal = true;
-        let nl = sts.len();
-        sts[nl - 1].terminal = true;
-        restation(pl, &mut sts, &pm, &d, &g);
-        let mut tr0 = P::offset_track(&pm[..=c], &d[..=c], P::TRACK_GAP);
-        tr0.extend_from_slice(&P::offset_track(&pm[c..], &d[c..], -P::TRACK_GAP)[1..]);
-        let mut tr1 = P::offset_track(&pm[..=c], &d[..=c], -P::TRACK_GAP);
-        tr1.extend_from_slice(&P::offset_track(&pm[c..], &d[c..], P::TRACK_GAP)[1..]);
-        let by = |id: &str| self.nodes.iter().find(|n| n.id == id).map_or(String::new(), |n| n.name.clone());
-        let mut nds = ra.nodes.clone();
-        nds.extend_from_slice(&rb.nodes[1..]);
-        Some(Line {
-            id: String::new(), a: ra.a.clone(), b: rb.b.clone(), name: format!("{}・{}線", by(&ra.nodes[0]), by(rb.nodes.last().unwrap())), nodes: nds,
-            stations: sts, p: pm, u: d, ground: g, water: w, kinds: kind, side: gs, town: ra.town || rb.town, tracks: [tr0, tr1],
-            switchback: vec![c], ..Default::default()
-        })
     }
 
     /// ra と rb を、今の線路をそのまま使って町の横の駅でつなぐ（町のまわりだけ。A-41）

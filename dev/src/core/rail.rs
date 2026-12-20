@@ -324,6 +324,8 @@ pub struct RailAddon {
     /// レールのブロックから作った線路
     pub vox: IndexMap<String, Track>,
     vox_ver: HashMap<String, u64>,
+    /// アクチュエーターのある構築物のレールの置き場所（5 cm 単位の和）：動いたら線路を作り直す（分岐器。A-57）
+    vox_pose: HashMap<String, i64>,
     /// レールに乗っている車輪のある構築物 ID → 線路
     pub riding: HashMap<String, Riding>,
     t: f64,
@@ -382,10 +384,22 @@ impl RailAddon {
                 continue;
             }
             seen.insert(cid.clone());
-            if self.vox_ver.get(cid) == Some(&c.version) {
+            // アクチュエーターで動くレール（ヒンジで振る分岐器など）は、置き場所が変わったときも作り直す
+            let pose = if devices::dev_ids(c, "actuator").is_empty() {
+                None
+            } else {
+                Some(ids.iter().map(|&i| {
+                    let q = vox_center(c, i);
+                    q.iter().map(|x| (x * 20.0).round() as i64).sum::<i64>()
+                }).fold(0i64, |a, b| a.wrapping_add(b)))
+            };
+            if self.vox_ver.get(cid) == Some(&c.version) && pose.map_or(true, |p| self.vox_pose.get(cid) == Some(&p)) {
                 continue;
             }
             self.vox_ver.insert(cid.clone(), c.version);
+            if let Some(p) = pose {
+                self.vox_pose.insert(cid.clone(), p);
+            }
             self.links.clear();
             let pre = format!("v:{cid}:");
             self.vox.retain(|k, _| !k.starts_with(&pre));
@@ -402,6 +416,7 @@ impl RailAddon {
         let gone: Vec<String> = self.vox_ver.keys().filter(|k| !seen.contains(*k)).cloned().collect();
         for cid in gone {
             self.vox_ver.remove(&cid);
+            self.vox_pose.remove(&cid);
             self.links.clear();
             let pre = format!("v:{cid}:");
             self.vox.retain(|k, _| !k.starts_with(&pre));

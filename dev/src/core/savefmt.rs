@@ -42,6 +42,8 @@ const WORLD: &[(&str, T)] = &[
     ("format", T::Int), ("name", T::Str), ("voxel_size", T::Num), ("gravity_scale", T::Num), ("cleanup", T::Dict),
     ("player", T::Str), ("summary", T::Dict), ("planets", T::List), ("time", T::Num), ("full_rigid", T::Bool), ("tutorial", T::Bool),
     ("starter_sample", T::Bool), ("mode", T::Str),
+    // 地形・街を決めるシード値（無ければ惑星の定義の seed のまま）
+    ("seed", T::Int),
     // buildkit.ensure が MOD ごとに作った建物の ID（C-05）
     ("blocks", T::Dict),
     // マップ：訪れた場所の id → 初めて訪れた時刻（A-27）

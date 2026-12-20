@@ -101,6 +101,14 @@ pub const TALL_FROM: f64 = 30.0;
 pub const TALL_COST: f64 = 5.0;
 
 pub const STOP_END: f64 = 62.0;
+/// 街・村などへの単線の坂の上限（大都市どうしの複線は plan::GRADE）
+pub const TOWN_GRADE: f64 = 0.07;
+/// これより急に折れる所（折り返し）は点を抜いてなくす（度）
+pub const SPIKE_BEND: f64 = 30.0;
+/// 駅の前後で線路を地面の高さにそろえる長さ（m。駅の真ん中から）
+pub const STATION_FLAT: f64 = 70.0;
+/// 駅の両側の地面の差がこれより大きければ、駅は谷側へ張り出す（m）
+pub const STATION_LEDGE: f64 = 2.5;
 pub const MAX_BEND: f64 = 6.0;
 pub const BEND_WINDOW: f64 = 250.0;
 pub const MERGE_BEND: f64 = 14.0;
@@ -138,6 +146,8 @@ pub struct Station {
     pub cavern: Vec<(V3, V3, f64)>,
     /// 地上・高架の駅から地面へ下りる階段：(向き ±1, 長さ m, 柱 [(セル, 下へのセルの数)])（A-45）
     pub down: Vec<(f64, f64, Vec<(i64, i64)>)>,
+    /// 斜面の駅：谷側（右 +1・左 -1）へホームを張り出す。0 は平らな所
+    pub ledge: i64,
 }
 
 /// 路線
@@ -166,6 +176,61 @@ pub struct Line {
     pub via: bool,
     pub tracks: [Vec<V3>; 2],
     pub switchback: Vec<usize>,
+    /// 単線（街・村などへの線）。電車は 1 編成で、終点ではその場で折り返す
+    pub single: bool,
+    /// 複線の終点の分岐器（始まりの側・終わりの側。A-57）：Some(a) は点 a → a + 2 の 2 区間
+    pub sw: [Option<usize>; 2],
+}
+
+/// 終点の駅の真ん中から分岐器のかかとまでの最短（m）：電車（約 60 m）が全部ホームの 1 本の線に入る
+pub const TERM_CLEAR: f64 = 36.0;
+
+/// 複線の終点（A-57）：ホームの所は 1 本の線（真ん中）にし、その先の区間に分岐器を置く。
+/// 着いた電車は分岐器で 1 本の線に入って止まり、分岐器を出発の線へ切り替えてから、来た方へ戻る（横へずらさない）。
+/// 単線は 2 本とも真ん中
+pub fn terminal_switches(ln: &mut Line) {
+    ln.sw = [None, None];
+    let n = ln.p.len();
+    if ln.single {
+        let t = P::offset_track(&ln.p, &ln.u, 0.0);
+        ln.tracks = [t.clone(), t];
+        return;
+    }
+    if ln.stations.len() < 2 || n < 4 {
+        return;
+    }
+    let s = np::cumlen(&ln.p);
+    let (s0, s1) = (ln.stations[0].s, ln.stations.last().unwrap().s);
+    let i = (0..n.saturating_sub(2)).find(|&i| s[i] >= s0 + TERM_CLEAR);
+    let j = (2..n).rev().find(|&j| s[j] <= s1 - TERM_CLEAR).map(|j| j - 2);
+    let (Some(i), Some(j)) = (i, j) else { return };
+    if i + 3 > j {
+        return;
+    }
+    // 分岐器の 2 区間は、振れるレールのまっすぐな向きに合わせて横へ寄せていく
+    let ramp = |a: usize, x: f64| ((x - s[a]) / (s[a + 2] - s[a]).max(1e-9)).clamp(0.0, 1.0);
+    let w: Vec<f64> = (0..n).map(|k| P::TRACK_GAP * ramp(i, s[k]).min(1.0 - ramp(j, s[k]))).collect();
+    let wm: Vec<f64> = w.iter().map(|x| -x).collect();
+    ln.tracks = [P::offset_track_w(&ln.p, &ln.u, &w), P::offset_track_w(&ln.p, &ln.u, &wm)];
+    ln.sw = [Some(i), Some(j)];
+}
+
+/// 駅の長さ（m）と、線路が真ん中の 1 本か
+pub fn station_shape(ln: &Line, si: usize) -> (i64, bool) {
+    let full = build::STATION_LEN;
+    if ln.single {
+        return (full, true);
+    }
+    let s = np::cumlen(&ln.p);
+    let st = &ln.stations[si];
+    let heel = if si == 0 { ln.sw[0].map(|i| s[i]) } else if si == ln.stations.len() - 1 { ln.sw[1].map(|j| s[j + 2]) } else { None };
+    match heel {
+        Some(h) => {
+            let l = ((2.0 * ((h - st.s).abs() - 3.0)) as i64 / 2 * 2).clamp(64, full);
+            (l, true)
+        }
+        None => (full, false),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -455,6 +520,37 @@ pub fn length(d: &[V3], r: f64) -> f64 {
     (1..d.len()).map(|k| ang(d[k], d[k - 1])).sum::<f64>() * r
 }
 
+/// 折り返すような折れ（limit° より急な所）を、点を抜いてなくす（両端は動かさない）。
+/// 崖を下る道の終わりから、格子の上の道が来た方へ戻っていた所（とがった折れ）
+pub fn despike(d: &[V3], r: f64, step: f64, limit: f64) -> Vec<V3> {
+    let mut dd = d.to_vec();
+    let mut changed = false;
+    for _ in 0..2000 {
+        let n = dd.len();
+        if n < 3 {
+            break;
+        }
+        let pts: Vec<V3> = dd.iter().map(|x| scl(*x, r)).collect();
+        let b = np::bends_deg(&pts);
+        let (mut bm, mut bi) = (0.0f64, 0usize);
+        for (k, x) in b.iter().enumerate() {
+            if *x > bm {
+                bm = *x;
+                bi = k;
+            }
+        }
+        if bm <= limit {
+            break;
+        }
+        dd.remove(bi + 1);
+        changed = true;
+    }
+    if !changed {
+        return d.to_vec();
+    }
+    densify(&resample(&dd, r, step), r, step)
+}
+
 /// 急に折れる所だけをならす（両端は動かさない。A-41）
 pub fn unkink(d: &[V3], r: f64, step: f64) -> Vec<V3> {
     let mut dd = resample(d, r, step);
@@ -651,6 +747,12 @@ pub fn landmark_mask(pl: &Planet, d: &[V3]) -> Vec<bool> {
 /// 道筋の向き D → (レールの真ん中の点 P, 地表の半径 g, 水面の半径 w)。作れなければ None。
 /// fixed_h：高さの決まった所（谷を渡る橋・崖に沿って下る棚）のレールの高さ（標高 m。ほかは NaN。A-56）
 pub fn profile(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>) -> Option<(Vec<V3>, Vec<f64>, Vec<f64>)> {
+    profile_g(pl, d, fixed_h, P::GRADE, 3, None)
+}
+
+/// 坂の上限 grade・高さのならし（前後 k 点）を決めた profile。hard の点（駅の前後）は fixed_h の高さから変えない
+/// （ほかの fixed_h の点は、坂の上限に合うようにならす）
+pub fn profile_g(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>, grade: f64, k: usize, hard: Option<&[bool]>) -> Option<(Vec<V3>, Vec<f64>, Vec<f64>)> {
     let r = pl.radius;
     let n = d.len();
     let (g, w) = P::ground(pl, d);
@@ -671,7 +773,6 @@ pub fn profile(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>) -> Option<(Vec<V3
             }
         }
     }
-    let k = 3usize;
     let mut pad = vec![tgt[0]; k];
     pad.extend_from_slice(&tgt);
     pad.extend(std::iter::repeat(tgt[n - 1]).take(k));
@@ -690,7 +791,8 @@ pub fn profile(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>) -> Option<(Vec<V3
         }
     }
     let ds = if n > 1 { (1..n).map(|k| ang(d[k - 1], d[k])).sum::<f64>() / (n - 1) as f64 * r } else { P::STEP };
-    let lim = P::GRADE * ds;
+    let lim = grade * ds;
+    let fixed: Vec<bool> = (0..n).map(|i| hard.map_or(false, |h| h[i]) && fixed_h.map_or(false, |f| !f[i].is_nan())).collect();
     let top: Vec<f64> = (0..n).map(|i| h[i].max(if wet[i] { wl[i] } else { h[i] })).collect();
     let clamp = |v: &[f64], back_first: bool| -> Vec<f64> {
         let mut v = v.to_vec();
@@ -698,11 +800,17 @@ pub fn profile(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>) -> Option<(Vec<V3
         let pass = |fw: bool, v: &mut Vec<f64>| {
             if fw {
                 for i in 1..nn {
+                    if fixed[i] {
+                        continue;
+                    }
                     let (lo, hi) = (v[i - 1] - lim, v[i - 1] + lim);
                     v[i] = if v[i] < lo { lo } else if v[i] > hi { hi } else { v[i] };
                 }
             } else if nn >= 2 {
                 for i in (0..nn - 1).rev() {
+                    if fixed[i] {
+                        continue;
+                    }
                     let (lo, hi) = (v[i + 1] - lim, v[i + 1] + lim);
                     v[i] = if v[i] < lo { lo } else if v[i] > hi { hi } else { v[i] };
                 }
@@ -758,6 +866,41 @@ pub fn profile(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>) -> Option<(Vec<V3
         c2
     };
     let p: Vec<V3> = (0..n).map(|i| scl(d[i], r + sm[i])).collect();
+    Some((p, g, w))
+}
+
+/// 最後の手：高架の高さ・トンネルの深さの上限なしで、坂だけを守る高さ（どうしても線が来ない町へ）
+pub fn profile_free(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>, grade: f64) -> Option<(Vec<V3>, Vec<f64>, Vec<f64>)> {
+    let r = pl.radius;
+    let n = d.len();
+    if n < 2 {
+        return None;
+    }
+    let (g, w) = P::ground(pl, d);
+    let mut v: Vec<f64> = (0..n).map(|i| if w[i] > g[i] + 0.2 { w[i] - r + 6.0 } else { g[i] - r + 0.6 }).collect();
+    let fixed: Vec<bool> = (0..n).map(|i| fixed_h.map_or(false, |f| !f[i].is_nan())).collect();
+    if let Some(f) = fixed_h {
+        for i in 0..n {
+            if fixed[i] {
+                v[i] = f[i];
+            }
+        }
+    }
+    let ds = (1..n).map(|k| ang(d[k - 1], d[k])).sum::<f64>() / (n - 1) as f64 * r;
+    let lim = grade * ds;
+    for _ in 0..3 {
+        for i in 1..n {
+            if !fixed[i] {
+                v[i] = v[i].clamp(v[i - 1] - lim, v[i - 1] + lim);
+            }
+        }
+        for i in (0..n - 1).rev() {
+            if !fixed[i] {
+                v[i] = v[i].clamp(v[i + 1] - lim, v[i + 1] + lim);
+            }
+        }
+    }
+    let p: Vec<V3> = (0..n).map(|i| scl(d[i], r + v[i])).collect();
     Some((p, g, w))
 }
 
@@ -975,6 +1118,38 @@ pub fn bridge_anchors(pl: &Planet, node: &Node) -> Vec<(V3, V3, f64, f64)> {
         }
     }
     chosen.into_iter().map(|(_, b, jj, hq)| (unit(add(scl(d, r), scl(t[b], base))), x[b * ns + jj], h_town, hq)).collect()
+}
+
+/// 町の縁に沿った駅の線の長さ（m）と、そこから橋・崖の道へ曲がる半径（m。A-57）
+pub const RIM_RUN: f64 = 128.0;
+pub const RIM_TURN: f64 = 60.0;
+
+/// 崖の町の駅の線（A-57）：橋のかかと at（向き）から、橋の向き t の横へ RIM_RUN m の まっすぐな線と、
+/// 橋の向きへ曲がる四分円。地面が町の高さ h_town に近い側を選ぶ。→ (始まりから曲がり終わりまでの向きの並び, 曲がり終わり)
+pub fn rim_run(pl: &Planet, at: V3, t_raw: V3, h_town: f64) -> (Vec<V3>, V3) {
+    let r = pl.radius;
+    let a = scl(at, r);
+    let t = unit(sub(t_raw, scl(at, dot(t_raw, at))));
+    let e0 = unit(cross(at, t));
+    let mk = |e: V3| -> Vec<V3> {
+        let cc = add(add(a, scl(e, RIM_TURN)), scl(t, RIM_TURN));
+        let mut out = vec![unit(add(a, scl(e, RIM_TURN + RIM_RUN)))];
+        let m = 8;
+        for k in 0..=m {
+            let ph = k as f64 / m as f64 * std::f64::consts::FRAC_PI_2;
+            out.push(unit(sub(sub(cc, scl(t, RIM_TURN * ph.cos())), scl(e, RIM_TURN * ph.sin()))));
+        }
+        out
+    };
+    let score = |path: &[V3]| -> f64 {
+        let pts = densify(path, r, 12.0);
+        let (g, w) = P::ground(pl, &pts);
+        (0..pts.len()).map(|i| (g[i] - r - h_town).abs() + if w[i] > g[i] + 0.2 { 200.0 } else { 0.0 }).sum::<f64>()
+    };
+    let (pa, pb) = (mk(e0), mk(scl(e0, -1.0)));
+    let best = if score(&pa) <= score(&pb) { pa } else { pb };
+    let end = *best.last().unwrap();
+    (densify(&resample(&best, r, P::STEP), r, P::STEP), end)
 }
 
 /// 崖の面までの離れ（A-56）：c のまわり ±DESC_GRID m の格子の地面の高さと、高さの段ごとの岩との境までの離れ
@@ -1433,6 +1608,16 @@ pub fn station_cut(pl: &Planet, st: &mut Station, pm: &[V3], u: &[V3], s: &[f64]
     st.cavern = cav;
 }
 
+/// 斜面の駅（両側の地面の差が大きい）は谷側へホームを張り出す
+pub fn station_ledges(pl: &Planet, sts: &mut [Station], pm: &[V3], u: &[V3]) {
+    let s = np::cumlen(pm);
+    for st in sts.iter_mut() {
+        let (p, _, _, rr) = frame_at(pm, u, &s, st.s);
+        let gs = side_ground(pl, &np::units(&[sub(p, rr), p, add(p, rr)]))[1];
+        st.ledge = if (gs[0] - gs[1]).abs() <= STATION_LEDGE { 0 } else if gs[0] < gs[1] { 1 } else { -1 };
+    }
+}
+
 /// 道 D で線路の高さが作れ、平らでない所でレールが地面から離れすぎないか（A-54）
 pub fn shelf_ok(pl: &Planet, d: &[V3]) -> bool {
     match profile(pl, d, None) {
@@ -1681,4 +1866,5 @@ pub fn restation(pl: &Planet, sts: &mut [Station], pm: &[V3], u: &[V3], g: &[f64
             station_cut(pl, st, pm, u, &s, g);
         }
     }
+    station_ledges(pl, sts, pm, u);
 }

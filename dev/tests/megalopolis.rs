@@ -107,11 +107,11 @@ fn plan_sites_lines_and_buildings() {
 
 #[test]
 fn segment_and_train_blocks() {
-    let v = build::segment(10, 0.0, "rock", "ground", (false, false), None);
+    let v = build::segment(10, 0.0, "rock", "ground", (false, false), None, build::Lay::Double);
     let rails = v.iter().filter(|x| x.2.as_ref().and_then(|d| d.get("def")).and_then(|d| d.as_str()) == Some("rail")).count();
     assert_eq!(rails, 4 * 10);
     assert!(!v.iter().any(|x| x.1 == "wood"), "枕木は作らない");
-    let v = build::segment(12, 0.0, "rock", "shelf", (false, false), Some((1, 4.0, 3.0)));
+    let v = build::segment(12, 0.0, "rock", "shelf", (false, false), Some((1, 4.0, 3.0)), build::Lay::Double);
     assert!(v.iter().any(|x| x.0[1] < -2 && x.0[0] > build::SEG_W / 2), "谷側（右）の下に支え");
     assert!(v.iter().any(|x| x.0[1] > 3 && x.0[0] == 0), "山側（左）に擁壁");
     let v = build::train("hull_red", 3);
@@ -403,9 +403,10 @@ fn routes_signs_and_stations() {
         }
     }
     // 都心の駅は駅ビル。両端は電車が通れる
-    let sts: Vec<bool> = m.objs.iter().filter_map(|o| if let A::ObjKind::Station { big, .. } = o.kind { Some(big) } else { None }).collect();
+    let sts: Vec<bool> = m.objs.iter().filter_map(|o| if let A::ObjKind::Station { shape, .. } = o.kind { Some(shape.enclosed) } else { None }).collect();
     assert!(sts.iter().any(|b| *b) && !sts.iter().all(|b| *b));
-    let (plain, big) = (build::station(false), build::station(true));
+    let shp = |enclosed: bool| build::StationShape { enclosed, near: false, len: build::STATION_LEN, ledge: 0 };
+    let (plain, big) = (build::station(shp(false)), build::station(shp(true)));
     assert!(big.len() > plain.len() + 3000);
     assert!(big.iter().map(|v| v.0[1]).max().unwrap() >= 10 + build::STATION_TOWER.1);
     let cells: HashSet<[i64; 3]> = big.iter().map(|v| v.0).collect();
@@ -482,3 +483,71 @@ fn place_viewer_at_station() {
     std::fs::write(w.dir.join("player.json"), serde_json::to_string(&pj).unwrap()).unwrap();
     eprintln!("VIEW line {} station {} eye {eye:?} look {look:?}", ln.id, st.name);
 }
+
+/// A-57：複線の終点は分岐器で 1 本の線に入って折り返す。電車は横へずれず（作り直さず）、分岐器が切り替わる
+#[test]
+fn terminal_switch_turns_trains() {
+    let mut w = mega_world("switch", false, false);
+    let pc = w.planets[0].center;
+    let (li, line_id, s_heel, t_dw, tr0_pts) = {
+        let m = mega(&w);
+        let plan = m.plan().unwrap();
+        let li = plan.lines.iter().position(|l| !l.single && l.sw[0].is_some()).expect("分岐器のある複線");
+        let ln = &plan.lines[li];
+        assert!(plan.lines.iter().filter(|l| l.single).all(|l| l.sw == [None, None]), "単線に分岐器はない");
+        let rt = &m.route_tracks[li];
+        let s = np::cumlen(&ln.p);
+        let off = m.trains.iter().find(|t| t.0 == li).unwrap().1;
+        // その電車が始まりの終点に止まる時刻
+        let mut t = w.time;
+        while rt.tl.state(t + off).at != Some(0) {
+            t += 1.0;
+            assert!(t < w.time + rt.tl.period + 10.0);
+        }
+        (li, ln.id.clone(), s[ln.sw[0].unwrap()], t, rt.tr0.clone())
+    };
+    // 止まる 45 秒前から、駅の真上で見る
+    w.time = t_dw - 45.0;
+    let (rm, x, _) = tr0_pts.frame(pc, s_heel);
+    let up = [rm[0][1], rm[1][1], rm[2][1]];
+    w.player_mut().flying = true;
+    let eye = v3::add(x, v3::scl(up, 40.0));
+    let sw_id = format!("msw-{line_id}-0");
+    let (mut angs, mut seen, mut far) = (vec![], std::collections::HashMap::<String, usize>::new(), 0usize);
+    let mut ticks = 0usize;
+    let mut gaps = 0usize;
+    while w.time < t_dw + DWELL_T + 50.0 {
+        hold(&mut w, eye, 1.0);
+        ticks += 1;
+        if let Some(c) = w.constructs.get(&sw_id) {
+            let a = c.devs.iter().flatten().find(|d| d.def == "hinge").and_then(|d| d.state.get("angle_target").and_then(|v| v.as_f64()));
+            if let Some(a) = a {
+                if angs.last().map_or(true, |b: &f64| (a - b).abs() > 0.1) {
+                    angs.push(a);
+                }
+            }
+        }
+        let m = mega(&w);
+        for (k, c) in w.constructs.iter().filter(|(k, _)| k.starts_with(&format!("mt-{li}-"))) {
+            *seen.entry(k.clone()).or_default() += 1;
+            let rt = &m.route_tracks[li];
+            let side = rt.tr0.nearest(pc, c.center_of_mass()).2.min(rt.tr1.nearest(pc, c.center_of_mass()).2);
+            if side > 3.0 {
+                far += 1;
+            }
+        }
+        if !w.constructs.keys().any(|k| k.starts_with(&format!("mt-{li}-"))) {
+            // 駅に止まる前後（着く 20 秒前〜出て 20 秒）に消えたら、作り直している
+            if (w.time - t_dw) > -20.0 && (w.time - t_dw) < DWELL_T + 20.0 {
+                gaps += 1;
+            }
+        }
+    }
+    assert!(w.constructs.contains_key(&sw_id) || !angs.is_empty(), "終点の前に分岐器を置く");
+    println!("分岐器の角度 {angs:?} 電車 {seen:?} 線路から離れた回数 {far}");
+    assert!(angs.len() >= 2, "着く線・出発の線へ切り替わる {angs:?}");
+    assert!(gaps == 0, "電車は折り返しのあいだ作り直さない（消えた回数 {gaps}）{seen:?} / {ticks}");
+    assert!(far <= 2, "電車は線路から外れない（{far}）");
+}
+
+const DWELL_T: f64 = alpedia::mods::megalopolis::addon::DWELL;

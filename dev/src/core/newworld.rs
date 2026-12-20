@@ -63,6 +63,9 @@ pub fn world_settings(name: &str, mods: &[String], settings_patch: Option<&Dict>
         for k in ["voxel_size", "gravity_scale"] {
             patch.remove(k); // 舞台はこの大きさで作ってある
         }
+        if preset.get("fixed_terrain").map_or(false, crate::util::val::truthy) {
+            patch.remove("seed"); // 舞台はこの地形に合わせて作ってある
+        }
         let cl = patch.remove("cleanup");
         let pset = preset.get("settings").and_then(|x| x.as_object()).cloned().unwrap_or_default();
         let pset_cl = pset.get("cleanup").map_or(false, crate::util::val::truthy);
@@ -91,6 +94,25 @@ pub fn world_settings(name: &str, mods: &[String], settings_patch: Option<&Dict>
     let cur_cl = s.get("cleanup").cloned().unwrap_or_else(|| json!({}));
     s.insert("cleanup".into(), merge(&base_cl, &cur_cl));
     s
+}
+
+/// 入力されたシード値を数にする（マイクラと同じく、空なら毎回違う数・数ならその数・文字ならその文字から決まる数）
+pub fn parse_seed(text: &str) -> i64 {
+    let t = text.trim();
+    if t.is_empty() {
+        let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        return (crate::mods::city::util::mix_hash(&[ns, std::process::id() as u64]) >> 1) as i64;
+    }
+    if let Ok(v) = t.parse::<i64>() {
+        return v;
+    }
+    let words: Vec<u64> = t.bytes().map(|b| b as u64).collect();
+    (crate::mods::city::util::mix_hash(&words) >> 1) as i64
+}
+
+/// ワールドのシード値と惑星の定義の seed から、その惑星の地形の seed を決める
+pub fn planet_seed(world_seed: i64, def_seed: i64) -> i64 {
+    (crate::mods::city::util::mix_hash(&[world_seed as u64, def_seed as u64]) % 1_000_000_000) as i64
 }
 
 /// ワールドを作る。mods：選んだ MOD（依存する MOD はここで足す）。

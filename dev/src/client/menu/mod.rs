@@ -669,7 +669,9 @@ impl MainMenu {
             k += 1;
         }
         b.field("newname", 0.2, 0.3, 0.34, 0.05, Fld::new(format!("world{k}")).limit(32).chars(NAME_CHARS).active(true));
-        let mut y = 0.21;
+        t(b, "シード値（空ならランダム）", (-0.38, 0.235), 0.85, L, W);
+        b.field("newseed", 0.2, 0.235, 0.34, 0.05, Fld::new("").limit(32));
+        let mut y = 0.165;
         let mods_v: Vec<String> = opts.mods.iter().cloned().collect();
         let preset = mods::world_preset(&mods_v);
         let mi = MODES.iter().position(|x| x.0 == opts.mode).unwrap_or(0);
@@ -721,7 +723,7 @@ impl MainMenu {
             rigid_note(b, (0.2, y - 0.315), opts.full_rigid, true, false);
             y -= 0.30;
         }
-        y -= 0.09;
+        y -= 0.075;
         mod_summary(b, y, &mods_v, on(|m, cx| m.go(cx, Page::Mods { for_new: true, page: 0, note: String::new() })));
         btn(b, "作成して遊ぶ", (-0.22, -0.36), on(|m, cx| m.create(cx, true)), BS, Some(color::OK), true);
         btn(b, "作成", (0.12, -0.36), on(|m, cx| m.create(cx, false)), BS, None, true);
@@ -744,8 +746,9 @@ impl MainMenu {
             return;
         }
         let Some(o) = self.new.clone() else { return };
+        let seed = crate::core::newworld::parse_seed(&cx.field_text("newseed"));
         let patch = json!({"mode": o.mode, "voxel_size": o.voxel_size, "gravity_scale": o.gravity_scale,
-                           "cleanup": {"enabled": o.cleanup}, "full_rigid": o.full_rigid});
+                           "cleanup": {"enabled": o.cleanup}, "full_rigid": o.full_rigid, "seed": seed});
         let mods_v: Vec<String> = o.mods.iter().cloned().collect();
         if let Err(e) = cx.app.host.create_world(&name, &patch, &mods_v, &o.planet) {
             log::error!(target: "menu", "ワールド作成失敗: {e}");
@@ -904,6 +907,9 @@ impl MainMenu {
         let st = &ws.settings;
         let cl = st.get("cleanup").cloned().unwrap_or(json!({}));
         t(b, &format!("ワールド設定: {}", ws.name), (0.0, 0.42), 1.6, C, W);
+        if let Some(sd) = st.get("seed").and_then(|v| v.as_i64()) {
+            t(b, &format!("シード値：{sd}"), (0.0, 0.365), 0.7, C, LG);
+        }
         let y = 0.31;
         let mode = st.s("mode", "creative").to_string();
         let mi = MODES.iter().position(|x| x.0 == mode).unwrap_or(0);

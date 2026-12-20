@@ -160,7 +160,16 @@ impl World {
         for pd in &entries {
             let id = pd.s("def", "");
             let base = reg.get("planets", id).cloned().unwrap_or(Val::Null);
-            let ov = pd.get("override").cloned().unwrap_or(Val::Null);
+            let mut ov = pd.get("override").cloned().unwrap_or(Val::Null);
+            // ワールドのシード値で地形を変える（override に seed があればそちら）
+            if let (Some(ws), Some(ds)) = (w.settings.get("seed").and_then(|v| v.as_i64()), base.get("seed").and_then(|v| v.as_i64())) {
+                if ov.get("seed").is_none() {
+                    if !ov.is_object() {
+                        ov = Val::Object(crate::util::Dict::new());
+                    }
+                    ov["seed"] = Val::from(crate::core::newworld::planet_seed(ws, ds));
+                }
+            }
             let pos = pd.v3("position").unwrap_or([0.0; 3]);
             let mut p = Planet::make(&base, pos, &ov).map_err(err)?;
             p.load_craters(pd.get("craters").unwrap_or(&Val::Null));
