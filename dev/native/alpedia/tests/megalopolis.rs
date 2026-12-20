@@ -449,3 +449,29 @@ fn ports_and_ferry_on_gaia() {
     hold(&mut w, v3::add(x, v3::scl(up, 30.0)), 1.0);
     assert!(w.constructs.contains_key("mf-0"), "近くのフェリーは船を作る");
 }
+
+/// 画面の確かめ用（手で流す）：saves/mega_view のプレイヤーを、大都市圏の駅のホームの横へ置く
+#[test]
+#[ignore]
+fn place_viewer_at_station() {
+    let cfg = alpedia::util::config::defaults();
+    let w = World::load("mega_view", cfg).unwrap_or_else(|e| panic!("{:?}", e.errors));
+    let a = w.addon_ref::<MegaAddon>("megalopolis").expect("大都市圏");
+    let plan = a.plan.as_ref().expect("計画");
+    let pi = a.planet.unwrap();
+    let pl = &w.planets[pi];
+    let ln = plan.lines.iter().find(|l| !l.stations.is_empty() && l.p.len() > 10).expect("線");
+    let s = np::cumlen(&ln.p);
+    let st = &ln.stations[0];
+    let k = s.iter().position(|x| *x >= st.s).unwrap_or(0).min(ln.p.len() - 2);
+    let p = v3::add(pl.center, ln.p[k]);
+    let up = v3::unit(ln.p[k]);
+    let t = v3::unit(v3::sub(ln.p[k + 1], ln.p[k]));
+    let side = v3::unit(v3::cross(up, t));
+    // 線路の横 30 m・上 25 m から、線路の先を見る
+    let eye = v3::add(v3::add(p, v3::scl(side, 30.0)), v3::scl(up, 25.0));
+    let look = v3::unit(v3::sub(v3::add(p, v3::scl(t, 120.0)), eye));
+    let pj = serde_json::json!({"position": eye, "velocity": [0.0, 0.0, 0.0], "jetpack": true, "look_fwd": look});
+    std::fs::write(w.dir.join("player.json"), serde_json::to_string(&pj).unwrap()).unwrap();
+    eprintln!("VIEW line {} station {} eye {eye:?} look {look:?}", ln.id, st.name);
+}
