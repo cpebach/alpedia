@@ -153,6 +153,7 @@
 | X-27 | 2026-12-19 | スクリプト | Rust 化で、2 つのスレッドが同時に最初のスクリプトを読み込むと、片方が読み込み途中の `ast` モジュールを `sys.modules` から拾い、「partially initialized module 'ast'」でコンピューターが止まった（テストを並べて動かすと 15 回に 4 回ほど） | `check_script` はふつうの import（モジュールのロックを待つ）で `ast` を取る。テストを 20 回続けて通ることを確かめた | `native/alpedia/src/script/runner.rs`（`check_script`） |
 | X-28 | 2026-12-19 | スクリプト | Rust 化で、スクリプトの姿勢（orientation・up_local など）の回転を、形合わせ（`rigid_fit`。列がローカルの軸）の行列のまま「行がローカルの軸」として使っていた（つなぎ合わせの前の仮の形） | 元と同じく転置して渡す（元の pose の `R.T`） | `native/alpedia/src/script/control.rs`（`pose`） |
 | X-29 | 2026-12-19 | 道具 | numpy と同じ並びの正規分布が 3 つあった（惑星の `np_normal`・道具の `npnormal`・numpy と並びの違う `Rng::normal`） | `util::nprand::Rng::normal` を numpy と同じ ziggurat 法にして一本にした。効果音・滝の絵は前と同じバイトになることを確かめた | `native/alpedia/src/util/nprand.rs`・`nprand/zig.rs` |
+| X-30 | 2026-12-20 | 街 | Rust 化で、重なりのない選び方（`choice_noreplace`）の添字の計算 `j - pop + size` が、符号なしの数で先に引き算をして桁あふれで止まっていた（崖の町の教会を選ぶとき） | `j + size - pop` の順にして、引き算が負にならないようにした | `native/alpedia/src/mods/city/util.rs` |
 | X-30 | 2026-12-19 | 遊ぶ画面 | Rust の遊ぶ画面が無く、メニューからワールドを開くと「ワールドを開く仕組みがまだありません」で戻った | 遊ぶ画面（入力・見回し・物理の進め方・カメラ・狙い・HUD・アイテムバー・一時停止メニュー・音・MOD の画面の口）を写して `set_world_opener` に入れた。新しいワールドと MOD 入りのワールドで画面を撮って確かめた | `native/alpedia/src/client/play/{scene,view,pause,text}.rs` |
 | X-31 | 2026-12-19 | 遊ぶ画面 | 画面の動作の確かめを手で行うしかなかった | 環境変数 `ALPEDIA_AUTOSHOT`（n フレーム目を PNG に保存して終わる）と `ALPEDIA_AUTOKEYS`（決めたフレームにキーを押したことにする）を足した | `native/alpedia/src/client/app.rs`・`client/play/scene.rs` |
 | X-32 | 2026-12-19 | 描画 | Rust の遊ぶ画面に掘った所・洞窟・くり抜きの詳細な形（CarveView）が無く、掘っても高さ場の地表が下がるだけで横穴や洞窟の中が描かれなかった | CarveView を Rust に写した（8 m のチャンクを距離場から作る・遠くのくり抜きは筒・地底湖の水面）。地表はその中だけの四角を描かず、描画中のチャンクが変わったら下ごしらえを使い回して作り直す | `native/alpedia/src/client/play/render/carve.rs`・`render/planet_view.rs`・`client/play/view.rs` |
@@ -242,3 +243,4 @@
 | 2026-12-19 | Rust 化（構築物）：回転ジョイントのちぎれる距離（Rotor.br）が型の上で bool になっていたのを f64 に直した。建物の損傷の記録（ExtEvent.damage）を型つきに |
 | 2026-12-19 | Rust 化のつなぎ合わせ：仮の口（needs・devlink・pending・script/needs・buildkit）をやめて本物を呼ぶようにし、スクリプト・素材の道具の担当を取り込んだ。見つけた・直した物を X-18〜X-29 に足した |
 | 2026-12-20 | Rust 化（物語の MOD）：画面側（目標の欄・セリフ・章の一覧・ムービー・エンドロール・選ぶ欄）を組み込みの MOD の一覧につないだ。元の test_story.py のうち、舞台の組み立て・全部の章への jump・保存と読み込み・章のオートセーブを Rust のテスト（`tests/story_world.rs`）に写した（序章からの通しはまだ） |
+| 2026-12-20 | Rust 化（街の MOD）：集落（村・農場・鉱山・住宅地・港）・崖の町・地下の街を写し、元の Python 版と同じ数・同じ名前になることを確かめた（`tests/city_places.rs`）。画面側（街と住民の描画・目印・商人・不動産屋・百貨店・収納箱・マップと助言の画面）を写した。見つけた不具合を X-30 に足した |

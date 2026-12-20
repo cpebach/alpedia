@@ -271,14 +271,14 @@ pub fn choice_noreplace(r: &mut Rng, pop: usize, size: usize) -> Vec<usize> {
         }
         if hs[loc] == u64::MAX {
             hs[loc] = val;
-            idx[j - pop + size] = val as usize;
+            idx[j + size - pop] = val as usize;
         } else {
             let mut loc = (j as u64 & mask) as usize;
             while hs[loc] != u64::MAX {
                 loc = (loc + 1) & mask as usize;
             }
             hs[loc] = j as u64;
-            idx[j - pop + size] = j;
+            idx[j + size - pop] = j;
         }
     }
     r.shuffle(&mut idx);

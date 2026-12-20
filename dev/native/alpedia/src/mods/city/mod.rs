@@ -14,6 +14,8 @@ pub mod cliffside;
 pub mod undercity;
 pub mod addon;
 pub mod client;
+pub mod ui;
+pub mod views;
 
 pub use addon::CityAddon;
 pub use types::City;

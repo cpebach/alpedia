@@ -1201,7 +1201,7 @@ impl Planet {
         (col, water)
     }
     /// 地表の点の気候 [気温, 湿り気]
-    fn clim(&self, d: &[V3], h: &[f64]) -> Vec<[f64; 2]> {
+    pub fn clim(&self, d: &[V3], h: &[f64]) -> Vec<[f64; 2]> {
         self.shape().climate(d, h).unwrap_or_else(|_| vec![[0.5, 0.5]; d.len()])
     }
 
