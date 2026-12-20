@@ -275,7 +275,14 @@ impl GameAdapter {
     }
     #[setter]
     pub(crate) fn set_editor(slf: &Bound<'_, Self>, e: &B<'_>) -> R<()> {
-        Self::vb(slf).setattr("editor", e)
+        let v = Self::vb(slf);
+        v.setattr("editor", e)?;
+        // 画面を開いたらマウスを放す。プログラム → ブロックのように画面を切り替えるときは、前の画面を閉じた時点で
+        // （screen_closed が）マウスを閉じ込めてカーソルを隠すので、ここで戻さないとカーソルが消えたままになる
+        if !e.is_none() {
+            v.call_method1("set_grab", (false,))?;
+        }
+        Ok(())
     }
     pub(crate) fn editor_closed(slf: &Bound<'_, Self>) -> R<()> {
         let py = slf.py();
