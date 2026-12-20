@@ -305,8 +305,11 @@ impl Scenery {
             p.c = v3::add(p.c, d);
         }
         self.center = v3::add(self.center, d);
-        for v in self.points.values_mut() {
-            *v = v3::add(*v, d);
+        for (k, v) in self.points.iter_mut() {
+            // 「…_up」は向き（発着場の上向きなど）：位置ではないので動かさない
+            if !k.ends_with("_up") {
+                *v = v3::add(*v, d);
+            }
         }
     }
 

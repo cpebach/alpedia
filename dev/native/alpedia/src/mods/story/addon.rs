@@ -195,19 +195,19 @@ impl StoryAddon {
     pub fn goal(&self, g: &str) -> bool {
         truthy(&self.st["goals"][g])
     }
-    fn flag(&self, k: &str) -> &Val {
+    pub fn flag(&self, k: &str) -> &Val {
         &self.st["flags"][k]
     }
-    fn flagb(&self, k: &str) -> bool {
+    pub fn flagb(&self, k: &str) -> bool {
         truthy(self.flag(k))
     }
-    fn flagf(&self, k: &str) -> f64 {
+    pub fn flagf(&self, k: &str) -> f64 {
         self.flag(k).as_f64().unwrap_or(0.0)
     }
     fn set_flag(&mut self, k: &str, v: Val) {
         self.st["flags"][k] = v;
     }
-    fn count(&self, k: &str) -> i64 {
+    pub fn count(&self, k: &str) -> i64 {
         self.st["cnt"][k].as_i64().unwrap_or(0)
     }
     fn inc(&mut self, k: &str) {
@@ -334,7 +334,7 @@ impl StoryAddon {
     fn running(&self, w: &World, role: &str, name: Option<&str>) -> bool {
         self.dev(w, role, Some("computer"), name).map_or(false, |(c, i)| sb(dev_state(c, i), "running"))
     }
-    fn computer_var(&self, w: &World, role: &str, name: &str) -> Option<Val> {
+    pub fn computer_var(&self, w: &World, role: &str, name: &str) -> Option<Val> {
         let (c, i) = self.dev(w, role, Some("computer"), None)?;
         dev_state(c, i)?.get("memory")?.get("vars")?.get(name).cloned()
     }
@@ -372,10 +372,15 @@ impl StoryAddon {
 
     // ------------------------------------------------------------------ 最初に 1 回：地面の跡・構築物・スクリプト・プレイヤーの位置
     fn build_world(&mut self, w: &mut World) {
-        let craters = sites::terra_craters(self.tmap());
+        // 跡の深さは、跡の無い地形から測る（跡を足した地図から測ると、二重に深く削れる）
+        let craters = match w.planets.get(self.terra) {
+            Some(pl) => sites::terra_craters(&sites::terra_map(pl, self.terra, vec![])),
+            None => vec![],
+        };
         if let Some(p) = w.planets.get_mut(self.terra) {
             p.craters.extend(craters);
             p.version += 1;
+            p.shape(); // 地形（地図と共有）へすぐ渡す：このあと構築物を置くときの地面の高さに、跡を入れる
         }
         self.ensure_constructs(w);
         self.write_scripts(w, false);
@@ -889,13 +894,13 @@ impl StoryAddon {
         }
     }
 
-    fn on_deck(&self, p: V3) -> (f64, f64, f64) {
+    pub fn on_deck(&self, p: V3) -> (f64, f64, f64) {
         let Some(d) = &self.deck else { return (0.0, 0.0, 0.0) };
         let rp = sub(p, d.top);
         (dot(rp, d.col(0)), dot(rp, d.col(1)), dot(rp, d.col(2)))
     }
 
-    fn robot_moved(&self, w: &World) -> f64 {
+    pub fn robot_moved(&self, w: &World) -> f64 {
         match (self.con(w, "robot"), as_v3(self.flag("robot_start"))) {
             (Some(c), Some(s)) => v3::dist(c.center_of_mass(), s),
             _ => 0.0,
@@ -1330,7 +1335,7 @@ impl StoryAddon {
     }
 
     // ------------------------------------------------------------------ 毎ティック
-    fn anchored_set(&self, w: &World) -> HashSet<String> {
+    pub fn anchored_set(&self, w: &World) -> HashSet<String> {
         let mut out: HashSet<String> = ANCHORED.iter().filter_map(|r| self.st["ids"][*r].as_str()).filter(|id| w.constructs.contains_key(*id))
             .map(String::from).collect();
         // ツバメ：だれも乗っていなければ止めておく（宇宙で流されて地球へ落ちないように）。

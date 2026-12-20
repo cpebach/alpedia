@@ -5,7 +5,7 @@
 //! - 保存して読み込み直しても、進み具合はそのまま（構築物を作り直さない）
 //! - 章の始めに自動で保存して、「保存から」で戻せる
 //!
-//! 序章から終章までの通し（test_playthrough_on_terra など）はまだ写していない。
+//! 序章から終章までの通し（test_playthrough_on_terra など）は tests/story_play.rs。
 
 use std::collections::HashSet;
 use std::path::PathBuf;

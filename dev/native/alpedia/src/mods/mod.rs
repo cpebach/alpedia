@@ -11,6 +11,7 @@ pub mod city;
 pub mod cute_motions;
 pub mod earth;
 pub mod lunaport;
+pub mod megalopolis;
 pub mod scenario_blocks;
 pub mod scene_view;
 pub mod skinmodel;
@@ -39,6 +40,7 @@ pub const ENTRIES: &[ModEntry] = &[
     ModEntry { id: "scenario_blocks", world: Some(scenario_blocks::world_addon), client: Some(scenario_blocks::client::client_addon) },
     ModEntry { id: "soredemo_cast", world: Some(soredemo_cast::world_addon), client: Some(soredemo_cast::client::client_addon) },
     ModEntry { id: "cute_motions", world: Some(cute_motions::world_addon), client: Some(cute_motions::client_addon) },
+    ModEntry { id: "megalopolis", world: Some(megalopolis::world_addon), client: Some(megalopolis::client_addon) },
     ModEntry { id: "earth", world: Some(earth::world_addon), client: None },
     ModEntry { id: "skinmodel(dummy)", world: Some(skinmodel::world_addon), client: Some(skinmodel::client_addon) },
 ];

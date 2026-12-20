@@ -134,7 +134,7 @@ fn vv(name: &str) -> Val {
 fn vec3(x: f64, y: f64, z: f64, frame: &str) -> Val {
     json!({"type": "vec", "frame": frame, "x": n(r3(x)), "y": n(r3(y)), "z": n(r3(z))})
 }
-fn vto(p: [f64; 3]) -> Val {
+pub fn vto(p: [f64; 3]) -> Val {
     json!({"type": "vto", "x": n(r3(p[0])), "y": n(r3(p[1])), "z": n(r3(p[2]))})
 }
 fn vadd(a: Val, b: Val) -> Val {
