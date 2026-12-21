@@ -883,6 +883,9 @@ impl MegaAddon {
     }
 
     fn node_place(node: &str) -> String {
+        if let Some(rest) = node.strip_prefix("harbor:") {
+            return format!("port:{rest}");
+        }
         match node.strip_prefix("t:") {
             Some(rest) => format!("city:{rest}"),
             None => format!("mega:{node}"),

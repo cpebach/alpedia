@@ -501,11 +501,13 @@ pub fn generate(pl: &Planet, seed: &Seed, avoid: &[(V3, f64)], towns: &[Town]) -
     }
     // 交通網：線路・港・フェリー（A-24）
     let grid = transit::Grid::new(pl);
-    let nodes = transit::nodes_of(pl, &sites, towns);
+    let mut nodes = transit::nodes_of(pl, &sites, towns);
+    let port_list = if has_water(pl) { transit::ports(pl, &grid, &nodes, towns) } else { vec![] };
+    // 島（大都市の無い陸地）の港は、線路の駅にもする：島の町から港まで線路で行き、フェリーでほかの大陸へ渡れる（A-58）
+    nodes.extend(transit::island_port_nodes(pl, &grid, &nodes, &port_list));
     let mut tr = super::network::Transit::new(pl);
     let mut lines = tr.network(&grid, &nodes, seed);
     let access = transit::access_roads(pl, &grid, &nodes, &mut lines);
-    let port_list = if has_water(pl) { transit::ports(pl, &grid, &nodes, towns) } else { vec![] };
     let ferry_list = transit::ferries(pl, &grid, &port_list);
     // 建物の向き・地面
     if !buildings.is_empty() {

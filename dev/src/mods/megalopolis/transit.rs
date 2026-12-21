@@ -1674,8 +1674,8 @@ pub fn ports(pl: &Planet, grid: &Grid, nodes: &[Node], towns: &[Town]) -> Vec<Po
         if !coast[i] || acos_c(dot(grid.d[i], d)) * r > 1500.0 {
             continue;
         }
-        let tp = town_port(pl, grid, c, &format!("{}港", c.name), &format!("p:{}", c.id), lab[i]);
-        out.push(tp.unwrap_or_else(|| port_at(pl, grid, i, &format!("{}港", c.name), &format!("p:{}", c.id), lab[i])));
+        let tp = town_port(pl, grid, c, &port_name(&c.name), &format!("p:{}", c.id), lab[i]);
+        out.push(tp.unwrap_or_else(|| port_at(pl, grid, i, &port_name(&c.name), &format!("p:{}", c.id), lab[i])));
     }
     let have: std::collections::HashSet<i64> = out.iter().map(|p| p.cont).collect();
     let mut by_cont: std::collections::BTreeMap<i64, Vec<&Node>> = Default::default();
@@ -1694,12 +1694,47 @@ pub fn ports(pl: &Planet, grid: &Grid, nodes: &[Node], towns: &[Town]) -> Vec<Po
                 big = n;
             }
         }
-        let m: Vec<bool> = (0..grid.d.len()).map(|k| coast[k] && lab[k] == cid).collect();
+        let mut m: Vec<bool> = (0..grid.d.len()).map(|k| coast[k] && lab[k] == cid).collect();
         if !m.iter().any(|x| *x) {
-            continue;
+            // 深い海に面した岸が無い島：海に面した岸ならどこでも港にする（どの島にも港を作る。A-58）
+            m = (0..grid.d.len()).map(|k| lab[k] == cid && land[k] && grid.neighbors(k).any(|e| grid.water[grid.nb_b[e]])).collect();
+            if !m.iter().any(|x| *x) {
+                continue;
+            }
         }
         let i = grid.nearest(big.d, Some(&m));
-        out.push(port_at(pl, grid, i, &format!("{}港", big.name), &format!("p:{}", big.id), cid));
+        out.push(port_at(pl, grid, i, &port_name(&big.name), &format!("p:{}", big.id), cid));
+    }
+    out
+}
+
+/// 町の名前からの港の名前（港町の「〇〇港」は「〇〇港港」にしない）
+pub fn port_name(town: &str) -> String {
+    if town.ends_with('港') { town.to_string() } else { format!("{town}港") }
+}
+
+/// 島の港の駅を置く所の、岸から陸へ入る距離（m）
+pub const HARBOR_IN: f64 = 90.0;
+/// 港の駅を足さない、町と港の近さ（m）：港町は町の駅がそのまま港の駅
+pub const HARBOR_NEAR: f64 = 260.0;
+
+/// 島（大都市の無い陸地）の港の、線路の駅の点（id "harbor:{港の id}"）
+pub fn island_port_nodes(pl: &Planet, grid: &Grid, nodes: &[Node], port_list: &[Port]) -> Vec<Node> {
+    let r = pl.radius;
+    let lab = grid.land_labels();
+    let land = grid.land_mask();
+    let cont: Vec<i64> = nodes.iter().map(|n| lab[grid.nearest(n.d, Some(&land))]).collect();
+    let mut out = vec![];
+    for p in port_list {
+        let on: Vec<usize> = (0..nodes.len()).filter(|&k| cont[k] == p.cont).collect();
+        if on.is_empty() || on.iter().any(|&k| nodes[k].mega) {
+            continue;
+        }
+        if on.iter().any(|&k| acos_c(dot(nodes[k].d, p.d)) * r < nodes[k].r + HARBOR_NEAR) {
+            continue;
+        }
+        let d = unit(sub(scl(p.d, r), scl(p.out, HARBOR_IN)));
+        out.push(Node { id: format!("harbor:{}", p.id), name: p.name.clone(), d, r: 25.0, kind: "harbor".into(), mega: false });
     }
     out
 }

@@ -63,5 +63,18 @@ fn every_town_has_station() {
             }
         }
         assert_eq!(report(tag, &w), 0, "{tag}：駅の無い町がある");
+        // A-58：島の港の駅には線路が来ていて、その港からフェリーでほかの大陸へ渡れる
+        let m = w.addon_ref::<MegaAddon>("megalopolis").unwrap();
+        let plan = m.plan().unwrap();
+        let harbors: Vec<String> = plan.lines.iter().flat_map(|l| l.stations.iter()).filter_map(|s| s.node.strip_prefix("harbor:").map(String::from)).collect();
+        for h in &harbors {
+            let ferry = plan.ferries.iter().find(|f| &f.a == h || &f.b == h);
+            let line = plan.lines.iter().find(|l| l.stations.iter().any(|s| s.node == format!("harbor:{h}"))).unwrap();
+            println!("[{tag}] 島の港 {h}：線 {}（駅 {:?}） フェリー {:?}", line.name, line.stations.iter().map(|s| &s.name).collect::<Vec<_>>(), ferry.map(|f| &f.name));
+            assert!(ferry.is_some(), "{tag}：島の港 {h} からフェリーが出る");
+        }
+        if tag == "earth" {
+            assert!(!harbors.is_empty(), "アースには島の港の駅がある");
+        }
     }
 }
