@@ -14,6 +14,8 @@ use super::plan::{self as P, Seed};
 use super::transit::*;
 
 pub const RETRY_TRIES: usize = 6;
+/// ほかにつなぐ相手の無い町を、海を渡ってつなぐ最長（m）
+pub const RELAXED_SEA: f64 = 12000.0;
 pub const PLATFORM_GAP: f64 = 45.0;
 pub const SW_MAX: f64 = 900.0;
 pub const SPLICE_REACH: f64 = 600.0;
@@ -480,7 +482,21 @@ impl<'g> Net<'g> {
                 continue;
             }
             self.retried.insert(k);
-            for j in self.near_served(k, &served, &cont, RETRY_TRIES) {
+            let mut cands = self.near_served(k, &served, &cont, RETRY_TRIES);
+            if cands.is_empty() && self.relaxed {
+                // 同じ陸地に駅のある町が無い（島・離れた陸地）：同じ陸地の駅の無い町どうしでつなぎ、
+                // それも無ければ、海を渡って近くの駅のある町へつなぐ（どの町にも駅を作る）
+                let all: HashSet<usize> = (0..self.nodes.len()).filter(|&j| j != k).collect();
+                cands = self.near_served(k, &all, &cont, RETRY_TRIES);
+                if cands.is_empty() {
+                    let any: Vec<i64> = vec![0; self.nodes.len()];
+                    cands = self.near_served(k, &served, &any, RETRY_TRIES)
+                        .into_iter()
+                        .filter(|&j| acos_c(dot(self.nodes[k].d, self.nodes[j].d)) * self.r < RELAXED_SEA)
+                        .collect();
+                }
+            }
+            for j in cands {
                 out.push(Item::Seq(vec![k, j]));
             }
         }
