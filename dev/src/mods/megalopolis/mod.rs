@@ -6,11 +6,13 @@
 pub mod np;
 pub mod plan;
 pub mod transit;
+pub mod curve;
 pub mod network;
 pub mod build;
 pub mod pave;
 pub mod trains;
 pub mod district;
+pub mod forms;
 pub mod addon;
 pub mod client;
 

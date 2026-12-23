@@ -8,28 +8,13 @@ use crate::client::addon::{ClientAddon, ClientCx};
 use crate::client::gfx::{DynMesh, Gfx, ROOT};
 use crate::client::play::render::{shade_rs, sun, AMBIENT};
 use crate::client::ui::Overlay;
+use crate::mods::region::streets;
 use crate::util::v3::{self, V3};
 
 use super::addon::MegaAddon;
+use super::forms;
 use super::np;
 use super::transit;
-
-fn color(style: &str) -> V3 {
-    match style {
-        "tower" => [0.42, 0.52, 0.62],
-        "office" => [0.66, 0.66, 0.66],
-        "apartment" => [0.78, 0.74, 0.66],
-        "factory" => [0.58, 0.58, 0.6],
-        "warehouse" => [0.42, 0.45, 0.52],
-        "tank" => [0.88, 0.88, 0.88],
-        "chimney" => [0.72, 0.7, 0.68],
-        _ => [0.6, 0.6, 0.6],
-    }
-}
-
-fn windowed(style: &str) -> bool {
-    matches!(style, "tower" | "office" | "apartment")
-}
 
 /// 壁の窓の模様（4 m × 4 m で 1 枚）。白い壁に濃い窓（色は頂点の色を掛ける）
 pub fn window_pixels() -> (u32, u32, Vec<u8>) {
@@ -106,13 +91,25 @@ impl MegaClient {
                 continue;
             }
             let (mut vs, mut ts) = (vec![], vec![]);
-            let zr = s.f[2];
             for b in bs {
                 let up = b.dir;
+                let zr = s.front(b.yaw);
                 let z = v3::unit(v3::sub(zr, v3::scl(up, v3::dot(zr, up))));
                 let x = v3::cross(up, z);
+                let q = streets::HOUSE_S;
+                for h in &b.houses {
+                    let at = |y: f64| v3::add(v3::scl(up, b.g + y * q), v3::add(v3::scl(x, (h.x as f64 + h.nx as f64 / 2.0) * q), v3::scl(z, (h.z as f64 + h.nz as f64 / 2.0) * q)));
+                    let (ex, ez) = (h.nx as f64 * q / 2.0, h.nz as f64 * q / 2.0);
+                    let wall = if h.old { [0.52, 0.42, 0.32] } else { [0.80, 0.78, 0.72] };
+                    let (y0, y1) = ((h.low - 1) as f64, (h.y + h.ny) as f64);
+                    push_box(&mut vs, &mut ts, at((y0 + y1) / 2.0), x, up, z, [ex, (y1 - y0) * q / 2.0, ez], wall, false);
+                    push_box(&mut vs, &mut ts, at(y1 + 0.5), x, up, z, [ex, q / 2.0, ez], [0.22, 0.23, 0.27], false);
+                }
+                if !b.houses.is_empty() {
+                    continue;
+                }
                 let c = v3::scl(up, b.g + b.h / 2.0);
-                push_box(&mut vs, &mut ts, c, x, up, z, [b.w / 2.0, b.h / 2.0, b.d / 2.0], color(b.style), windowed(b.style));
+                push_box(&mut vs, &mut ts, c, x, up, z, [b.w / 2.0, b.h / 2.0, b.d / 2.0], forms::color(b.style, b.era), forms::windowed(b.style));
             }
             let _ = m.set(gfx, &vs, Some(&ts));
         }
@@ -142,6 +139,25 @@ impl MegaClient {
                 }
                 let k = base + 2 * i as u32;
                 ts.extend([k, k + 1, k + 3, k, k + 3, k + 2]);
+            }
+        }
+        // 街道の橋（近くではブロックの橋が上に重なる）
+        for rd in &plan.roads {
+            for b in &rd.bridges {
+                let t = v3::unit(v3::sub(b.p[b.p.len() - 1], b.p[0]));
+                let base = (vs.len() / 12) as u32;
+                for p in &b.p {
+                    let u = v3::unit(*p);
+                    let rt = v3::unit(v3::cross(u, t));
+                    let c = v3::madd(*p, u, -0.3);
+                    for q in [v3::madd(c, rt, -rd.half), v3::madd(c, rt, rd.half)] {
+                        vs.extend([q[0] as f32, q[1] as f32, q[2] as f32, u[0] as f32, u[1] as f32, u[2] as f32, 0.45, 0.43, 0.4, 1.0, 0.02, 0.02]);
+                    }
+                }
+                for i in 0..b.p.len() as u32 - 1 {
+                    let k = base + 2 * i;
+                    ts.extend([k, k + 1, k + 3, k, k + 3, k + 2]);
+                }
             }
         }
         let mut m = gfx.dyn_mesh(self.root.unwrap());

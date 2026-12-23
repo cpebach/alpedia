@@ -8,27 +8,29 @@ use serde_json::json;
 use crate::core::buildkit::{self, Kit, Side, Vox};
 use crate::core::planet::Planet;
 use crate::mods::city::util::round_i;
+use crate::mods::region::streets::HOUSE_S;
 use crate::util::rng::Rng;
 use crate::util::v3::{M3, V3};
 use crate::util::Val;
 
+use super::forms;
 use super::np::{add, cross, dot, norm, scl, sub, unit};
 use super::plan::{self as P, Building, Site};
 
 pub const TOWER_SKINS: [(&str, &str, &str); 4] = [("glass", "steel", "hull_dark"), ("glass", "hull_navy", "hull_black"), ("glass", "aluminum", "hull_dark"),
                                                   ("glass", "hull_teal", "steel")];
-pub const OFFICE_WALLS: [&str; 5] = ["concrete", "hull_cream", "aluminum", "hull_white", "clay"];
-pub const APT_WALLS: [&str; 5] = ["hull_cream", "concrete", "clay", "hull_white", "hull_orange"];
 pub const LINE_COLORS: [&str; 6] = ["hull_teal", "hull_red", "hull_yellow", "hull_green", "hull_blue", "hull_orange"];
 
 fn door() -> Val {
     json!({"def": "door", "dir": 4})
 }
 
-fn cell_size(style: &str, h: f64) -> f64 {
+pub fn cell_size(style: &str, h: f64) -> f64 {
     match style {
         "tower" => if h <= 80.0 { 2.0 } else if h <= 200.0 { 3.0 } else { 4.0 },
         "tank" | "chimney" => if h < 80.0 { 1.0 } else { 2.0 },
+        "stone" => 0.5,
+        x if forms::fine(x) => 1.0,
         _ => 2.0,
     }
 }
@@ -40,6 +42,12 @@ pub fn cols(right: V3, up: V3, front: V3) -> M3 {
 
 /// 建物 b → (ボクセル, セルの大きさ, 名前)
 pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
+    if !b.houses.is_empty() {
+        return (houses(b), HOUSE_S, if b.houses[0].old { "町家" } else { "住宅" });
+    }
+    if let Some(x) = forms::special(b) {
+        return x;
+    }
     let mut r = Rng::new(b.seed);
     let (st, h) = (b.style, b.h);
     let s = cell_size(st, h);
@@ -86,6 +94,7 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
         }
     }
     let mut mat: Vec<&str> = vec![""; cs.len()];
+    let mut extra: Vec<Vox> = vec![];
     let rf;
     let name;
     match st {
@@ -99,19 +108,19 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
             rf = rf_;
             name = "高層ビル";
         }
-        "office" | "apartment" => {
-            let wall = if st == "office" { OFFICE_WALLS } else { APT_WALLS }[r.integers(0, 5) as usize];
-            rf = if st == "office" { "concrete" } else { "hull_dark" };
+        "office" | "apartment" | "mixed" | "slab" | "dept" | "store" | "workshop" => {
+            let sk = forms::skin(st, b.era, &mut r).expect("様式");
+            let (x1, z1) = (x0 + nx - 1, z0 + nz - 1);
             for (k, c) in cs.iter().enumerate() {
-                let wall_ = c.sx || c.sz;
-                let corner = c.sx && c.sz;
-                let mut win = wall_ && !corner && c.y % 2 == 1 && c.y < ny - 1;
-                if st != "office" {
-                    win = win && ((c.ix % 2 == 1 && c.sz) || (c.iz % 2 == 1 && c.sx));
-                }
-                mat[k] = if win { "glass" } else { wall };
+                mat[k] = if c.sx || c.sz {
+                    forms::wall(st, b.era, &forms::Wall { x: c.x, z: c.z, y: c.y, ny, sx: c.sx, sz: c.sz, front: c.iz == nz - 1 }, sk)
+                } else {
+                    sk.0
+                };
             }
-            name = if st == "office" { "ビル" } else { "集合住宅" };
+            extra = forms::top(st, b.era, (x0, x1), (z0, z1), ny, sk.2);
+            rf = sk.1;
+            name = sk.3;
         }
         "factory" => {
             rf = "hull_dark";
@@ -124,7 +133,8 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
             name = "工場";
         }
         _ => {
-            let m = ["hull_navy", "hull_dark", "aluminum"][r.integers(0, 3) as usize];
+            // 古い倉庫はれんが
+            let m = if b.era == 0 { "clay" } else { ["hull_navy", "hull_dark", "aluminum"][r.integers(0, 3) as usize] };
             for x in mat.iter_mut() {
                 *x = m;
             }
@@ -146,6 +156,7 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
         let hole = c.z == zmax && c.x.abs() <= dw && c.y >= 1 && c.y <= door_h && !c.roof;
         ([c.x, c.y, c.z], if hole { "steel".to_string() } else { mat[k].to_string() }, if hole { Some(door()) } else { None })
     }).collect();
+    v.extend(extra);
     if st == "tower" && nx > 6 && nz > 6 {
         for i in [-1, 0, 1] {
             for j in [ny, ny + 1] {
@@ -169,6 +180,60 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
     (v, s, name)
 }
 
+pub const ROOFS: [&str; 4] = ["hull_dark", "hull_navy", "hull_black", "clay"];
+
+/// 戸建て・町家をまとめた物。セル [0, 0, 0] の角が足もとの真ん中。中は空で、入口は閉まっている
+fn houses(b: &Building) -> Vec<Vox> {
+    let mut v: IndexMap<[i64; 3], &str> = IndexMap::new();
+    let bottom = b.houses.iter().map(|h| h.low).min().unwrap_or(0) - 2;
+    for h in &b.houses {
+        let wall = if h.old { ["wood", "wood", "hull_cream", "clay"] } else { ["hull_white", "hull_cream", "concrete", "aluminum"] }[(h.seed % 4) as usize];
+        let roof = ROOFS[(h.seed / 4 % if h.old { 3 } else { 4 }) as usize];
+        let (x1, z1) = (h.x + h.nx - 1, h.z + h.nz - 1);
+        for x in h.x..=x1 {
+            for z in h.z..=z1 {
+                let (sx, sz) = (x == h.x || x == x1, z == h.z || z == z1);
+                v.insert([x, h.y + h.ny, z], roof);
+                // 寄せ棟
+                if !sx && !sz {
+                    v.insert([x, h.y + h.ny + 1, z], roof);
+                }
+                if !sx && !sz {
+                    continue;
+                }
+                for y in bottom..h.y {
+                    v.insert([x, y, z], "concrete");
+                }
+                // 表の側か・その辺に沿った位置
+                let (front, along, mid) = match h.face {
+                    0 => (z == z1, x - h.x, h.nx / 2),
+                    1 => (x == x1, z - h.z, h.nz / 2),
+                    2 => (z == h.z, x - h.x, h.nx / 2),
+                    _ => (x == h.x, z - h.z, h.nz / 2),
+                };
+                for y in 0..h.ny {
+                    let win = y % 2 == 1 && !(sx && sz) && (x + z).rem_euclid(2) == 0;
+                    let m = if front && y == 0 && along == mid { "steel" } else if front && h.old && y == 0 && !(sx && sz) { "wood" } else if win { "glass" } else { wall };
+                    v.insert([x, h.y + y, z], m);
+                }
+            }
+        }
+    }
+    // 土台の底どうしを地面の中でつなぐ
+    for w in b.houses.windows(2) {
+        let (mut x, mut z) = (w[0].x, w[0].z);
+        while x != w[1].x {
+            x += (w[1].x - x).signum();
+            v.entry([x, bottom, z]).or_insert("concrete");
+        }
+        while z != w[1].z {
+            z += (w[1].z - z).signum();
+            v.entry([x, bottom, z]).or_insert("concrete");
+        }
+    }
+    v.into_iter().map(|(c, m)| (c, m.to_string(), None)).collect()
+}
+
 /// 建物 b の (セルの大きさ, nx, ny, nz)
 pub fn dims(b: &Building) -> (f64, i64, i64, i64) {
     let s = cell_size(b.style, b.h);
@@ -188,7 +253,7 @@ pub struct Place {
 /// 建物 b の置き場所か None（水の中・急すぎる坂）
 pub fn place(b: &Building, site: &Site, pl: &Planet) -> Option<Place> {
     let up = b.dir;
-    let f = P::frame(up, Some(site.f[2]));
+    let f = P::frame(up, Some(site.front(b.yaw)));
     let (right, front) = (f[0], f[2]);
     let (hw, hd) = (b.w / 2.0, b.d / 2.0);
     let r = pl.radius;
@@ -219,9 +284,32 @@ pub fn door_cells(st: &str, s: f64, ny: i64) -> (i64, i64) {
     (if st != "warehouse" { 1 } else { 3 }, door_h)
 }
 
+/// 岸壁：床の高さは水面から決まる。杭を底まで立てる
+fn quay(b: &Building, site: &Site, pl: &Planet, mut v: Vec<Vox>, s: f64, name: &'static str) -> (Vec<Vox>, V3, M3, f64, &'static str) {
+    let f = P::frame(b.dir, Some(site.front(b.yaw)));
+    let (a, c) = (round_i(b.w) as i64 / 2, round_i(b.d) as i64 / 2);
+    let at: Vec<(i64, i64)> = (-a..=a).step_by(forms::PILE as usize).flat_map(|x| [-c, 0, c].map(|z| (x, z))).collect();
+    let d: Vec<V3> = at.iter().map(|(x, z)| unit(add(add(scl(b.dir, b.g), scl(f[0], *x as f64)), scl(f[2], *z as f64)))).collect();
+    let (g, _) = P::ground(pl, &d);
+    for (k, (x, z)) in at.iter().enumerate() {
+        for y in 1..=((b.g - g[k]).ceil() as i64 + 1).clamp(1, 40) {
+            v.push(([*x, -y, *z], "concrete".into(), None));
+        }
+    }
+    let org = sub(sub(add(pl.center, scl(b.dir, b.g - s)), scl(f[0], 0.5 * s)), scl(f[2], 0.5 * s));
+    (buildkit::anchored(&v, 3), org, cols(f[0], f[1], f[2]), s, name)
+}
+
 /// 建物 b を建てる：(ボクセル, 原点（世界）, 回転, セルの大きさ, 名前)。水の中・急すぎる坂なら None
 pub fn realize(b: &Building, site: &Site, pl: &Planet) -> Option<(Vec<Vox>, V3, M3, f64, &'static str)> {
     let (v, s, name) = building(b);
+    if !b.houses.is_empty() {
+        let f = P::frame(b.dir, Some(site.front(b.yaw)));
+        return Some((buildkit::anchored(&v, 4), add(pl.center, scl(b.dir, b.g)), cols(f[0], f[1], f[2]), s, name));
+    }
+    if b.style == "quay" {
+        return Some(quay(b, site, pl, v, s, name));
+    }
     let pp = place(b, site, pl)?;
     let depth = ((pp.top - pp.low) / s).ceil() as i64 + 1;
     let xs: Vec<i64> = v.iter().map(|c| c.0[0]).collect();
@@ -369,6 +457,106 @@ pub fn segment(n_len: i64, pier_depth: f64, ballast: &str, kind: &str, portal: (
     v.into_iter()
         .map(|(c, m)| if m == "rail" { (c, "steel".to_string(), Some(json!({"def": "rail", "dir": 4}))) } else { (c, m.to_string(), None) })
         .collect()
+}
+
+/// 踏切：区間 v の、z の範囲 fills のレールの間と両わきを板で埋める（板の上面はレールの上面）
+pub fn crossing_fill(v: &mut Vec<Vox>, n_len: i64, lay: Lay, fills: &[(i64, i64)]) {
+    let w = lay.width();
+    let on = |z: i64| fills.iter().any(|f| z >= f.0 && z < f.1);
+    v.retain(|x| x.2.is_some() || !((1..=3).contains(&x.0[1]) && on(x.0[2])));
+    for z in (0..n_len).filter(|z| on(*z)) {
+        for x in 0..w {
+            v.push(([x, 1, z], "concrete".into(), None));
+            if !lay.rails().contains(&x) {
+                v.push(([x, 2, z], "concrete".into(), None));
+            }
+        }
+    }
+}
+
+/// 遮断機のセルの大きさ（m）と、棒の付け根の高さ（セル）・開いたときの角度（度）
+pub const GATE_S: f64 = 0.25;
+const GATE_Y: i64 = 4;
+pub const GATE_OPEN: f64 = 80.0;
+
+/// 遮断機：足もとの台・警報機の柱・道の幅 width m を横切る棒（+z へ。ヒンジで上がる）。depth：台の下の深さ（m）
+pub fn gate(width: f64, depth: f64, closed: bool) -> Vec<Vox> {
+    let mut v: Vec<Vox> = vec![];
+    for y in -((depth / GATE_S).ceil() as i64) - 2..GATE_Y {
+        for x in 0..3 {
+            for z in -2..1 {
+                v.push(([x, y, z], "concrete".into(), None));
+            }
+        }
+    }
+    v.push(([1, GATE_Y, -1], "steel".into(), Some(json!({"def": "battery", "dir": 2, "state": {"charge": 1.0e7}}))));
+    v.push(([1, GATE_Y, 0], "steel".into(), Some(json!({"def": "hinge", "dir": 4, "name": "遮断機",
+        "state": {"hinge": 2, "angle": 0.0, "angle_target": if closed { 0.0 } else { GATE_OPEN }, "rot_speed": 25.0}}))));
+    for z in 1..=(width / GATE_S).round() as i64 {
+        v.push(([1, GATE_Y, z], if (z - 1) / 3 % 2 == 0 { "hull_yellow" } else { "hull_black" }.into(), None));
+    }
+    // 警報機：柱と 2 つの赤い明かり、いちばん上に × の印
+    for y in GATE_Y + 1..GATE_Y + 9 {
+        v.push(([1, y, -2], if y / 2 % 2 == 0 { "hull_yellow" } else { "hull_black" }.into(), None));
+    }
+    v.push(([1, GATE_Y, -2], "steel".into(), None));
+    for x in [0, 2] {
+        v.push(([x, GATE_Y + 7, -2], "glass".into(), Some(json!({"def": "light", "dir": 2, "name": "警報機",
+            "state": {"enabled": closed, "color": [1.0, 0.1, 0.05], "blink": 1.0}}))));
+    }
+    for (x, y) in [(1, 9), (0, 10), (2, 10), (1, 11), (0, 12), (2, 12), (1, 10), (1, 12)] {
+        v.push(([x, GATE_Y + y, -2], if x == 1 { "hull_black" } else { "hull_yellow" }.into(), None));
+    }
+    let y0 = -((depth / GATE_S).ceil() as i64) - 2;
+    crate::core::buildkit::anchored_inside(&v, &[[0, y0, -2], [2, y0, -2], [0, y0, 0], [2, y0, 0]])
+}
+
+/// 遮断機の (原点, 回転)：足もとの点 foot（世界）・上 up・棒の向き across
+pub fn gate_place(foot: V3, up: V3, across: V3) -> (V3, M3) {
+    let z = unit(sub(across, scl(up, dot(across, up))));
+    let x = cross(up, z);
+    (sub(foot, scl(x, 1.5 * GATE_S)), cols(x, up, z))
+}
+
+/// 道路橋の幅（セル。half：道の半分の幅 m。両側に手すり）
+pub fn road_bridge_w(half: f64) -> i64 {
+    (2.0 * half / SEG_S).round() as i64 + 2
+}
+
+/// 道路橋の区切り 1 つ（長さ n_len セル）：床（y=0。上面が道の高さ）・手すり・始まりの所の橋脚。小さな街道の橋は木
+/// hand：手すりを付ける（踏切の坂には付けない）
+pub fn road_bridge(n_len: i64, half: f64, pier_depth: f64, wood: bool, hand: bool) -> Vec<Vox> {
+    let w = road_bridge_w(half);
+    let (deck, rail) = if wood { ("wood", "wood") } else { ("concrete", "steel") };
+    let mut v: Vec<Vox> = vec![];
+    for i in 0..n_len {
+        for x in 0..w {
+            v.push(([x, 0, i], deck.into(), None));
+        }
+        for x in if hand { vec![0, w - 1] } else { vec![] } {
+            v.push(([x, 1, i], rail.into(), None));
+            if i % 4 == 0 {
+                v.push(([x, 2, i], rail.into(), None));
+            }
+        }
+    }
+    if pier_depth > 1.0 {
+        for j in 1..=((pier_depth / SEG_S).ceil() as i64 + 1) {
+            for x in [1, 2, w - 3, w - 2] {
+                for i in 0..2 {
+                    v.push(([x, -j, i], if wood { "wood" } else { "concrete" }.into(), None));
+                }
+            }
+        }
+    }
+    v
+}
+
+/// 道路橋の区切り P0 → P1（世界。床の上面の真ん中）の (原点, 回転, 長さのセル数)
+pub fn road_bridge_place(p0: V3, p1: V3, u0: V3, half: f64) -> (V3, M3, i64) {
+    let (org, rot, n) = segment_place(p0, p1, u0, road_bridge_w(half));
+    let up = [rot[0][1], rot[1][1], rot[2][1]];
+    (add(org, scl(up, RAIL_TOP - SEG_S)), rot, n)
 }
 
 /// 世界の点 P0 → P1（真ん中・レールの上面）の幅 w セルの区間の (原点, 回転, 長さのセル数)

@@ -3,22 +3,35 @@
 //! 同じ町で終わる 2 本は直通にする・町のまわりだけつなぎ直す（A-38・A-41。町の駅で折り返すスイッチバックは、とがった V 字になるのでやめた）。
 //! どうしても線が来ない町は、高架・トンネルの上限をゆるめてつなぐ（どの町にも駅を作る）。
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
+use rayon::prelude::*;
 
 use crate::core::planet::Planet;
+use crate::mods::region::Region;
 use crate::util::v3::V3;
 
 use super::build;
+use super::curve;
 use super::np::{self, acos_c, add, dot, norm, scl, sub, unit};
 use super::plan::{self as P, Seed};
 use super::transit::*;
 
+/// 駅が町の縁からこれより遠ければ「新〇〇」駅（m）
+pub const NEW_STATION: f64 = 110.0;
 pub const RETRY_TRIES: usize = 6;
 pub const PLATFORM_GAP: f64 = 45.0;
 pub const SW_MAX: f64 = 900.0;
 pub const SPLICE_REACH: f64 = 600.0;
 pub const SPLICE_STEP: f64 = 120.0;
 pub const SPLICE_TRIES: usize = 4;
+/// 川を渡る橋の費用（m）。街道の橋がある所のそばは、人も資材も集まっていて安い
+const RIVER_COST: (f64, f64) = (900.0, 500.0);
+/// もとの線から離れてよい距離（m）：大まかな道からの線・地面に合わせて細かく引いた線。左から順に試す
+const FIT_TOL: ([f64; 2], [f64; 2]) = ([45.0, 20.0], [14.0, 7.0]);
+/// 曲線にした線の建設費は、もとの線のこの倍まで
+const FIT_COST: f64 = 1.25;
 
 /// 谷を渡る橋：(駅の点, 橋の先（無ければ駅から下る）, 町の標高, 橋の先の標高)
 #[derive(Clone, Debug)]
@@ -41,6 +54,33 @@ impl Item {
             Item::Seq(s) | Item::Via(s, _) => s,
         }
     }
+}
+
+/// 高さの決まった所・曲がりを調べる所
+#[derive(Clone, Default)]
+struct Shape {
+    /// 谷を渡る橋 (始まり, 終わり, 始まりの標高, 終わりの標高)
+    span: Option<(f64, f64, f64, f64)>,
+    /// 崖に沿って下る棚の (長さ, 標高)
+    ledge: Option<(Vec<f64>, Vec<f64>)>,
+    /// 町の縁の駅の線 (長さ, 標高)
+    pre: Option<(f64, f64)>,
+    bend_at: Option<usize>,
+    via: bool,
+    fine: bool,
+}
+
+/// 線路の建設費の目安（m）：地上を 1 とした、区間の種類ごとの重み
+fn build_cost(ln: &Line) -> f64 {
+    let s = np::cumlen(&ln.p);
+    ln.kinds.iter().enumerate().map(|(i, k)| (s[i + 1] - s[i]) * match *k {
+        TUNNEL => 4.0,
+        BRIDGE => 3.0,
+        VIADUCT => 2.5,
+        SHELF => 1.6,
+        CUT => 1.4,
+        _ => 1.0,
+    }).sum()
 }
 
 enum Built {
@@ -76,8 +116,8 @@ impl<'a> Transit<'a> {
         Transit { pl, desc: DescCache::default(), fine_memo: HashMap::new() }
     }
 
-    pub fn network(&mut self, grid: &Grid, nodes: &[Node], _seed: &Seed) -> Vec<Line> {
-        let mut net = Net { grid, nodes, r: grid.r, in_town: vec![], avoid_towns: vec![], routes: vec![], seqs: vec![], used: HashMap::new(),
+    pub fn network(&mut self, grid: &Grid, nodes: &[Node], _seed: &Seed, region: Option<&Region>) -> Vec<Line> {
+        let mut net = Net { grid, nodes, river: river_cost(grid, region), r: grid.r, in_town: vec![], avoid_towns: vec![], routes: vec![], seqs: vec![], used: HashMap::new(),
                             shift: HashMap::new(), retried: HashSet::new(), bridged: HashSet::new(), relaxed: false };
         net.in_town = (0..grid.d.len()).map(|i| nodes.iter().any(|n| dot(grid.d[i], n.d) > ((n.r + 60.0) / grid.r).cos())).collect();
         net.avoid_towns = nodes.iter().map(|n| (n.d, n.r + 60.0)).collect();
@@ -105,8 +145,38 @@ impl<'a> Transit<'a> {
     }
 }
 
+/// 格子の辺ごとの、川を渡る費用（m。川の無い辺は 0）
+fn river_cost(grid: &Grid, region: Option<&Region>) -> Vec<f64> {
+    let Some(rg) = region else { return vec![] };
+    let f = &rg.field;
+    let id: HashMap<(usize, usize), usize> = f.ends.iter().enumerate().filter(|(e, _)| f.cross[*e]).map(|(e, x)| (*x, e)).collect();
+    (0..grid.nb_a.len()).map(|e| {
+        let (a, b) = (grid.nb_a[e], grid.nb_b[e]);
+        id.get(&(a.min(b), a.max(b))).map_or(0.0, |&k| if rg.is_road[k] { RIVER_COST.1 } else { RIVER_COST.0 })
+    }).collect()
+}
+
+/// 格子の辺を線路が通る費用（m）
+fn edge_cost(grid: &Grid, river: &[f64], i: usize, j: usize, l: f64, e: usize) -> f64 {
+    let dh = (grid.h[j] - grid.h[i]).abs();
+    let mut c = l * (1.0 + grid.earth[e] / EARTH_SCALE + ALT_COST * (0.5 * (grid.h[i] + grid.h[j])).max(0.0)) + CLIMB_COST * dh;
+    let ex = dh - P::GRADE * l * GRADE_SLACK;
+    if ex > 0.0 {
+        c += STEEP_COST * ex;
+    }
+    let rv = river.get(e).copied().unwrap_or(0.0);
+    if rv > 0.0 {
+        c += rv;
+    } else if grid.water[j] || grid.water[i] || grid.wet_mid[e] {
+        c += l * WATER_COST;
+    }
+    c
+}
+
 struct Net<'g> {
     grid: &'g Grid,
+    /// 辺ごとの、川を渡る費用
+    river: Vec<f64>,
     nodes: &'g [Node],
     r: f64,
     in_town: Vec<bool>,
@@ -128,15 +198,7 @@ impl<'g> Net<'g> {
         let (s, t) = (grid.nearest(p0, None), grid.nearest(p1, None));
         let in_town = &self.in_town;
         let path = grid.astar(s, t, |i, j, l, e| {
-            let dh = (grid.h[j] - grid.h[i]).abs();
-            let mut c = l * (1.0 + grid.earth[e] / EARTH_SCALE + ALT_COST * (0.5 * (grid.h[i] + grid.h[j])).max(0.0)) + CLIMB_COST * dh;
-            let ex = dh - P::GRADE * l * GRADE_SLACK;
-            if ex > 0.0 {
-                c += STEEP_COST * ex;
-            }
-            if grid.water[j] || grid.water[i] || grid.wet_mid[e] {
-                c += l * WATER_COST;
-            }
+            let mut c = edge_cost(grid, &self.river, i, j, l, e);
             if in_town[j] && j != s && j != t {
                 c += l * TOWN_COST;
             }
@@ -245,9 +307,52 @@ impl<'g> Net<'g> {
         } else {
             smooth_path(&raw, r, P::STEP, SMOOTH_ITERS)
         };
-        let d = despike(&d, r, P::STEP, SPIKE_BEND);
+        let mut d = despike(&d, r, P::STEP, SPIKE_BEND);
+        // 折り返しの点を抜いた跡に残る折れ（SPIKE_BEND より小さい物）をならす。崖の町の線（via）は形が決まっているのでそのまま
+        if via.is_none() {
+            let q: Vec<V3> = d.iter().map(|x| scl(*x, r)).collect();
+            if np::bends_deg(&q).iter().any(|b| *b > MAX_BEND) {
+                d = unkink(&d, r, P::STEP);
+            }
+        }
+        let sh = Shape { span: span_seg, ledge: ledge_seg, pre: pre_seg, bend_at, via: via.is_some(), fine: fine_any };
+        if via.is_some() {
+            // 崖の町の線は形が決まっている（曲線は急だが、電車がゆっくり走る）
+            return self.lay(pl, seq, pts, &d, sh);
+        }
+        // 直線と曲線の組に直した線を、もとの線からあまり離れない物から順に試す
+        let base = self.lay(pl, seq, pts, &d, sh.clone());
+        let lim = if let Built::Route(b) = &base { build_cost(b) * FIT_COST } else { f64::INFINITY };
+        let stops = &pts[1..seq.len() - 1];
+        let double = seq.iter().all(|&k| nodes[k].mega);
+        let rmins: &[f64] = if double { &[curve::RMIN.0, curve::RMIN.1] } else { &[curve::RMIN.1] };
+        for &rmin in rmins {
+            for tol in if fine_any { FIT_TOL.1 } else { FIT_TOL.0 } {
+                let Some(c) = curve::fit(&d, stops, r, rmin, tol, P::STEP, double) else { continue };
+                if let Built::Route(mut b) = self.lay(pl, seq, pts, &c, sh.clone()) {
+                    if build_cost(&b) <= lim {
+                        b.fit = true;
+                        return Built::Route(b);
+                    }
+                }
+            }
+        }
+        base
+    }
+
+    /// 線の向きの並び d から、高さ・区間の種類・駅を決める
+    fn lay(&self, pl: &Planet, seq: &[usize], pts: &[V3], d: &[V3], sh: Shape) -> Built {
+        let r = self.r;
+        let nodes = self.nodes;
+        let mut d = d.to_vec();
+        let Shape { span: span_seg, ledge: ledge_seg, pre: pre_seg, bend_at, via, fine: fine_any } = sh;
         // 街・村などへの線は単線：坂を急にでき、地形に沿わせる（トンネル・高架を少なく）
         let single = !seq.iter().all(|&k| nodes[k].mega);
+        if !single {
+            // 複線の点の間隔をいつも約 12 m にする。線の長さの端数で 12 m か 24 m かが変わり、24 m だと終点の分岐器
+            // （点 2 つ分）が 48 m になって、電車が線路から外れていた
+            d = densify(&d, r, 0.6 * P::STEP);
+        }
         let n = d.len();
         let (mut span, mut ledge, mut fixed_h): (Option<Vec<bool>>, Option<Vec<bool>>, Option<Vec<f64>>) = (None, None, None);
         if span_seg.is_some() || ledge_seg.is_some() || pre_seg.is_some() {
@@ -299,13 +404,17 @@ impl<'g> Net<'g> {
             let (gg, ww) = P::ground(pl, &d);
             for (i, _) in seq.iter().enumerate() {
                 let sv = if i == 0 { STOP_END } else if i == seq.len() - 1 { total - STOP_END } else { s2[argmax_dot(&d, pts[i])] };
-                let zone: Vec<usize> = (0..n).filter(|&k| (s2[k] - sv).abs() <= STATION_FLAT && flat_h[k].is_nan()).collect();
-                if zone.is_empty() || zone.iter().any(|&k| ww[k] > gg[k] + 0.2) {
+                let term = !single && (i == 0 || i == seq.len() - 1);
+                let flat = if term { super::transit::TERM_LEVEL } else { STATION_FLAT };
+                let zone: Vec<usize> = (0..n).filter(|&k| (s2[k] - sv).abs() <= flat && flat_h[k].is_nan()).collect();
+                // 複線の終点は、水にかかっても平らにする（橋の高さで）。分岐器が坂の途中にあると電車が外れる
+                let wet = zone.iter().filter(|&&k| ww[k] > gg[k] + 0.2).map(|&k| ww[k] - r + 6.0).fold(f64::MIN, f64::max);
+                if zone.is_empty() || (wet > f64::MIN && !term) {
                     continue;
                 }
                 let mut hs: Vec<f64> = zone.iter().map(|&k| gg[k] - r).collect();
                 hs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                let h = hs[hs.len() / 2] + 0.6;
+                let h = (hs[hs.len() / 2] + 0.6).max(wet);
                 for &k in &zone {
                     flat_h[k] = h;
                     hard[k] = true;
@@ -314,15 +423,17 @@ impl<'g> Net<'g> {
         }
         let (grade, ks) = if single { (TOWN_GRADE, 1) } else { (P::GRADE, 3) };
         // 駅の前後をそろえると高さが折れる（坂に収まらない）なら、そろえずに作る
-        let smooth_ok = |x: &(Vec<V3>, Vec<f64>, Vec<f64>)| np::bends_deg(&x.0).iter().all(|b| *b <= SPIKE_BEND);
+        let even = |x: &(Vec<V3>, Vec<f64>, Vec<f64>)| x.0.windows(2).all(|w| (norm(w[1]) - norm(w[0])).abs() < 1.5 * grade * norm(sub(w[1], w[0])));
+        let smooth_ok = |x: &(Vec<V3>, Vec<f64>, Vec<f64>)| even(x) && np::bends_deg(&x.0).iter().all(|b| *b <= SPIKE_BEND);
         let mut prof = profile_g(pl, &d, Some(&flat_h), grade, ks, Some(&hard)).filter(smooth_ok)
             .or_else(|| profile_g(pl, &d, fixed_h.as_deref(), grade, ks, None));
         if prof.is_none() && self.relaxed {
-            prof = profile_free(pl, &d, Some(&flat_h), grade);
+            // 駅どうしが近くて、両方を地面の高さにそろえると段になるなら、そろえない
+            prof = profile_free(pl, &d, Some(&flat_h), grade).filter(even).or_else(|| profile_free(pl, &d, fixed_h.as_deref(), grade));
         }
         let Some((pm, g, w)) = prof else { return Built::No };
         let gs = side_ground(pl, &d);
-        if via.is_some() {
+        if via {
             let st_ = steep_mask(&gs);
             let gr = np::gradient(&g);
             let sp = span.clone().unwrap_or_else(|| vec![false; n]);
@@ -380,7 +491,10 @@ impl<'g> Net<'g> {
             } else {
                 s[argmax_dot(&d, pts[i])]
             };
-            sts.push(Station { node: nodes[ni].id.clone(), name: nodes[ni].name.clone(), s: sv, terminal: i == 0 || i == seq.len() - 1, ..Default::default() });
+            // 町の縁から遠い駅は「新〇〇」
+            let nd = &nodes[ni];
+            let far = !nd.mega && nd.kind != "harbor" && P::angdist(pts[i], nd.d, pl.radius) > nd.r + NEW_STATION;
+            sts.push(Station { node: nd.id.clone(), name: if far { format!("新{}", nd.name) } else { nd.name.clone() }, s: sv, terminal: i == 0 || i == seq.len() - 1, ..Default::default() });
         }
         station_ledges(pl, &mut sts, &pm, &d);
         for st in sts.iter_mut() {
@@ -397,7 +511,7 @@ impl<'g> Net<'g> {
             id: String::new(), a: a.id.clone(), b: b.id.clone(), name: format!("{}・{}線", a.name, b.name),
             nodes: seq.iter().map(|&k| nodes[k].id.clone()).collect(), stations: sts, p: pm.clone(), u: d, ground: g, water: w, kinds: kind,
             side: gs, fine: fine_any, town: !seq.iter().all(|&k| nodes[k].mega), bridge: spv.iter().any(|x| *x), span: spv,
-            ledge: ledge.unwrap_or_else(|| vec![false; pm.len()]), via: via.is_some(), tracks, switchback: vec![], single, sw: [None, None],
+            ledge: ledge.unwrap_or_else(|| vec![false; pm.len()]), via, fit: false, tracks, switchback: vec![], single, sw: [None, None],
         };
         Built::Route(Box::new(line))
     }
@@ -521,7 +635,7 @@ impl<'g> Net<'g> {
 
     fn run(&mut self, tr: &mut Transit) {
         let pl = tr.pl;
-        let mut todo: Vec<Item> = chains(self.nodes, &edges(self.nodes, self.grid, self.r)).into_iter().map(Item::Seq).collect();
+        let mut todo: Vec<Item> = chains(self.nodes, &edges(self.nodes, self.grid, &self.river, self.r)).into_iter().map(Item::Seq).collect();
         loop {
             if todo.is_empty() {
                 todo = self.retry();
@@ -768,6 +882,10 @@ impl<'g> Net<'g> {
                         if !bend.is_empty() && bend.iter().cloned().fold(f64::MIN, f64::max) > MERGE_BEND {
                             continue;
                         }
+                        let (lo, hi) = (ij.saturating_sub(8), (ij + cn.len() + 8).min(dc.len()));
+                        if np::radii(&dc[lo..hi], r, 36.0).iter().any(|x| x.1 < curve::R_FLOOR) {
+                            continue;
+                        }
                         cands.push(C { lc, vi, dc, cn, ij, ik: k_, sv });
                     }
                 }
@@ -777,11 +895,30 @@ impl<'g> Net<'g> {
             return None;
         }
         cands.sort_by(|a, b| a.lc.partial_cmp(&b.lc).unwrap_or(std::cmp::Ordering::Equal));
+        // 町の線は単線のまま。複線どうしなら、終点の分岐器の所の高さを変えない
+        let single = ra.single || rb.single;
+        let lv = super::transit::TERM_LEVEL;
+        let (na, nb) = (sa.iter().filter(|x| **x < STOP_END + lv).count(), sb.iter().filter(|x| **x > sb[sb.len() - 1] - STOP_END - lv).count());
+        let hold = |dc: &[V3]| -> (Vec<f64>, Vec<bool>) {
+            let n = dc.len();
+            let mut h = vec![f64::NAN; n];
+            for k in 0..na.min(n) {
+                h[k] = norm(ra.p[k]) - r;
+            }
+            for k in 0..nb.min(n) {
+                h[n - 1 - k] = norm(rb.p[rb.p.len() - 1 - k]) - r;
+            }
+            let hard = h.iter().map(|x| !x.is_nan()).collect();
+            (h, hard)
+        };
         let mut res = None;
         let mut pick = None;
         'v: for vi in 0..vias.len() {
             for (k, c_) in cands.iter().enumerate().filter(|(_, x)| x.vi == vi).take(SPLICE_TRIES) {
-                let mut rr = profile(pl, &c_.dc, None);
+                let mut rr = if single { profile(pl, &c_.dc, None) } else {
+                    let (h, hard) = hold(&c_.dc);
+                    profile_g(pl, &c_.dc, Some(&h), P::GRADE, 3, Some(&hard))
+                };
                 if let Some((pm, g, w)) = &rr {
                     if !shelf_fits(pm, g, w, &side_ground(pl, &c_.dc), None) {
                         rr = None;
@@ -832,13 +969,36 @@ impl<'g> Net<'g> {
         let tracks = [P::offset_track(&pm, &d, P::TRACK_GAP), P::offset_track(&pm, &d, -P::TRACK_GAP)];
         Some(Line {
             id: String::new(), a: ra.a.clone(), b: rb.b.clone(), name: format!("{}・{}線", by(&ra.nodes[0]), by(rb.nodes.last().unwrap())), nodes: nds,
-            stations: sts, p: pm, u: d, ground: g, water: w, kinds: kind, side: gs, town: ra.town || rb.town, tracks, ..Default::default()
+            stations: sts, p: pm, u: d, ground: g, water: w, kinds: kind, side: gs, town: ra.town || rb.town, single, tracks, ..Default::default()
         })
     }
 }
 
-/// 大陸ごとに、近い所から全部つなぐ（最小全域木）＋ 大きな街どうし
-fn edges(nodes: &[Node], grid: &Grid, r: f64) -> Vec<(usize, usize)> {
+/// 格子の点 s から全部の点への、線路の費用（m。つながらなければ無限大）
+fn costs_from(grid: &Grid, river: &[f64], s: usize) -> Vec<f64> {
+    let mut cost = vec![f64::INFINITY; grid.d.len()];
+    let mut heap = BinaryHeap::new();
+    cost[s] = 0.0;
+    heap.push(Reverse((0u64, s)));
+    while let Some(Reverse((c, i))) = heap.pop() {
+        if c > (cost[i] * 1000.0) as u64 {
+            continue;
+        }
+        for e in grid.neighbors(i) {
+            let j = grid.nb_b[e];
+            let x = cost[i] + edge_cost(grid, river, i, j, grid.length[e], e);
+            if x < cost[j] {
+                cost[j] = x;
+                heap.push(Reverse(((x * 1000.0) as u64, j)));
+            }
+        }
+    }
+    cost
+}
+
+/// 大陸ごとに、線路の費用の安い所から全部つなぐ（最小全域木）＋ 大きな街どうし。
+/// 直線で近くても、山や入り江を挟んだ町どうしは結ばない
+fn edges(nodes: &[Node], grid: &Grid, river: &[f64], r: f64) -> Vec<(usize, usize)> {
     let lab = grid.land_labels();
     let land = grid.land_mask();
     let cont: Vec<i64> = nodes.iter().map(|n| lab[grid.nearest(n.d, Some(&land))]).collect();
@@ -851,7 +1011,17 @@ fn edges(nodes: &[Node], grid: &Grid, r: f64) -> Vec<(usize, usize)> {
         if idx.len() < 2 {
             continue;
         }
-        let a = |i: usize, j: usize| acos_c(dot(nodes[idx[i]].d, nodes[idx[j]].d)) * r;
+        let at: Vec<usize> = idx.iter().map(|&k| grid.nearest(nodes[k].d, Some(&land))).collect();
+        let cost: Vec<Vec<f64>> = at.par_iter().map(|&s| {
+            let c = costs_from(grid, river, s);
+            at.iter().map(|&t| c[t]).collect()
+        }).collect();
+        // 格子の道が無い（同じ点の）組は、直線の距離で
+        let a = |i: usize, j: usize| {
+            let l = acos_c(dot(nodes[idx[i]].d, nodes[idx[j]].d)) * r;
+            let c = 0.5 * (cost[i][j] + cost[j][i]);
+            if c.is_finite() { c.max(l) } else { 20.0 * l }
+        };
         let mut inside = vec![false; idx.len()];
         inside[0] = true;
         let mut cnt = 1;

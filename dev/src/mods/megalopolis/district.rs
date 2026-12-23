@@ -7,6 +7,7 @@ use crate::core::planet::Planet;
 use crate::mods::city::types::City;
 use crate::mods::city::util::round_i;
 use crate::mods::city::{blockify, citylife, metro};
+use crate::mods::region::streets;
 use crate::util::rng::Rng;
 use crate::util::v3::{M3, V3};
 
@@ -15,10 +16,11 @@ use super::np::{self, add, scl, sub};
 use super::plan::{self as P, Building, Plan, Seed, Site};
 
 pub const CONC: V3 = [0.5, 0.5, 0.52];
-pub const FRONT_CLEAR: f64 = 10.0;
 pub const STEP: f64 = 0.5;
 pub const STREET_NPCS: usize = 40;
 pub const STREET_NPC_SEP: f64 = 22.0;
+/// 旧街道を歩く住民の数
+pub const OLD_NPCS: usize = 14;
 /// 線路の端から、止まる所（編成の真ん中）まで（addon の STOP）
 pub const STOP: f64 = 70.0;
 
@@ -151,13 +153,9 @@ impl<'a> Ctx<'a> {
         &self.hosts[&id]
     }
     fn faces_street(&self, k: usize) -> bool {
+        // どの敷地も通りに面している。家のまとまりと、中に入れない設備は除く
         let b = &self.mine[k].b;
-        let (x0, x1, z0) = (b.x - b.w / 2.0 + 1.0, b.x + b.w / 2.0 - 1.0, b.z + b.d / 2.0);
-        let z1 = z0 + FRONT_CLEAR;
-        !self.mine.iter().enumerate().any(|(j, o)| {
-            let o = &o.b;
-            j != k && o.x - o.w / 2.0 < x1 && o.x + o.w / 2.0 > x0 && o.z - o.d / 2.0 < z1 && o.z + o.d / 2.0 > z0
-        })
+        b.houses.is_empty() && !super::forms::solid(b.style)
     }
     fn cands(&self, styles: &[&str], r0: f64, r1: f64, min_w: f64, min_d: f64, min_h: f64) -> Vec<usize> {
         let rr = self.site.r;
@@ -221,6 +219,7 @@ pub fn build(pl: &Planet, pi: usize, site: &Site, mplan: &Plan, seed: &Seed) -> 
     let (g, _) = P::ground1(pl, site.d);
     c.x = add(pl.center, scl(site.d, g));
     let r = pl.radius;
+    let c_x = c.x;
     let st_dirs = stations(mplan, site);
     let mine: Vec<Mine> = mplan.buildings.iter().filter(|b| b.site == site.id).map(|b| {
         let br = b.x.hypot(b.z);
@@ -279,7 +278,7 @@ pub fn build(pl: &Planet, pi: usize, site: &Site, mplan: &Plan, seed: &Seed) -> 
             shop(&mut cx, &mut c, &mut rng, tr, "trader", 1);
         }
     } else {
-        let office: [&str; 3] = ["office", "tower", "apartment"];
+        let office: [&str; 4] = ["office", "tower", "apartment", "mixed"];
         // 高層階：街でいちばん高いビル
         let mut towers: Vec<usize> = (0..cx.mine.len()).filter(|&k| cx.mine[k].b.style == "tower").collect();
         towers.sort_by(|a, b| cx.mine[*b].b.h.partial_cmp(&cx.mine[*a].b.h).unwrap_or(std::cmp::Ordering::Equal));
@@ -320,10 +319,10 @@ pub fn build(pl: &Planet, pi: usize, site: &Site, mplan: &Plan, seed: &Seed) -> 
         let rr = site.r;
         // (役目, 候補, 並べ方：0 駅から・1 真ん中から・2 0.25R から・3 乱数)
         let picks: Vec<(&str, Vec<usize>, u8)> = vec![
-            ("dept", cx.cands(&["tower", "office"], 0.0, 0.35, 12.0, 10.0, 4.2), 1),
+            ("dept", { let v = cx.cands(&["dept"], 0.0, 0.9, 12.0, 10.0, 4.2); if v.is_empty() { cx.cands(&["tower", "office"], 0.0, 0.6, 12.0, 10.0, 4.2) } else { v } }, 1),
             ("estate", cx.cands(&office, 0.0, 0.5, 8.0, 8.0, 4.2), 0),
             ("trader", cx.cands(&office, 0.0, 0.4, 8.0, 8.0, 4.2), 2),
-            ("dept", cx.cands(&["office", "apartment"], 0.55, 0.9, 12.0, 10.0, 4.2), 3),
+            ("dept", cx.cands(&["store", "office", "mixed", "apartment"], 0.55, 0.9, 12.0, 10.0, 4.2), 3),
             ("estate", cx.cands(&office, 0.5, 0.9, 8.0, 8.0, 4.2), 3),
             ("trader", cx.cands(&office, 0.45, 0.9, 8.0, 8.0, 4.2), 3),
         ];
@@ -342,8 +341,8 @@ pub fn build(pl: &Planet, pi: usize, site: &Site, mplan: &Plan, seed: &Seed) -> 
         }
         // 部屋：駅近 2 棟・郊外のふつうの部屋 2 棟
         for (grade, label, bs, rand) in [
-            ("station", "駅前", cx.cands(&["apartment", "office"], 0.0, 0.6, 9.0, 10.5, 4.2), false),
-            ("normal", "", cx.cands(&["apartment"], 0.4, 0.95, 9.0, 10.5, 4.2), true),
+            ("station", "駅前", cx.cands(&["apartment", "mixed", "office"], 0.0, 0.6, 9.0, 10.5, 4.2), false),
+            ("normal", "", cx.cands(&["apartment", "slab", "mixed"], 0.4, 0.95, 9.0, 10.5, 4.2), true),
         ] {
             for _ in 0..2 {
                 let ks: Vec<f64> = bs.iter().map(|&k| if rand { rng.random() } else { cx.mine[k].st }).collect();
@@ -372,6 +371,23 @@ pub fn build(pl: &Planet, pi: usize, site: &Site, mplan: &Plan, seed: &Seed) -> 
         walk.push((x, z));
         let h = cx.hid(bk);
         citizen(&mut c, &mut rng, h, walk.len(), talk_of(works));
+    }
+    // 旧街道を歩く住民
+    if let Some(t) = &site.town {
+        let mut n = 0;
+        for s in t.streets.iter().filter(|s| s.rank == streets::OLD) {
+            for q in streets::resample(&s.p, 45.0) {
+                if n >= OLD_NPCS || q[0].hypot(q[1]) > 1.4 * streets::CORE * site.r || t.relief.wet(q) {
+                    continue;
+                }
+                let d = P::along(site.d, &site.f, q[0], q[1], r);
+                let f = P::frame(d, Some(site.f[2]));
+                let i = citylife::add_npc(&mut c, &mut rng, "citizen", sub(add(pl.center, scl(d, P::ground1(pl, d).0)), c_x), f[2], f[1], -1, 3.0);
+                c.npcs[i].talk_set = "metro".into();
+                c.npcs[i].gossip = n % 2 == 0;
+                n += 1;
+            }
+        }
     }
     if c.parts.is_empty() {
         return None;

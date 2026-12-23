@@ -145,11 +145,15 @@ struct Cell {
 }
 
 /// 地表の街。区画ごとに舗装した台（段々畑のように高さをそろえる）を作り、その上にビルを立てる
-pub fn build_surface_city(city: &mut City, planet: &Planet, center_dir: V3, rng: &mut Rng, radius: f64, scale: f64) {
+/// along：街の区画の向きをそろえる街道の向き（無ければ乱数）
+pub fn build_surface_city(city: &mut City, planet: &Planet, center_dir: V3, rng: &mut Rng, radius: f64, scale: f64, along: Option<V3>) {
     let pc = planet.center;
     let f0 = frame(center_dir, None);
     let ang = rng.uniform(0.0, std::f64::consts::PI);
-    let ff = [add(scl(f0[0], ang.cos()), scl(f0[2], ang.sin())), f0[1], add(scl(f0[0], -ang.sin()), scl(f0[2], ang.cos()))];
+    let ff = match along {
+        Some(a) => frame(center_dir, Some(a)),
+        None => [add(scl(f0[0], ang.cos()), scl(f0[2], ang.sin())), f0[1], add(scl(f0[0], -ang.sin()), scl(f0[2], ang.cos()))],
+    };
     let r0 = ground(planet, &[center_dir]).0[0];
     city.x = add(pc, scl(center_dir, r0));
     city.r = v3::eye();
@@ -492,7 +496,7 @@ pub fn build_station(city: &mut City, rng: &mut Rng, scale: f64) {
 }
 
 pub fn build_outpost(city: &mut City, planet: &Planet, center_dir: V3, rng: &mut Rng) {
-    build_surface_city(city, planet, center_dir, rng, 16.0, 0.75);
+    build_surface_city(city, planet, center_dir, rng, 16.0, 0.75, None);
 }
 
 // ---------------------------------------------------------------------------
@@ -532,6 +536,15 @@ pub struct GenCtx<'a> {
     pub planets: &'a [Planet],
     pub spawn: V3,
     pub used_names: &'a mut HashSet<String>,
+    /// 大都市圏の MOD が大都市を作る所（向き, 半径 m）。町を作らない
+    pub mega: &'a [(V3, f64)],
+}
+
+impl GenCtx<'_> {
+    /// 大都市の中・すぐそばか
+    pub fn in_mega(&self, d: V3, r: f64) -> bool {
+        self.mega.iter().any(|(q, rr)| dot(*q, d) > ((rr + 370.0) / r).cos())
+    }
 }
 
 pub const SURFACE_ALT: f64 = 60.0;
@@ -604,9 +617,23 @@ impl CityManager {
             };
             let th0 = rng.uniform(0.0, 2.0 * std::f64::consts::PI);
             let dirs = fib_dirs(n_surf, th0);
+            let region = crate::mods::region::of(pl);
+            // 大都市圏の MOD は最初の惑星にだけ大都市を作る
+            let mega: Vec<(V3, f64)> = match &region {
+                Some(rg) if pi == 0 && w.has_addon("megalopolis") => {
+                    use crate::mods::megalopolis::plan as P;
+                    P::choose_sites(pl, &P::Seed::of(pl), &[], Some(rg)).iter().map(|s| (s.d, s.r)).collect()
+                }
+                _ => vec![],
+            };
+            let mut taken: HashSet<usize> = HashSet::new();
+            if let Some(rg) = &region {
+                let mut g = GenCtx { planets: &w.planets, spawn, used_names: &mut used, mega: &mega };
+                self.cities.extend(regional_cities(pl, pi, &seed, rg, &mut g, &mut taken));
+            }
             let mut placed: Vec<V3> = vec![];
             let sp0 = spacing.unwrap_or(0.0);
-            for (si, d0) in dirs.iter().enumerate() {
+            for (si, d0) in dirs.iter().enumerate().take(if region.is_some() { 0 } else { dirs.len() }) {
                 let mut srng = rng_of(&format!("city|{seed}|{si}"));
                 let r_city = match rad {
                     None => 14.0,
@@ -649,7 +676,7 @@ impl CityManager {
                 if rad.is_none() {
                     build_outpost(&mut c, pl, found, &mut srng);
                 } else {
-                    build_surface_city(&mut c, pl, found, &mut srng, r_city, 1.0);
+                    build_surface_city(&mut c, pl, found, &mut srng, r_city, 1.0, None);
                 }
                 c.region = region_of(&c, pl);
                 c.home = pi;
@@ -657,8 +684,8 @@ impl CityManager {
             }
             // 街のほかの集落・崖の町・地下都市
             {
-                let mut g = GenCtx { planets: &w.planets, spawn, used_names: &mut used };
-                let s = super::settlements::generate(&self.cities, pl, pi, &seed, &mut g);
+                let mut g = GenCtx { planets: &w.planets, spawn, used_names: &mut used, mega: &mega };
+                let s = super::settlements::generate(&self.cities, pl, pi, &seed, &mut g, region.as_deref().map(|r| (r, &taken)));
                 self.cities.extend(s);
                 let s = super::cliffside::generate(&self.cities, pl, pi, &seed, &mut g);
                 self.cities.extend(s);
@@ -1097,6 +1124,77 @@ pub fn region_of(c: &City, pl: &Planet) -> String {
         return "volcano".into();
     }
     "plain".into()
+}
+
+/// 地域の計画の、町の id に書いてある集落の番号（「…-t12」「…-s12」）
+pub fn hamlet_of(id: &str) -> Option<usize> {
+    let tail = id.rsplit('-').next()?;
+    tail.strip_prefix('t').or_else(|| tail.strip_prefix('s'))?.parse().ok()
+}
+
+/// 中心と、まわり 150 m・300 m の輪の 8 方向（場所を細かく選び直す候補）と、中心からの距離
+pub fn spots(d: V3, r: f64) -> Vec<(V3, f64)> {
+    let f = frame(d, None);
+    let mut out = vec![(d, 0.0)];
+    for rr in [150.0, 300.0] {
+        for a in ring_angles(8) {
+            out.push((unit(madd(d, add(scl(f[0], a.cos()), scl(f[2], a.sin())), rr / r)), rr));
+        }
+    }
+    out
+}
+
+/// 地域の計画の街の数
+pub const REGION_CITIES: usize = 34;
+/// 街どうしの間（集落どうしの間の何倍か）
+pub const CITY_SEP: f64 = 1.5;
+
+/// よく育った集落を街にする（大きい順。大きい集落ほど大きな街）。街にした集落と、大都市にのみ込まれた集落を taken に入れる
+fn regional_cities(pl: &Planet, pi: usize, seed: &str, rg: &crate::mods::region::Region, g: &mut GenCtx, taken: &mut HashSet<usize>) -> Vec<City> {
+    let mut out = vec![];
+    for (k, h) in rg.hamlets.iter().enumerate() {
+        if g.in_mega(h.d, pl.radius) {
+            taken.insert(k);
+        }
+    }
+    let order = rg.ranked();
+    let top = order.first().map_or(1.0, |&k| rg.hamlets[k].size);
+    for k in order {
+        if out.len() >= REGION_CITIES {
+            break;
+        }
+        if taken.contains(&k) {
+            continue;
+        }
+        let h = &rg.hamlets[k];
+        // 街は、まわりの村の中心になる所（すぐそばにもっと大きい街があれば、村のまま）
+        if out.iter().any(|c: &City| dot(unit(sub(c.x, pl.center)), h.d) > (CITY_SEP * rg.sep(k) / pl.radius).cos()) {
+            continue;
+        }
+        let mut srng = rng_of(&format!("city|{seed}|{k}"));
+        let r_city = 40.0 + 30.0 * (h.size / top).sqrt();
+        let good: Vec<(V3, f64)> = spots(h.d, pl.radius).into_iter().filter(|(d, _)| !g.in_mega(*d, pl.radius) && site_ok(pl, *d, g.spawn, r_city)).collect();
+        let ds: Vec<V3> = good.iter().map(|x| x.0).collect();
+        let wet = water_near(pl, &ds, &[r_city + 120.0, r_city + 350.0], 12);
+        let Some((_, d)) = good.iter().enumerate().map(|(i, (d, off))| (site_score(pl, *d, r_city, &wet[i]) + 0.05 * off, *d))
+            .min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+        taken.insert(k);
+        // 名前の終わりは、できた理由から（〇〇橋・〇〇宿・〇〇浦・〇〇口）
+        let o = crate::mods::region::chronicle::Origin::of(h);
+        let first = name_of(&mut srng, g.used_names, false);
+        let mut name = first.trim_end_matches(|c: char| c.is_ascii_digit() || c == '区').to_string() + crate::mods::region::chronicle::suffix(o);
+        while g.used_names.contains(&name) {
+            name += &srng.integers(2, 99).to_string();
+        }
+        g.used_names.insert(name.clone());
+        let mut c = City::new(&format!("{}{}-t{}", pl.id, pi, k), &name, "surface", pi);
+        c.origin = Some(o);
+        build_surface_city(&mut c, pl, d, &mut srng, r_city, 1.0, h.along);
+        c.region = region_of(&c, pl);
+        c.home = pi;
+        out.push(c);
+    }
+    out
 }
 
 /// 街を作れる場所か（元の CityManager._site_ok）

@@ -174,6 +174,8 @@ pub struct Line {
     pub ledge: Vec<bool>,
     pub bridge: bool,
     pub via: bool,
+    /// 直線と曲線の組に直した線（駅の所はまっすぐ）
+    pub fit: bool,
     pub tracks: [Vec<V3>; 2],
     pub switchback: Vec<usize>,
     /// 単線（街・村などへの線）。電車は 1 編成で、終点ではその場で折り返す
@@ -184,6 +186,10 @@ pub struct Line {
 
 /// 終点の駅の真ん中から分岐器のかかとまでの最短（m）：電車（約 60 m）が全部ホームの 1 本の線に入る
 pub const TERM_CLEAR: f64 = 36.0;
+/// 複線の終点の駅の真ん中から、平らでまっすぐに残す長さ（m）。分岐器（TERM_CLEAR の先の点から約 24 m）の先まで。
+/// 分岐器の途中で坂や曲線が始まると、レールの先が合わず、電車が外れる。先頭が曲線に入る前に、
+/// 最後の車両が分岐器を抜けるように、編成（約 60 m）の分も足す
+pub const TERM_LEVEL: f64 = 130.0;
 
 /// 複線の終点（A-57）：ホームの所は 1 本の線（真ん中）にし、その先の区間に分岐器を置く。
 /// 着いた電車は分岐器で 1 本の線に入って止まり、分岐器を出発の線へ切り替えてから、来た方へ戻る（横へずらさない）。
@@ -270,7 +276,15 @@ pub struct Node {
     pub r: f64,
     pub kind: String,
     pub mega: bool,
+    /// 駅を置く、中心からの距離（m）。鉄道が来た頃の町の縁の外（docs/都市と交通の生成アルゴリズム.md の 5.3）
+    pub sta: f64,
+    /// 駅前通りを引く先（中心からの距離 m。町の中の道が始まる所）
+    pub edge: f64,
 }
+
+/// 鉄道が来た頃の町の半径（今の半径に対する割合）と、その縁から駅までの距離（m）：小さな村・いちばん大きい町
+pub const OLD_TOWN: f64 = 0.5;
+pub const STATION_OUT: (f64, f64) = (100.0, 180.0);
 
 // ---------------------------------------------------------------------------
 // 計画の格子
@@ -286,7 +300,7 @@ pub struct Grid {
     pub nb_b: Vec<usize>,
     pub start: Vec<usize>,
     pub length: Vec<f64>,
-    land: std::cell::RefCell<Option<Vec<i64>>>,
+    land: std::sync::OnceLock<Vec<i64>>,
     pub earth: Vec<f64>,
     pub wet_mid: Vec<bool>,
     pub depth_mid: Vec<f64>,
@@ -398,9 +412,10 @@ impl Grid {
 
     /// 陸の点ごとの大陸の番号（水は -1）
     pub fn land_labels(&self) -> Vec<i64> {
-        if let Some(l) = self.land.borrow().as_ref() {
-            return l.clone();
-        }
+        self.land.get_or_init(|| self.find_lands()).clone()
+    }
+
+    fn find_lands(&self) -> Vec<i64> {
         let n = self.d.len();
         let mut parent: Vec<usize> = (0..n).collect();
         fn find(p: &mut [usize], mut x: usize) -> usize {
@@ -425,7 +440,6 @@ impl Grid {
                 lab[i] = find(&mut parent, i) as i64;
             }
         }
-        *self.land.borrow_mut() = Some(lab.clone());
         lab
     }
 
@@ -791,7 +805,8 @@ pub fn profile_g(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>, grade: f64, k: 
         }
     }
     let ds = if n > 1 { (1..n).map(|k| ang(d[k - 1], d[k])).sum::<f64>() / (n - 1) as f64 * r } else { P::STEP };
-    let lim = grade * ds;
+    // 点の間は同じとは限らないので、坂の上限は区間ごとの長さで決める（lim[i]：点 i - 1 → i）
+    let lim: Vec<f64> = (0..n).map(|k| if k == 0 { 0.0 } else { grade * ang(d[k - 1], d[k]) * r }).collect();
     let fixed: Vec<bool> = (0..n).map(|i| hard.map_or(false, |h| h[i]) && fixed_h.map_or(false, |f| !f[i].is_nan())).collect();
     let top: Vec<f64> = (0..n).map(|i| h[i].max(if wet[i] { wl[i] } else { h[i] })).collect();
     let clamp = |v: &[f64], back_first: bool| -> Vec<f64> {
@@ -803,7 +818,7 @@ pub fn profile_g(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>, grade: f64, k: 
                     if fixed[i] {
                         continue;
                     }
-                    let (lo, hi) = (v[i - 1] - lim, v[i - 1] + lim);
+                    let (lo, hi) = (v[i - 1] - lim[i], v[i - 1] + lim[i]);
                     v[i] = if v[i] < lo { lo } else if v[i] > hi { hi } else { v[i] };
                 }
             } else if nn >= 2 {
@@ -811,7 +826,7 @@ pub fn profile_g(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>, grade: f64, k: 
                     if fixed[i] {
                         continue;
                     }
-                    let (lo, hi) = (v[i + 1] - lim, v[i + 1] + lim);
+                    let (lo, hi) = (v[i + 1] - lim[i + 1], v[i + 1] + lim[i + 1]);
                     v[i] = if v[i] < lo { lo } else if v[i] > hi { hi } else { v[i] };
                 }
             }
@@ -886,17 +901,17 @@ pub fn profile_free(pl: &Planet, d: &[V3], fixed_h: Option<&[f64]>, grade: f64) 
             }
         }
     }
-    let ds = (1..n).map(|k| ang(d[k - 1], d[k])).sum::<f64>() / (n - 1) as f64 * r;
-    let lim = grade * ds;
+    // 点の間は同じとは限らないので、坂の上限は区間ごとの長さで決める（lim[i]：点 i - 1 → i）
+    let lim: Vec<f64> = (0..n).map(|k| if k == 0 { 0.0 } else { grade * ang(d[k - 1], d[k]) * r }).collect();
     for _ in 0..3 {
         for i in 1..n {
             if !fixed[i] {
-                v[i] = v[i].clamp(v[i - 1] - lim, v[i - 1] + lim);
+                v[i] = v[i].clamp(v[i - 1] - lim[i], v[i - 1] + lim[i]);
             }
         }
         for i in (0..n - 1).rev() {
             if !fixed[i] {
-                v[i] = v[i].clamp(v[i + 1] - lim, v[i + 1] + lim);
+                v[i] = v[i].clamp(v[i + 1] - lim[i + 1], v[i + 1] + lim[i + 1]);
             }
         }
     }
@@ -1027,22 +1042,40 @@ pub fn bores_of(lines: &[Line]) -> Option<(Vec<V3>, Vec<V3>, Vec<f64>)> {
 pub fn nodes_of(pl: &Planet, sites: &[Site], towns: &[Town]) -> Vec<Node> {
     let mut out = vec![];
     for s in sites {
-        out.push(Node { id: s.id.clone(), name: s.name.clone(), d: s.d, r: s.r, kind: s.kind.to_string(), mega: true });
+        // 東京型の街の駅は、旧市街の外
+        let sta = if s.kind == "tokyo" && ring_ok(pl, s.d, P::TOKYO_STA) { P::TOKYO_STA } else { P::STATION_OFF };
+        out.push(Node { id: s.id.clone(), name: s.name.clone(), d: s.d, r: s.r, kind: s.kind.to_string(), mega: true, sta, edge: s.r });
     }
     for c in towns {
         let d = unit(sub(c.x, pl.center));
         let r = if c.radius > 0.0 { c.radius } else { 60.0 };
         let kind = if c.stype.is_empty() { "city".to_string() } else { c.stype.clone() };
-        out.push(Node { id: format!("t:{}", c.id), name: c.name.clone(), d, r, kind, mega: false });
+        // 大きい町ほど、駅を置ける空いた土地は遠い。その場所が水や崖なら、今までどおり町のすぐ横
+        let far = OLD_TOWN * r + STATION_OUT.0 + (STATION_OUT.1 - STATION_OUT.0) * ((r - 60.0) / 60.0).clamp(0.0, 1.0);
+        let sta = if far > r + TOWN_GAP && ring_ok(pl, d, far) { far } else { r + TOWN_GAP };
+        let edge = P::town_edge(c).min(r);
+        out.push(Node { id: format!("t:{}", c.id), name: c.name.clone(), d, r, kind, mega: false, sta, edge });
     }
     out
+}
+
+/// 中心 d から x m の輪の上が、だいたい町と同じ高さの陸か
+fn ring_ok(pl: &Planet, d: V3, x: f64) -> bool {
+    let f = P::frame(d, None);
+    let q: Vec<V3> = (0..16).map(|k| {
+        let a = k as f64 * std::f64::consts::TAU / 16.0;
+        P::along(d, &f, x * a.cos(), x * a.sin(), pl.radius)
+    }).collect();
+    let (g, w) = P::ground(pl, &q);
+    let g0 = P::ground1(pl, d).0;
+    (0..q.len()).filter(|&k| w[k] <= g[k] + 0.2 && (g[k] - g0).abs() < 0.08 * x).count() >= 14
 }
 
 /// 駅（線路の端）の向き。extra：さらに相手の方へ離す（m）
 pub fn endpoint(node: &Node, toward: V3, r: f64, extra: f64) -> V3 {
     let d = node.d;
     let t = unit(sub(toward, scl(d, dot(toward, d))));
-    let off = if node.mega { P::STATION_OFF } else { node.r + TOWN_GAP } + extra;
+    let off = node.sta + extra;
     unit(add(scl(d, r), scl(t, off)))
 }
 
@@ -1474,7 +1507,7 @@ pub fn through(node: &Node, prev_d: V3, next_d: V3, r: f64) -> (V3, V3) {
     if dot(side, u) < 0.0 {
         side = scl(side, -1.0);
     }
-    let off = if node.mega { P::STATION_OFF } else { node.r + TOWN_GAP };
+    let off = node.sta;
     (unit(add(scl(d, r), scl(side, off))), t)
 }
 
@@ -1549,9 +1582,9 @@ pub fn access_roads(pl: &Planet, grid: &Grid, nodes: &[Node], lines: &mut [Line]
                 continue;
             }
             let v = unit(v);
-            let an = n.r / r;
+            let an = n.edge / r;
             let b = unit(add(scl(n.d, an.cos()), scl(v, an.sin())));
-            let gap = acos_c(dot(a, n.d)) * r - n.r;
+            let gap = acos_c(dot(a, n.d)) * r - n.edge;
             if gap < ACCESS_MIN {
                 continue;
             }
@@ -1708,9 +1741,9 @@ pub fn ports(pl: &Planet, grid: &Grid, nodes: &[Node], towns: &[Town]) -> Vec<Po
     out
 }
 
-/// 町の名前からの港の名前（港町の「〇〇港」は「〇〇港港」にしない）
+/// 町の名前からの港の名前（港町の「〇〇港」「〇〇港62」は「〇〇港港」「〇〇港62港」にしない）
 pub fn port_name(town: &str) -> String {
-    if town.ends_with('港') { town.to_string() } else { format!("{town}港") }
+    if town.trim_end_matches(|c: char| c.is_ascii_digit()).ends_with('港') { town.to_string() } else { format!("{town}港") }
 }
 
 /// 島の港の駅を置く所の、岸から陸へ入る距離（m）
@@ -1734,7 +1767,7 @@ pub fn island_port_nodes(pl: &Planet, grid: &Grid, nodes: &[Node], port_list: &[
             continue;
         }
         let d = unit(sub(scl(p.d, r), scl(p.out, HARBOR_IN)));
-        out.push(Node { id: format!("harbor:{}", p.id), name: p.name.clone(), d, r: 25.0, kind: "harbor".into(), mega: false });
+        out.push(Node { id: format!("harbor:{}", p.id), name: p.name.clone(), d, r: 25.0, kind: "harbor".into(), mega: false, sta: 25.0 + TOWN_GAP, edge: 25.0 });
     }
     out
 }

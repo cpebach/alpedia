@@ -3,15 +3,14 @@
 //! 地表の色を塗り替えるだけ（地形の形は変えない）。塗った所には草木が生えない。計画から毎回同じに作るので、セーブには入れない。
 
 use crate::core::planet::Planet;
-use crate::mods::city::util::round_i;
+use crate::mods::region::streets;
+use crate::mods::region::zoning::Use;
 use crate::util::v3::V3;
 
 use super::np::{self, norm};
 use super::plan::{self as P, Plan, Seed, Site};
 use super::transit;
 
-pub const CELL: f64 = 2.0;
-pub const PATCH: usize = 4;
 pub const ROAD_SIDE: f64 = 15.0;
 pub const ROAD_HALF: f64 = 5.5;
 pub const ROAD_EDGE: f64 = 2.0;
@@ -24,86 +23,94 @@ pub const CONCRETE: [[f64; 3]; 2] = [[0.50, 0.50, 0.49], [0.46, 0.46, 0.45]];
 pub const YARD: [[f64; 3]; 2] = [[0.43, 0.42, 0.39], [0.39, 0.38, 0.355]];
 
 fn pal() -> Vec<[f64; 3]> {
-    ASPHALT.iter().chain(CONCRETE.iter()).chain(YARD.iter()).cloned().collect()
+    ASPHALT.iter().chain(CONCRETE.iter()).chain(YARD.iter()).chain([WALK].iter()).chain(EARTH.iter()).chain(GARDEN.iter()).chain(FIELD.iter()).cloned().collect()
 }
 
-/// 色の番号の始まりと種類の数
-fn code(kind: &str) -> (u8, usize) {
-    match kind {
-        "asphalt" => (1, ASPHALT.len()),
-        "lot" => (1 + ASPHALT.len() as u8, CONCRETE.len()),
-        _ => (1 + (ASPHALT.len() + CONCRETE.len()) as u8, YARD.len()),
-    }
-}
+/// 歩道・町家の間の土・戸建ての庭
+pub const WALK: [f64; 3] = [0.58, 0.57, 0.55];
+pub const EARTH: [[f64; 3]; 2] = [[0.45, 0.39, 0.31], [0.42, 0.365, 0.29]];
+pub const GARDEN: [[f64; 3]; 2] = [[0.36, 0.42, 0.24], [0.40, 0.41, 0.28]];
+/// 街の中に残った畑：土のうねと作物
+pub const FIELD: [[f64; 3]; 2] = [[0.38, 0.29, 0.20], [0.33, 0.44, 0.18]];
 
-/// 場所の舗装のマス目：(x0, z0, nx, nz, codes（i × nz + k）)
-pub fn site_grid(site: &Site, seed: &Seed) -> Option<(f64, f64, usize, usize, Vec<u8>)> {
-    let bl = &site.blocks;
-    if bl.is_empty() {
-        return None;
-    }
-    let lo: Vec<(f64, f64)> = bl.iter().map(|b| (b.x - b.w / 2.0 - b.street.0 / 2.0, b.z - b.d / 2.0 - b.street.1 / 2.0)).collect();
-    let hi: Vec<(f64, f64)> = bl.iter().map(|b| (b.x + b.w / 2.0 + b.street.0 / 2.0, b.z + b.d / 2.0 + b.street.1 / 2.0)).collect();
-    let lx = lo.iter().map(|x| x.0).fold(f64::MAX, f64::min);
-    let lz = lo.iter().map(|x| x.1).fold(f64::MAX, f64::min);
-    let x0 = (lx / CELL).floor() * CELL - CELL;
-    let z0 = (lz / CELL).floor() * CELL - CELL;
-    let hx = hi.iter().map(|x| x.0).fold(f64::MIN, f64::max);
-    let hz = hi.iter().map(|x| x.1).fold(f64::MIN, f64::max);
-    let nx = ((hx - x0) / CELL).ceil() as usize + 2;
-    let nz = ((hz - z0) / CELL).ceil() as usize + 2;
+/// 通りと街区の舗装（1 m のマス）：車道・歩道・敷地。公園と水の中は塗らない
+fn town_grid(site: &Site, t: &streets::Town, seed: &Seed) -> (f64, f64, usize, usize, Vec<u8>) {
+    let n = (2.0 * site.r) as usize + 8;
+    let x0 = -(n as f64) / 2.0;
     let mut keys = vec!["mega-pave".to_string()];
     keys.extend(seed.keys());
     keys.push(site.id.clone());
     let mut r = P::rng(&keys);
-    let (px, pz) = (nx / PATCH + 1, nz / PATCH + 1);
-    // 色むら（PATCH マスごと）：種類ごとに (px, pz) の乱数
-    let mut var: Vec<(&str, Vec<u8>)> = vec![];
-    for kind in ["asphalt", "lot", "yard"] {
-        let (c0, n) = code(kind);
-        let rr: Vec<i64> = (0..px * pz).map(|_| r.integers(0, n as i64)).collect();
-        let mut v = vec![0u8; nx * nz];
-        for i in 0..nx {
-            for k in 0..nz {
-                v[i * nz + k] = c0 + rr[(i / PATCH) * pz + k / PATCH] as u8;
-            }
-        }
-        var.push((kind, v));
-    }
-    let vget = |kind: &str| &var.iter().find(|x| x.0 == kind).unwrap().1;
-    let rect = |l: (f64, f64), h: (f64, f64)| -> (usize, usize, usize, usize) {
-        let i0 = round_i((l.0 - x0) / CELL).max(0) as usize;
-        let k0 = round_i((l.1 - z0) / CELL).max(0) as usize;
-        let i1 = round_i((h.0 - x0) / CELL).max(0) as usize;
-        let k1 = round_i((h.1 - z0) / CELL).max(0) as usize;
-        (i0.min(nx), i1.min(nx), k0.min(nz), k1.min(nz))
-    };
-    let mut codes = vec![0u8; nx * nz];
-    let mut road = vec![false; nx * nz];
-    for (l, h) in lo.iter().zip(&hi) {
-        let (i0, i1, k0, k1) = rect(*l, *h);
-        for i in i0..i1 {
-            for k in k0..k1 {
-                road[i * nz + k] = true;
-            }
-        }
-    }
-    let asph = vget("asphalt");
-    for j in 0..nx * nz {
-        if road[j] {
-            codes[j] = asph[j];
-        }
-    }
-    for b in bl {
-        let (i0, i1, k0, k1) = rect((b.x - b.w / 2.0, b.z - b.d / 2.0), (b.x + b.w / 2.0, b.z + b.d / 2.0));
-        let src = if b.kind == "park" { None } else { Some(vget(b.kind)) };
-        for i in i0..i1 {
-            for k in k0..k1 {
-                codes[i * nz + k] = src.map_or(0, |s| s[i * nz + k]);
+    let pn = n / 8 + 1;
+    let var: Vec<u8> = (0..pn * pn).map(|_| r.integers(0, 6) as u8).collect();
+    let mut codes = vec![0u8; n * n];
+    let first = |k: usize| 1 + k as u8;
+    let (a, l) = (ASPHALT.len(), CONCRETE.len());
+    let own = a + l + YARD.len();
+    for b in &t.blocks {
+        let v = &b.poly.v;
+        let lo = |k: usize| ((v.iter().map(|q| q[k]).fold(f64::MAX, f64::min) - x0).floor().max(0.0)) as usize;
+        let hi = |k: usize| ((v.iter().map(|q| q[k]).fold(f64::MIN, f64::max) - x0).ceil().max(0.0) as usize).min(n);
+        let edges: Vec<(streets::P2, streets::P2, f64, f64)> = (0..v.len()).filter(|&i| b.poly.e[i] != streets::NONE).map(|i| {
+            let k = t.streets[b.poly.e[i] as usize].rank as usize;
+            (v[i], v[(i + 1) % v.len()], streets::HALF[k], streets::HALF[k] + streets::WALK[k])
+        }).collect();
+        for i in lo(0)..hi(0) {
+            for k in lo(1)..hi(1) {
+                let q = [x0 + i as f64 + 0.5, x0 + k as f64 + 0.5];
+                if !b.poly.contains(q) || t.relief.wet(q) {
+                    continue;
+                }
+                let (mut road, mut walk) = (false, false);
+                for (p0, p1, h, w) in &edges {
+                    let d = streets::seg_dist(q, *p0, *p1);
+                    road |= d < *h;
+                    walk |= d < *w;
+                }
+                let x = var[(i / 8) * pn + k / 8] as usize;
+                codes[i * n + k] = if road {
+                    first(x % a)
+                } else if walk {
+                    first(own)
+                } else {
+                    match b.zone {
+                        streets::Zone::Park => 0,
+                        streets::Zone::Core => first(own + 1 + x % 2),
+                        streets::Zone::House => first(own + 3 + x % 2),
+                        streets::Zone::Works => first(a + l + x % 2),
+                        _ => first(a + x % l),
+                    }
+                };
             }
         }
     }
-    Some((x0, z0, nx, nz, codes))
+    // 敷地の使い方で変わる所：駐車場・給油所はアスファルト、畑はうね
+    for lot in t.lots.iter().filter(|l| matches!(l.usage, Use::Store | Use::Gas | Use::Field | Use::Workshop)) {
+        let v = &lot.poly.v;
+        let lo = |k: usize| ((v.iter().map(|q| q[k]).fold(f64::MAX, f64::min) - x0).floor().max(0.0)) as usize;
+        let hi = |k: usize| ((v.iter().map(|q| q[k]).fold(f64::MIN, f64::max) - x0).ceil().max(0.0) as usize).min(n);
+        let (sn, cs) = lot.yaw.sin_cos();
+        for i in lo(0)..hi(0) {
+            for k in lo(1)..hi(1) {
+                let c = codes[i * n + k];
+                // 車道・歩道・公園・水の中はそのまま
+                if c == 0 || c <= a as u8 || c == first(own) {
+                    continue;
+                }
+                let q = [x0 + i as f64 + 0.5, x0 + k as f64 + 0.5];
+                if !lot.poly.contains(q) {
+                    continue;
+                }
+                let x = var[(i / 8) * pn + k / 8] as usize;
+                codes[i * n + k] = match lot.usage {
+                    Use::Field => first(own + 5 + ((q[0] * cs - q[1] * sn).floor() as i64).rem_euclid(2) as usize),
+                    Use::Workshop => first(a + l + x % 2),
+                    _ => first(x % a),
+                };
+            }
+        }
+    }
+    (x0, x0, n, n, codes)
 }
 
 /// 惑星の地形に舗装を置く（前の物は外す）
@@ -111,11 +118,28 @@ pub fn apply(pl: &mut Planet, mplan: &Plan, seed: &Seed) -> bool {
     let shape = pl.shape();
     shape.clear_pave("mega:");
     for s in &mplan.sites {
-        let Some((x0, z0, nx, nz, codes)) = site_grid(s, seed) else { continue };
-        let _ = shape.set_pave_grid(&format!("mega:site:{}", s.id), s.d, s.f[0], s.f[2], x0, z0, CELL, nx, nz, codes, pal());
+        let Some(t) = &s.town else { continue };
+        let (x0, z0, nx, nz, codes) = town_grid(s, t, seed);
+        let _ = shape.set_pave_grid(&format!("mega:site:{}", s.id), s.d, s.f[0], s.f[2], x0, z0, 1.0, nx, nz, codes, pal());
     }
-    // 道路：地上の所ごとに（トンネル・橋・高い高架の下は塗らない。A-24・A-27）
-    for ln in &mplan.lines {
+    // 街道（地域の計画）。水の上・橋の所は塗らない。あとから塗る線路のほうが上になる
+    for rd in &mplan.roads {
+        let mut run: Vec<V3> = vec![];
+        let mut part = 0;
+        for i in 0..=rd.d.len() {
+            if i < rd.d.len() && rd.dry[i] {
+                run.push(rd.d[i]);
+                continue;
+            }
+            if run.len() >= 2 {
+                let _ = shape.set_pave_strip(&format!("mega:old:{}:{part}", rd.id), &run, rd.half, ROAD_EDGE, ASPHALT[1]);
+                part += 1;
+            }
+            run.clear();
+        }
+    }
+    // 線路の横の道路（街道が無いとき＝町が無いときだけ）：地上の所ごとに（トンネル・橋・高い高架の下は塗らない。A-24・A-27）
+    for ln in mplan.lines.iter().filter(|_| mplan.roads.iter().all(|r| !r.id.starts_with('R'))) {
         let pr: Vec<V3> = np::units(&P::offset_track(&ln.p, &ln.u, ROAD_SIDE));
         let ks = &ln.kinds;
         let n = ln.p.len();

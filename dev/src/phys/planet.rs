@@ -643,13 +643,22 @@ impl Shape {
         self.height_full(e, d).0
     }
 
+    /// 川の線のどちら側か：川は、ゆがめたノイズのこの値が 0 になる線に沿う。2 点で符号が違えば、間を川の線が通る
+    /// （その所に水があるとは限らない。海の近く・高い山・名所の中には川を作らない）
+    pub fn river_side(&self, d: [f64; 3]) -> f64 {
+        let sd = self.seed;
+        let q = self.pm(d, 9000.0, 31.0);
+        let wp = [fbm(self.pm(d, 2600.0, 57.0), sd + 41, 3) - 0.5, fbm(self.pm(d, 2600.0, 77.0), sd + 42, 3) - 0.5,
+                  fbm(self.pm(d, 2600.0, 97.0), sd + 43, 3) - 0.5];
+        fbm([q[0] + wp[0] * 1.6, q[1] + wp[1] * 1.6, q[2] + wp[2] * 1.6], sd + 40, 2) - 0.5
+    }
+
     /// 川：曲がりくねった線（ゆがめたノイズの等高線）に沿って、地形を削って水を入れる。(削る深さ, 川の水面) 。
     /// 水面は削る前の地面の 1 m 下なので、川は土地の低い方へ下っていく。海の近く・高い山・名所の中には作らない
     fn river(&self, e: &Earth, d: [f64; 3], h: f64) -> (f64, f64) {
         if e.rivers <= 0.0 {
             return (0.0, -1e9);
         }
-        let sd = self.seed;
         let mask = smoothstep(e.sea + 0.5, e.sea + 4.0, h) * smoothstep(800.0, 450.0, h);
         if mask <= 0.0 {
             return (0.0, -1e9);
@@ -660,11 +669,7 @@ impl Shape {
         if mask <= 0.0 {
             return (0.0, -1e9);
         }
-        let q = self.pm(d, 9000.0, 31.0);
-        let wp = [fbm(self.pm(d, 2600.0, 57.0), sd + 41, 3) - 0.5, fbm(self.pm(d, 2600.0, 77.0), sd + 42, 3) - 0.5,
-                  fbm(self.pm(d, 2600.0, 97.0), sd + 43, 3) - 0.5];
-        let v = fbm([q[0] + wp[0] * 1.6, q[1] + wp[1] * 1.6, q[2] + wp[2] * 1.6], sd + 40, 2);
-        let a = (v - 0.5).abs();
+        let a = self.river_side(d).abs();
         let width = RIVER_W * e.rivers;
         if a > width * 3.0 {
             return (0.0, -1e9);

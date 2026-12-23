@@ -5,6 +5,10 @@
 
 use std::collections::HashSet;
 
+use crate::util::v3::V3;
+
+use super::np;
+
 pub const VMAX: f64 = 33.0;
 pub const ACC: f64 = 0.7;
 pub const DWELL_MID: f64 = 20.0;
@@ -12,52 +16,92 @@ pub const DWELL_END: f64 = 30.0;
 pub const TRAIN_EVERY: f64 = 9000.0;
 pub const CARS: i64 = 3;
 
-/// d m を止まった所から止まった所まで走る走り方
-#[derive(Clone, Copy, Debug)]
+/// カーブで許す横の加速度（m/s²）。実際の鉄道と同じくらい
+pub const LATERAL: f64 = 1.0;
+/// 走り方の表の刻み（m）
+const DS: f64 = 10.0;
+
+/// 半径 r m のカーブを走ってよい速さ
+pub fn curve_speed(r: f64) -> f64 {
+    (LATERAL * r).sqrt().min(VMAX)
+}
+
+/// 線路の所ごとの速さの上限：(始まりからの長さ m, m/s)。長さの順。無い所は VMAX
+pub type Limits = [(f64, f64)];
+
+/// 線は 24 m おきの点なので、測る所によって半径が 1 割ほど変わる。その分の余裕
+const MARGIN: f64 = 0.92;
+
+/// 線 u（向き）・p（高さも含む点）の、カーブでの速さの上限。編成の長さの分だけ前後に広げる。
+/// 位置は電車と同じ、p に沿った長さ（u の長さとは、高さと坂の分だけ違い、長い線では数百 m ずれる）
+pub fn limits(u: &[V3], p: &[V3], r: f64) -> Vec<(f64, f64)> {
+    let (su, sp) = (np::cumarc(u, r), np::cumlen(p));
+    let mut q = np::radii(u, r, 36.0);
+    for x in &mut q {
+        let i = np::ss_right(&su, x.0).clamp(1, su.len() - 1);
+        x.0 = sp[i - 1] + (sp[i] - sp[i - 1]) * (x.0 - su[i - 1]) / (su[i] - su[i - 1]).max(1e-9);
+    }
+    let half = ((CARS as f64 * 10.0 + 6.0) / 10.0).ceil() as usize;
+    (0..q.len()).map(|i| {
+        let m = q[i.saturating_sub(half)..(i + half + 1).min(q.len())].iter().map(|x| x.1).fold(f64::MAX, f64::min);
+        (q[i].0, MARGIN * curve_speed(m))
+    }).collect()
+}
+
+/// 止まった所から止まった所までの走り方。カーブの手前で減速し、抜けてから加速する
+#[derive(Clone, Debug)]
 pub enum Run {
-    Move { d: f64, t_acc: f64, t_run: f64, vpk: f64 },
+    /// (秒, 進んだ m, 速さ) の並び。間は同じ加速度
+    Move(Vec<(f64, f64, f64)>),
     /// 折り返し：その場で向きを変える
     Turn { d: f64 },
 }
 
 impl Run {
-    pub fn new(d: f64) -> Run {
-        let d_acc = VMAX * VMAX / (2.0 * ACC);
-        if d < 2.0 * d_acc {
-            let t_acc = (d / ACC).sqrt();
-            Run::Move { d, t_acc, t_run: 2.0 * t_acc, vpk: ACC * t_acc }
-        } else {
-            let t_acc = VMAX / ACC;
-            Run::Move { d, t_acc, t_run: 2.0 * t_acc + (d - 2.0 * d_acc) / VMAX, vpk: VMAX }
+    /// 線路の a m から b m へ（b が小さければ逆向き）
+    pub fn new(a: f64, b: f64, lim: &Limits) -> Run {
+        let d = (b - a).abs();
+        let n = (d / DS).ceil().max(2.0) as usize;
+        let h = d / n as f64;
+        let top = |x: f64| -> f64 {
+            let s = a + (b - a).signum() * x;
+            let i = lim.partition_point(|q| q.0 < s - h);
+            lim[i..].iter().take_while(|q| q.0 <= s + h).map(|q| q.1).fold(VMAX, f64::min)
+        };
+        let mut v: Vec<f64> = (0..=n).map(|k| if k == 0 || k == n { 0.0 } else { top(k as f64 * h) }).collect();
+        for k in 1..=n {
+            v[k] = v[k].min((v[k - 1] * v[k - 1] + 2.0 * ACC * h).sqrt());
         }
+        for k in (0..n).rev() {
+            v[k] = v[k].min((v[k + 1] * v[k + 1] + 2.0 * ACC * h).sqrt());
+        }
+        let mut t = 0.0;
+        let mut out = vec![(0.0, 0.0, 0.0)];
+        for k in 1..=n {
+            t += 2.0 * h / (v[k - 1] + v[k]).max(1e-6);
+            out.push((t, k as f64 * h, v[k]));
+        }
+        Run::Move(out)
     }
     pub fn time(&self) -> f64 {
         match self {
-            Run::Move { t_run, .. } => *t_run,
+            Run::Move(q) => q[q.len() - 1].0,
             Run::Turn { .. } => 0.0,
         }
     }
     /// tt 秒後の (進んだ m, 速さ)
     pub fn at(&self, tt: f64) -> (f64, f64) {
-        match *self {
+        match self {
             Run::Turn { d } => (d.abs(), 0.0),
-            Run::Move { d, t_acc, t_run, vpk } => {
-                if tt < t_acc {
-                    (0.5 * ACC * tt * tt, ACC * tt)
-                } else if tt > t_run - t_acc {
-                    let r = t_run - tt;
-                    (d - 0.5 * ACC * r * r, ACC * r)
-                } else {
-                    (0.5 * ACC * t_acc * t_acc + vpk * (tt - t_acc), vpk)
-                }
+            Run::Move(q) => {
+                let i = q.partition_point(|x| x.0 <= tt).clamp(1, q.len() - 1);
+                let (a, b) = (q[i - 1], q[i]);
+                let w = (tt - a.0).clamp(0.0, b.0 - a.0);
+                let acc = (b.2 - a.2) / (b.0 - a.0).max(1e-9);
+                (a.1 + a.2 * w + 0.5 * acc * w * w, a.2 + acc * w)
             }
         }
     }
-}
-
-/// d m を走る時間
-pub fn run_time(d: f64) -> f64 {
-    Run::new(d).time()
 }
 
 #[derive(Clone, Debug)]
@@ -96,7 +140,7 @@ pub struct Timeline {
 }
 
 impl Timeline {
-    pub fn new(stops: Vec<f64>, same: &[usize]) -> Timeline {
+    pub fn new(stops: Vec<f64>, same: &[usize], lim: &Limits) -> Timeline {
         let same: HashSet<usize> = same.iter().cloned().collect();
         let k = stops.len() - 1;
         let mut ev = vec![];
@@ -109,7 +153,7 @@ impl Timeline {
             ev.push(Ev::Dwell { t, dur: dwell, i, d });
             t += dwell;
             let j = (i as i64 + d) as usize;
-            let f = if same.contains(&i.min(j)) { Run::Turn { d: stops[j] - stops[i] } } else { Run::new((stops[j] - stops[i]).abs()) };
+            let f = if same.contains(&i.min(j)) { Run::Turn { d: stops[j] - stops[i] } } else { Run::new(stops[i], stops[j], lim) };
             let tr = f.time();
             ev.push(Ev::Run { t, dur: tr, i, d, j, f });
             t += tr;
@@ -128,9 +172,10 @@ impl Timeline {
                 break;
             }
         }
-        match *e {
-            Ev::Dwell { i, d, .. } => State { s: self.stops[i], v: 0.0, dir: d, at: Some(i), next: i as i64 + d },
+        match e {
+            &Ev::Dwell { i, d, .. } => State { s: self.stops[i], v: 0.0, dir: d, at: Some(i), next: i as i64 + d },
             Ev::Run { t: t0, i, d, j, f, .. } => {
+                let (t0, i, d, j) = (*t0, *i, *d, *j);
                 let (x, v) = f.at(tt - t0);
                 State { s: self.stops[i] + d as f64 * x, v: d as f64 * v, dir: d, at: None, next: j as i64 }
             }

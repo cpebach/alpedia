@@ -12,6 +12,7 @@ pub mod cute_motions;
 pub mod earth;
 pub mod lunaport;
 pub mod megalopolis;
+pub mod region;
 pub mod scenario_blocks;
 pub mod scene_view;
 pub mod skinmodel;

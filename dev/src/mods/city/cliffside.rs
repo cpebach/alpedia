@@ -659,6 +659,9 @@ pub fn generate(cities: &[City], pl: &Planet, pi: usize, seed: &str, g: &mut Gen
         if out.len() >= MAX_TOWNS {
             break;
         }
+        if g.in_mega(site.d, pl.radius) {
+            continue;
+        }
         let mut srng = rng_of(&format!("cliff|{seed}|{n}"));
         let mut c = City::new(&format!("{}{}-c{}", pl.id, pi, n), "", "surface", pi);
         if !build(&mut c, pl, site, &mut srng) {

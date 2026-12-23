@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::hooks::{Addon, Collider, Hit, MapPlace, Owner, Push};
 use crate::core::world::World;
+use crate::mods::region::chronicle;
 use crate::util::v3::{self, V3};
 use crate::util::val::json;
 use crate::util::{Val, ValExt};
@@ -230,6 +231,10 @@ impl Addon for CityAddon {
         let n = c.npcs.iter().filter(|x| x.role == "trader").count();
         if n > 0 {
             lines.push(format!("商人 {n} 人"));
+        }
+        if c.kind != "wreck" {
+            let links = world.addon_ref::<crate::mods::megalopolis::MegaAddon>("megalopolis").map_or(Default::default(), |m| m.links(&format!("t:{}", c.id)));
+            lines.extend(chronicle::lines(&chronicle::of(&c.id, if c.stype.is_empty() { &c.kind } else { &c.stype }, c.origin, &links)));
         }
         Some(lines)
     }

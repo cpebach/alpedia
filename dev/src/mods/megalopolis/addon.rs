@@ -20,6 +20,7 @@ use crate::script::runner::{display_payload, Face};
 use crate::util::v3::{self, M3, V3};
 use crate::util::Val;
 
+use crate::mods::region::{self, chronicle};
 use super::build;
 use super::district;
 use super::np;
@@ -30,6 +31,8 @@ use super::transit;
 
 pub const NEAR_B: f64 = 320.0;
 pub const FAR_B: f64 = 450.0;
+/// まとめた戸建て・町家は数が多いので、近くだけ
+pub const NEAR_H: f64 = 200.0;
 pub const NEAR_T: f64 = 520.0;
 pub const FAR_T: f64 = 680.0;
 pub const NEAR_C: f64 = 450.0;
@@ -57,6 +60,9 @@ pub const FAR_F: f64 = 1800.0;
 pub const FERRY_VMAX: f64 = 14.0;
 pub const FERRY_ACC: f64 = 0.25;
 pub const FERRY_DWELL: f64 = 45.0;
+/// 電車が踏切にかかる何秒前に遮断機を下ろすか・通ってから何秒で上げるか
+pub const GATE_BEFORE: f64 = 16.0;
+pub const GATE_AFTER: f64 = 2.0;
 pub const FERRY_STOP: f64 = 1.0;
 
 /// 線路の長さ length の端と端（stop）の間を行き来する物の (真ん中の s, 速さ)
@@ -106,7 +112,7 @@ pub enum ObjKind {
     /// 建物（plan.buildings の番号）
     Building(usize),
     /// 線路の区間
-    Segment { line: usize, i: usize, pier: f64, seg: &'static str, portal: (bool, bool), shelf: Option<(i64, f64, f64)>, lay: build::Lay },
+    Segment { line: usize, i: usize, pier: f64, seg: &'static str, portal: (bool, bool), shelf: Option<(i64, f64, f64)>, lay: build::Lay, fill: Vec<(i64, i64)> },
     /// 駅
     Station { p: V3, u: V3, t: V3, line: usize, si: usize, shape: build::StationShape },
     /// 終点の分岐器（A-57）：路線・端（0 始まり・1 終わり）・区間
@@ -115,6 +121,12 @@ pub enum ObjKind {
     Stair { base: V3, u: V3, out: V3, run: f64, legs: Vec<(i64, i64)>, name: String },
     /// 港の桟橋（plan.ports の番号）
     Port(usize),
+    /// 街道の橋（plan.roads の番号・橋の番号・区切りの番号）
+    RoadBridge { road: usize, br: usize, i: usize },
+    /// 踏切の坂（plan.roads の番号・踏切の番号・坂の番号・区切りの番号）
+    Ramp { road: usize, x: usize, k: usize, i: usize },
+    /// 踏切の遮断機
+    Gate { road: usize, x: usize, k: usize },
 }
 
 #[derive(Clone, Debug)]
@@ -178,6 +190,11 @@ pub struct MegaAddon {
     map_routes: Option<Vec<MapRoute>>,
 }
 
+/// 建物をブロックで置く距離（m）
+pub fn near_b(b: &P::Building) -> f64 {
+    if b.houses.is_empty() { NEAR_B + b.h * 0.3 } else { NEAR_H }
+}
+
 fn pc_of(world: &World, pi: usize) -> V3 {
     world.planets[pi].center
 }
@@ -204,10 +221,13 @@ impl MegaAddon {
         let mut objs = vec![];
         for (k, b) in plan.buildings.iter().enumerate() {
             let p = v3::add(pc, v3::scl(b.dir, b.g + b.h / 2.0));
-            objs.push(Obj { id: b.id.clone(), kind: ObjKind::Building(k), near: NEAR_B + b.h * 0.3, far: FAR_B + b.h * 0.3, p, skip: false });
+            objs.push(Obj { id: b.id.clone(), kind: ObjKind::Building(k), near: near_b(b), far: near_b(b) + FAR_B - NEAR_B, p, skip: false });
         }
         for (li, ln) in plan.lines.iter().enumerate() {
             let (pm, u, g) = (&ln.p, &ln.u, &ln.ground);
+            let sl = np::cumlen(pm);
+            // 踏切の板の範囲（線路の始まりからの長さ）
+            let plates: Vec<(f64, f64)> = plan.roads.iter().flat_map(|r| r.cross.iter()).filter(|c| c.line == li).map(|c| (c.s - c.fill, c.s + c.fill)).collect();
             let ks = &ln.kinds;
             let lay_of = |i: usize| -> build::Lay {
                 if ln.single {
@@ -246,7 +266,9 @@ impl MegaAddon {
                     let wall = (gs[0].max(gs[1]) - rr) * f_ + build::RAIL_TOP;
                     shelf = Some((down, drop, wall));
                 }
-                objs.push(Obj { id: format!("ms-{}-{i}", ln.id), kind: ObjKind::Segment { line: li, i, pier, seg: k, portal, shelf, lay },
+                let fill = plates.iter().filter(|f| f.0 < sl[i + 1] && f.1 > sl[i])
+                    .map(|f| (((f.0 - sl[i]) / build::SEG_S).round() as i64, ((f.1 - sl[i]) / build::SEG_S).round() as i64)).collect();
+                objs.push(Obj { id: format!("ms-{}-{i}", ln.id), kind: ObjKind::Segment { line: li, i, pier, seg: k, portal, shelf, lay, fill },
                                 near: NEAR_T, far: FAR_T, p: v3::add(pc, pm[i]), skip: false });
             }
             let s = np::cumlen(pm);
@@ -274,6 +296,27 @@ impl MegaAddon {
             let (_, w) = P::ground1(pl, po.d);
             let p = v3::add(pc, v3::scl(po.d, w));
             objs.push(Obj { id: format!("mp-{}", po.id), kind: ObjKind::Port(k), near: NEAR_P, far: FAR_P, p, skip: false });
+        }
+        for (ri, rd) in plan.roads.iter().enumerate() {
+            for (bi, b) in rd.bridges.iter().enumerate() {
+                for i in 0..b.p.len() - 1 {
+                    objs.push(Obj { id: format!("mrb-{}-{bi}-{i}", rd.id), kind: ObjKind::RoadBridge { road: ri, br: bi, i }, near: NEAR_T, far: FAR_T,
+                                    p: v3::add(pc, b.p[i]), skip: false });
+                }
+            }
+        }
+        for (ri, rd) in plan.roads.iter().enumerate() {
+            for (xi, c) in rd.cross.iter().enumerate() {
+                let p = v3::add(pc, c.p);
+                for (k, b) in c.ramps.iter().enumerate() {
+                    for i in 0..b.p.len() - 1 {
+                        objs.push(Obj { id: format!("mrx-{}-{xi}-{k}-{i}", rd.id), kind: ObjKind::Ramp { road: ri, x: xi, k, i }, near: NEAR_T, far: FAR_T, p, skip: false });
+                    }
+                }
+                for k in 0..c.gates.len() {
+                    objs.push(Obj { id: format!("mrg-{}-{xi}-{k}", rd.id), kind: ObjKind::Gate { road: ri, x: xi, k }, near: NEAR_T, far: FAR_T, p, skip: false });
+                }
+            }
         }
         self.by_id = objs.iter().enumerate().map(|(k, o)| (o.id.clone(), k)).collect();
         self.objs = objs;
@@ -401,11 +444,14 @@ impl MegaAddon {
                 let (v, org, rot, s, name) = build::realize(b, site, pl)?;
                 mk(&v, org, &rot, s, &format!("{}の{}", site.name, name))
             }
-            ObjKind::Segment { line, i, pier, seg, portal, shelf, lay } => {
+            ObjKind::Segment { line, i, pier, seg, portal, shelf, lay, fill } => {
                 let ln = &plan.lines[*line];
                 let (p0, p1) = (v3::add(pc, ln.p[*i]), v3::add(pc, ln.p[*i + 1]));
                 let (org, rot, n) = build::segment_place(p0, p1, ln.u[*i], lay.width());
-                let v = build::segment(n, *pier, "rock", seg, *portal, *shelf, *lay);
+                let mut v = build::segment(n, *pier, "rock", seg, *portal, *shelf, *lay);
+                if !fill.is_empty() {
+                    build::crossing_fill(&mut v, n, *lay, fill);
+                }
                 let v = buildkit::anchored(&v, 4);
                 mk(&v, org, &rot, build::SEG_S, &format!("{}の線路", ln.name))
             }
@@ -429,6 +475,29 @@ impl MegaAddon {
                 let (org, rot) = build::stair_place(v3::add(pc, *base), *u, *out);
                 let v = buildkit::anchored(&build::stair(*run, legs), 2);
                 mk(&v, org, &rot, build::STAIR_S, &format!("{name}駅の階段"))
+            }
+            ObjKind::RoadBridge { road, br, i } => {
+                let rd = &plan.roads[*road];
+                let b = &rd.bridges[*br];
+                let (org, rot, n) = build::road_bridge_place(v3::add(pc, b.p[*i]), v3::add(pc, b.p[*i + 1]), v3::unit(b.p[*i]), rd.half);
+                let pier = if *i > 0 { b.drop[*i] } else { 0.0 };
+                let v = buildkit::anchored(&build::road_bridge(n, rd.half, pier, rd.half < region::road::HALF.0, true), 3);
+                mk(&v, org, &rot, build::SEG_S, if rd.id.starts_with('H') { "高速道路の高架" } else { "街道の橋" })
+            }
+            ObjKind::Ramp { road, x, k, i } => {
+                let rd = &plan.roads[*road];
+                let b = &rd.cross[*x].ramps[*k];
+                let (org, rot, n) = build::road_bridge_place(v3::add(pc, b.p[*i]), v3::add(pc, b.p[*i + 1]), v3::unit(b.p[*i]), rd.half);
+                let v = buildkit::anchored(&build::road_bridge(n, rd.half, b.drop[*i], false, b.drop[*i].max(b.drop[*i + 1]) > 1.5), 3);
+                mk(&v, org, &rot, build::SEG_S, "踏切の坂")
+            }
+            ObjKind::Gate { road, x, k } => {
+                let rd = &plan.roads[*road];
+                let c = &rd.cross[*x];
+                let (foot, across, depth) = c.gates[*k];
+                let (org, rot) = build::gate_place(v3::add(pc, foot), v3::unit(foot), across);
+                let v = build::gate(2.0 * rd.half + 1.0, depth, self.gate_closed(c, world.time));
+                mk(&v, org, &rot, build::GATE_S, "踏切の遮断機")
             }
             ObjKind::Port(k) => {
                 let po = &plan.ports[*k];
@@ -631,6 +700,55 @@ impl MegaAddon {
         build::switch_angle(n_len, side * P::TRACK_GAP)
     }
 
+    /// 踏切を閉めるか：少し前から少し後までに、電車が踏切にかかる
+    pub fn gate_closed(&self, c: &region::cross::Crossing, t: f64) -> bool {
+        let Some(rt) = self.route_tracks.get(c.line) else { return false };
+        let half = 0.5 * CARS as f64 * (build::CAR_LEN + build::CAR_GAP) + c.fill;
+        self.trains.iter().filter(|x| x.0 == c.line).any(|&(_, off)| {
+            let s: Vec<f64> = [-GATE_AFTER, 0.0, 0.5 * GATE_BEFORE, GATE_BEFORE].iter().map(|dt| rt.tl.state(t + off + dt).s).collect();
+            let (a, b) = (s.iter().cloned().fold(f64::MAX, f64::min), s.iter().cloned().fold(f64::MIN, f64::max));
+            c.s > a - half && c.s < b + half
+        })
+    }
+
+    /// 置いてある遮断機を、時刻表に合わせて動かす
+    fn gates(&mut self, world: &mut World) {
+        let Some(plan) = self.plan.as_ref() else { return };
+        let mut set = vec![];
+        for cid in self.made.keys().filter(|k| k.starts_with("mrg-")) {
+            let Some(&oi) = self.by_id.get(cid) else { continue };
+            if let ObjKind::Gate { road, x, .. } = self.objs[oi].kind {
+                set.push((cid.clone(), self.gate_closed(&plan.roads[road].cross[x], world.time)));
+            }
+        }
+        for (cid, closed) in set {
+            let Some(c) = world.constructs.get_mut(&cid) else { continue };
+            let ang = if closed { 0.0 } else { build::GATE_OPEN };
+            let mut moved = false;
+            for d in c.devs.iter_mut().flatten() {
+                match d.def.as_str() {
+                    "battery" => {
+                        d.state.insert("charge".into(), json!(1.0e7));
+                    }
+                    "light" => {
+                        d.state.insert("enabled".into(), json!(closed));
+                    }
+                    "hinge" => {
+                        let cur = d.state.get("angle_target").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        if (cur - ang).abs() > 0.01 {
+                            d.state.insert("angle_target".into(), json!(ang));
+                            moved = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if moved {
+                c.wake(true);
+            }
+        }
+    }
+
     /// 置いてある分岐器を、時刻表に合わせて切り替える（電池も満たす）
     fn switches(&mut self, world: &mut World, dt: f64) {
         self.swt += dt;
@@ -638,6 +756,7 @@ impl MegaAddon {
             return;
         }
         self.swt = 0.0;
+        self.gates(world);
         let ids: Vec<(String, usize, usize, usize)> = self.objs.iter().filter_map(|o| match o.kind {
             ObjKind::Switch { line, end, i } if world.constructs.contains_key(&o.id) => Some((o.id.clone(), line, end, i)),
             _ => None,
@@ -882,6 +1001,19 @@ impl MegaAddon {
         }
     }
 
+    /// 点 node（"t:町の id"・大都市の id）に来ている線路・フェリー・幹線道路（年表のもと）
+    pub fn links(&self, node: &str) -> chronicle::Links {
+        let Some(plan) = &self.plan else { return Default::default() };
+        let site = plan.sites.iter().position(|s| s.id == node);
+        let port = format!("p:{}", node.trim_start_matches("t:"));
+        chronicle::Links {
+            rails: plan.lines.iter().filter(|l| l.stations.iter().any(|s| s.node == node)).map(|l| (l.id.to_string(), l.name.clone())).collect(),
+            ferries: plan.ferries.iter().filter(|f| f.a == port || f.b == port).map(|f| f.name.clone()).collect(),
+            bypass: plan.roads.iter().find(|x| x.id.strip_prefix('B') == Some(node)).map(|x| x.id.clone()),
+            highways: plan.highways.iter().filter(|h| site == Some(h.2) || site == Some(h.3)).map(|h| (plan.roads[h.0].id.clone(), h.1.clone())).collect(),
+        }
+    }
+
     fn node_place(node: &str) -> String {
         if let Some(rest) = node.strip_prefix("harbor:") {
             return format!("port:{rest}");
@@ -949,7 +1081,7 @@ impl Addon for MegaAddon {
             let lc: f64 = ln.p.windows(2).map(|w| v3::dist(w[0], w[1])).sum();
             let stops: Vec<f64> = ln.stations.iter().map(|s| s.s).collect();
             let same: Vec<usize> = ln.stations.iter().enumerate().filter(|(_, s)| s.reverse).map(|(k, _)| k).collect();
-            let tl = Timeline::new(stops, &same);
+            let tl = Timeline::new(stops, &same, &trains::limits(&ln.u, &ln.p, world.planets[pi].radius));
             // 単線は 1 編成（すれ違えないので）
             let n = if ln.single { 1 } else { trains::trains_for(lc) };
             for k in 0..n {
@@ -972,7 +1104,7 @@ impl Addon for MegaAddon {
         // 保存されていた建物・線路（手を加えていない物）：これからも出し入れする
         let ids: Vec<String> = world.constructs.keys().cloned().collect();
         for cid in ids {
-            if ["mb-", "ms-", "mst-", "mus-", "mp-"].iter().any(|p| cid.starts_with(p)) && !self.kept.contains(&cid) {
+            if ["mb-", "ms-", "mst-", "mus-", "mp-", "mrb-", "mrx-", "mrg-"].iter().any(|p| cid.starts_with(p)) && !self.kept.contains(&cid) {
                 if !self.by_id.contains_key(&cid) || cid.starts_with("mst-") || cid.starts_with("msw-") {
                     world.constructs.shift_remove(&cid);
                     continue;
@@ -985,6 +1117,7 @@ impl Addon for MegaAddon {
         let plan = self.plan.as_ref().unwrap();
         log::info!(target: "megalopolis", "大都市圏：{} か所・建物 {}・線 {}（街・村などへ {}）・港 {}・フェリー {}", plan.sites.len(), plan.buildings.len(),
                    plan.lines.len(), plan.lines.iter().filter(|l| l.town).count(), plan.ports.len(), plan.ferries.len());
+        log::info!(target: "megalopolis", "街道：{} 本・橋 {}・高速道路 {}", plan.roads.len(), plan.roads.iter().map(|r| r.bridges.len()).sum::<usize>(), plan.highways.len());
     }
 
     fn on_save(&mut self, world: &mut World) {
@@ -1079,11 +1212,14 @@ impl Addon for MegaAddon {
 
     fn map_detail(&mut self, _world: &World, place_id: &str) -> Option<Vec<String>> {
         let plan = self.plan.as_ref()?;
-        let mut lines = vec![];
+        let (mut lines, mut more) = (vec![], vec![]);
         if let Some(node) = place_id.strip_prefix("mega:") {
             let mut names: Vec<String> = plan.lines.iter().filter(|ln| ln.stations.iter().any(|st| st.node == node)).map(|ln| ln.name.clone()).collect();
             names.sort();
             names.dedup();
+            if let Some(s) = plan.sites.iter().find(|s| s.id == node) {
+                more = chronicle::lines(&chronicle::of_site(&s.id, s.kind, s.origin, &self.links(node), s.dock.is_some()));
+            }
             if !names.is_empty() {
                 let shown: Vec<&str> = names.iter().take(4).filter(|n| !n.is_empty()).map(|s| s.as_str()).collect();
                 lines.push(format!("駅のある路線：{}{}", shown.join("、"), if names.len() > 4 { "ほか" } else { "" }));
@@ -1096,6 +1232,7 @@ impl Addon for MegaAddon {
         } else {
             return None;
         }
+        lines.extend(more);
         Some(lines)
     }
 }

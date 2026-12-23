@@ -18,6 +18,7 @@ use alpedia::mods::city::CityAddon;
 use alpedia::mods::megalopolis::{build, pave, plan as P, trains, transit, MegaAddon};
 use alpedia::mods::megalopolis::addon::{self as A};
 use alpedia::mods::megalopolis::np;
+use alpedia::mods::region::streets::Zone;
 use alpedia::util::v3::{self, V3};
 use alpedia::util::Val;
 use serde_json::json;
@@ -64,7 +65,7 @@ fn plan_sites_lines_and_buildings() {
     let m = mega(&w);
     let plan = m.plan().expect("計画");
     for s in &plan.sites {
-        println!("{} {} {} {:?} R={} blocks={}", s.id, s.kind, s.name, s.d, s.r, s.blocks.len());
+        println!("{} {} {} {:?} R={} blocks={}", s.id, s.kind, s.name, s.d, s.r, s.town.as_ref().map_or(0, |t| t.blocks.len()));
     }
     println!("buildings {}", plan.buildings.len());
     for ln in &plan.lines {
@@ -93,7 +94,7 @@ fn plan_sites_lines_and_buildings() {
     // 線路のそばに建物は無い・高い塔がある
     let r = w.planets[0].radius;
     let lp: Vec<V3> = plan.lines.iter().flat_map(|ln| np::units(&ln.p)).collect();
-    let near = plan.buildings.iter().map(|b| lp.iter().map(|q| acos(v3::dot(b.dir, *q))).fold(f64::INFINITY, f64::min) * r).fold(f64::INFINITY, f64::min);
+    let near = plan.buildings.iter().filter(|b| b.houses.is_empty()).map(|b| lp.iter().map(|q| acos(v3::dot(b.dir, *q))).fold(f64::INFINITY, f64::min) * r).fold(f64::INFINITY, f64::min);
     assert!(near > P::CLEAR, "線路のそばに建物は無い（{near}）");
     assert!(plan.buildings.iter().map(|b| b.h).fold(0.0, f64::max) > 200.0, "高い塔");
     // 同じ惑星なら毎回同じ
@@ -187,21 +188,30 @@ fn lines_follow_terrain_and_paving() {
         (a.cos() * (t.r + 600.0), a.sin() * (t.r + 600.0))
     }).collect();
     let dist_l = |q: V3| lp.iter().map(|p| acos(v3::dot(*p, q))).fold(f64::INFINITY, f64::min);
-    // 線路から離れた区画（区画の真ん中と、その横の道）
-    let lot = t.blocks.iter().filter(|b| b.kind == "lot").find(|b| {
-        dist_l(P::along(t.d, &t.f, b.x, b.z, pl.radius)) * pl.radius > 40.0 && dist_l(P::along(t.d, &t.f, b.x + 35.0, b.z, pl.radius)) * pl.radius > 40.0
-    }).expect("線路から離れた区画");
+    // 線路から離れた中層の敷地（建物の真ん中）と、面した通りの真ん中
+    let town = t.town.as_ref().unwrap();
+    let away = |q: [f64; 2]| dist_l(P::along(t.d, &t.f, q[0], q[1], pl.radius)) * pl.radius > 40.0 && !town.relief.wet(q);
+    let (lot, mid) = town.lots.iter().filter(|l| l.zone == Zone::Mid).filter_map(|l| {
+        let f = l.foot?;
+        let p = &town.streets[l.street as usize].p;
+        Some(([f.0, f.1], p[p.len() / 2]))
+    }).find(|(a, b)| away(*a) && away(*b)).expect("線路から離れた敷地");
     let (ox, oz) = *outs.iter().max_by(|a, b| {
         dist_l(P::along(t.d, &t.f, a.0, a.1, pl.radius)).partial_cmp(&dist_l(P::along(t.d, &t.f, b.0, b.1, pl.radius))).unwrap()
     }).unwrap();
-    let dirs = [P::along(t.d, &t.f, lot.x, lot.z, pl.radius), P::along(t.d, &t.f, lot.x + 35.0, lot.z, pl.radius), P::along(t.d, &t.f, ox, oz, pl.radius)];
+    let dirs = [P::along(t.d, &t.f, lot[0], lot[1], pl.radius), P::along(t.d, &t.f, mid[0], mid[1], pl.radius), P::along(t.d, &t.f, ox, oz, pl.radius)];
     let pv = shape.pave_at(&dirs);
     assert!(pv[0][0] > 0.4, "区画はコンクリート {:?}", pv[0]);
     assert!(pv[1][0] < 0.25, "道はアスファルト {:?}", pv[1]);
     assert_eq!(pv[2][3], 0.0, "街の外は塗らない");
     assert!(pv[0][3] > 0.99 && pv[1][3] > 0.99);
-    if let Some((s, park)) = plan.sites.iter().flat_map(|s| s.blocks.iter().map(move |b| (s, b))).find(|(_, b)| b.kind == "park") {
-        assert_eq!(shape.pave_at(&[P::along(s.d, &s.f, park.x, park.z, pl.radius)])[0][3], 0.0, "公園は草地のまま");
+    // ニューヨーク型の大きな公園の真ん中（線路・昔の小道から離れた街区）
+    let ny = plan.sites.iter().find(|s| s.kind == "newyork").unwrap();
+    let nt = ny.town.as_ref().unwrap();
+    let park = nt.blocks.iter().filter(|b| b.zone == alpedia::mods::region::streets::Zone::Park && b.poly.area() > 5000.0).map(|b| b.poly.center())
+        .find(|c| nt.streets.iter().all(|s| alpedia::mods::region::streets::line_dist(*c, &s.p) > 25.0) && dist_l(P::along(ny.d, &ny.f, c[0], c[1], pl.radius)) > 40.0);
+    if let Some(c) = park {
+        assert_eq!(shape.pave_at(&[P::along(ny.d, &ny.f, c[0], c[1], pl.radius)])[0][3], 0.0, "公園は草地のまま");
     }
     // 線路の横の道路（真ん中に近く、場所から離れた所）
     let ln = &plan.lines[0];
@@ -224,7 +234,7 @@ fn lines_follow_terrain_and_paving() {
 
 #[test]
 fn timeline_and_schedule() {
-    let tl = trains::Timeline::new(vec![70.0, 3000.0, 8000.0], &[]);
+    let tl = trains::Timeline::new(vec![70.0, 3000.0, 8000.0], &[], &[]);
     let ts: Vec<f64> = (0..tl.period as usize).map(|k| k as f64).collect();
     let ss: Vec<f64> = ts.iter().map(|t| tl.state(*t).s).collect();
     let mn = ss.iter().cloned().fold(f64::INFINITY, f64::min);
@@ -334,7 +344,7 @@ fn districts_with_city_mod() {
     assert_eq!(depts.len(), 2, "百貨店 2 つ");
     for n in mm.npcs.iter().filter(|n| matches!(n.role.as_str(), "dept" | "estate" | "trader")) {
         let b = by[n.inside.as_deref().expect("建物の中")];
-        assert!(matches!(b.style, "office" | "tower" | "apartment"), "既にある建物の中");
+        assert!(matches!(b.style, "office" | "tower" | "apartment" | "mixed" | "dept" | "store"), "既にある建物の中");
     }
     let (a, b2) = (by[depts[0].inside.as_deref().unwrap()], by[depts[1].inside.as_deref().unwrap()]);
     assert!((a.x - b2.x).hypot(a.z - b2.z) > 200.0, "都心と郊外に点在");
@@ -495,6 +505,10 @@ fn terminal_switch_turns_trains() {
         let li = plan.lines.iter().position(|l| !l.single && l.sw[0].is_some()).expect("分岐器のある複線");
         let ln = &plan.lines[li];
         assert!(plan.lines.iter().filter(|l| l.single).all(|l| l.sw == [None, None]), "単線に分岐器はない");
+        for l in plan.lines.iter().filter(|l| !l.single) {
+            let s = np::cumlen(&l.p);
+            assert!(l.sw.iter().flatten().all(|i| s[i + 2] - s[*i] < 34.0), "{} の分岐器が長すぎる", l.name);
+        }
         let rt = &m.route_tracks[li];
         let s = np::cumlen(&ln.p);
         let off = m.trains.iter().find(|t| t.0 == li).unwrap().1;
@@ -534,6 +548,7 @@ fn terminal_switch_turns_trains() {
             let side = rt.tr0.nearest(pc, c.center_of_mass()).2.min(rt.tr1.nearest(pc, c.center_of_mass()).2);
             if side > 3.0 {
                 far += 1;
+                println!("線路から離れた {k}：着いてから {:.0} 秒 {side:.2} m", w.time - t_dw);
             }
         }
         if !w.constructs.keys().any(|k| k.starts_with(&format!("mt-{li}-"))) {

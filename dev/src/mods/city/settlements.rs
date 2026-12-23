@@ -7,6 +7,7 @@
 //!   港：海辺（まわり 150 m に海、1 km の輪の 2 割以上が海。小さな湖・池は海ではない。A-48）の低い所／鉱山：山（高い・急）か硫黄の出る所／
 //!   畑：平らで温かく、ほどよく湿った所／村：住める所（寒すぎ・乾きすぎでない）／工業地帯：硫黄の出る所か大きな街のそば／住宅地：大きな街のそば
 
+use std::collections::HashSet;
 use std::f64::consts::PI;
 
 use crate::core::buildkit::{anchored, Kit, LightOpt, Side, Vox};
@@ -17,16 +18,20 @@ use crate::util::v3::{M3, V3};
 use super::cities::{base_name, fmax, fmin, name_of, region_of, GenCtx};
 use super::types::*;
 use super::util::*;
-use super::{blockify, citylife};
+use super::{blockify, cities, citylife};
+use crate::mods::region::chronicle::{self, Origin};
+use crate::mods::region::{Region, Role};
 
 /// 種類ごと：(種類, 名前の後ろ, 1 つの惑星での上限)
-pub const KINDS: [(&str, &str, usize); 6] = [("village", "村", 30), ("farm", "農場", 24), ("port", "港", 12), ("mine", "鉱山", 14),
+pub const KINDS: [(&str, &str, usize); 6] = [("village", "村", 60), ("farm", "農場", 24), ("port", "港", 12), ("mine", "鉱山", 14),
     ("industrial", "工業地帯", 10), ("residential", "住宅地", 16)];
 /// 集落どうしの間（m）
 pub const MIN_SEP: f64 = 700.0;
 const GROUND: V3 = [0.40, 0.36, 0.30];
 const ROAD: V3 = [0.30, 0.30, 0.32];
 const CROPS: [V3; 4] = [[0.42, 0.62, 0.22], [0.78, 0.68, 0.30], [0.30, 0.50, 0.20], [0.62, 0.55, 0.25]];
+/// 水路
+const CANAL: V3 = [0.22, 0.42, 0.55];
 const PIER_C: V3 = [0.45, 0.38, 0.30];
 
 fn kind_ix(k: &str) -> usize {
@@ -107,6 +112,26 @@ fn warehouse(_rng: &mut Rng) -> Built {
     (k.voxels(), 1.0, "倉庫", 12)
 }
 
+/// れんがの倉庫（昔の港）
+fn brick(_rng: &mut Rng) -> Built {
+    let mut k = Kit::new();
+    k.shell(-7.0, 0.0, -5.0, 7.0, 6.0, 5.0, "clay", Side::Mat("concrete".into()), Side::Mat("hull_dark".into()));
+    for x in (-5..6).step_by(2) {
+        k.paint("glass", f(x), 4.0, 5.0, f(x), 4.0, 5.0, None);
+        k.paint("glass", f(x), 4.0, -5.0, f(x), 4.0, -5.0, None);
+    }
+    k.door(-1.0, 1.0, 5.0, 1.0, 3.0, 5.0);
+    (k.voxels(), 1.0, "れんがの倉庫", 8)
+}
+
+/// 渡し場の跡の碑
+fn stone(_rng: &mut Rng) -> Built {
+    let mut k = Kit::new();
+    k.fill(-1.0, 0.0, -1.0, 1.0, 0.0, 1.0, "concrete");
+    k.fill(0.0, 1.0, 0.0, 0.0, 2.0, 0.0, "rock");
+    (k.voxels(), 1.0, "渡し場の碑", 1)
+}
+
 fn factory(_rng: &mut Rng) -> Built {
     let mut k = Kit::new();
     k.shell(-9.0, 0.0, -7.0, 9.0, 7.0, 7.0, "steel", Side::Mat("concrete".into()), Side::Mat("hull_dark".into()));
@@ -176,6 +201,8 @@ fn build_of(kind: &str, rng: &mut Rng) -> Built {
         "silo" => silo(rng),
         "apartment" => apartment(rng),
         "warehouse" => warehouse(rng),
+        "brick" => brick(rng),
+        "stone" => stone(rng),
         "factory" => factory(rng),
         "tanks" => tanks(rng),
         "crane" => crane(rng),
@@ -192,12 +219,102 @@ fn build_of(kind: &str, rng: &mut Rng) -> Built {
 type Items = Vec<(&'static str, f64, f64, f64)>;
 type Areas = Vec<(f64, f64, f64, f64, &'static str)>;
 
-/// [(建物の種類, x, z, 向き（ラジアン）)] と、畑・道の範囲 [(x, z, 半幅 x, 半幅 z, 種類)]。街の中心から m
-fn layout(stype: &str, rng: &mut Rng) -> (Items, Areas) {
+/// 村の形（docs/都市と交通の生成アルゴリズム.md の 7.3）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Form {
+    /// 地域の計画の無い惑星：円
+    Ring,
+    /// 街道の両側に 1 列ずつ（z が街道の向き）
+    Row,
+    /// 谷：等高線に沿う列（z が等高線の向き）。down：下り坂の向き
+    Terrace { down: V3 },
+    /// 岸に沿う密集（z が海の向き）
+    Shore,
+    /// 平地の畑の中に散らばる
+    Scatter,
+}
+
+/// 店の場所 (x, z, 向き)
+type Shop = (f64, f64, f64);
+
+/// 通りの両側の家（yaw = 0 が +z 向き。-x を向くのは +π/2、+x を向くのは -π/2）
+fn face_x(sign: f64) -> f64 {
+    -sign * PI / 2.0
+}
+
+/// [(建物の種類, x, z, 向き（ラジアン）)] と、畑・道の範囲 [(x, z, 半幅 x, 半幅 z, 種類)] と店の場所。街の中心から m
+/// down：谷の村で、+x が下り坂なら 1・上り坂なら -1
+fn layout(stype: &str, form: Form, down: f64, rng: &mut Rng) -> (Items, Areas, Shop) {
     let mut out: Items = vec![];
     let mut areas: Areas = vec![];
-    match stype {
-        "village" => {
+    let mut shop = (-6.0, -30.0, 0.0);
+    match (stype, form) {
+        ("village", Form::Row) => {
+            // 間口の狭い家が、街道に向いて並ぶ。ところどころ空き地と納屋
+            let gap = rng.integers(0, 14);
+            for side in [-1.0, 1.0] {
+                for k in 0..7 {
+                    let i = k + if side > 0.0 { 7 } else { 0 };
+                    let z = -39.0 + 13.0 * k as f64;
+                    if i == 2 {
+                        shop = (side * 9.5, z, face_x(-side));
+                    } else if i != gap {
+                        out.push(("house", side * rng.uniform(11.0, 12.5), z, face_x(-side)));
+                    }
+                }
+                areas.push((side * 34.0, side * 14.0, 12.0, 26.0, "field"));
+            }
+            areas.push((0.0, 0.0, 4.0, 46.0, "road"));
+        }
+        ("village", Form::Terrace { .. }) => {
+            // 等高線に沿う 3 段。どの家も下り坂を向き、段の前を細い道が通る
+            for (j, x) in [-24.0, 2.0, 28.0].into_iter().enumerate() {
+                for k in 0..6 {
+                    let z = -34.0 + 13.5 * k as f64 + rng.uniform(-1.0, 1.0);
+                    if (j, k) == (1, 1) {
+                        shop = (x * down, z, face_x(down));
+                    } else if rng.random() < 0.8 {
+                        out.push(("house", x * down, z, face_x(down)));
+                    }
+                }
+                areas.push(((x + 11.0) * down, 0.0, 2.0, 42.0, "road"));
+            }
+            areas.push((-44.0 * down, 0.0, 6.0, 30.0, "field"));
+        }
+        ("village", Form::Shore) => {
+            for (j, z) in [6.0, -8.0, -22.0].into_iter().enumerate() {
+                for k in 0..8 {
+                    let x = -38.0 + 10.8 * k as f64;
+                    if (j, k) == (1, 5) {
+                        shop = (x, z, 0.0);
+                    } else if rng.random() < 0.82 {
+                        out.push(("house", x + rng.uniform(-0.5, 0.5), z, 0.0));
+                    }
+                }
+            }
+            areas.push((0.0, 15.0, 44.0, 2.0, "road"));
+            areas.push((-20.0, 34.0, 2.0, 14.0, "pier"));
+        }
+        ("village", Form::Scatter) => {
+            // 家ごとに、まわりに自分の畑
+            let n = rng.integers(6, 10);
+            let mut at: Vec<(f64, f64)> = vec![(-6.0, -30.0)];
+            for _ in 0..200 {
+                if at.len() as i64 > n {
+                    break;
+                }
+                let (a, q) = (rng.uniform(0.0, 2.0 * PI), rng.uniform(16.0, 72.0));
+                let p = (a.cos() * q, a.sin() * q);
+                if at.iter().all(|o| (o.0 - p.0).hypot(o.1 - p.1) > 30.0) && p.0.abs() > 12.0 {
+                    let side = p.0.signum();
+                    out.push(("house", p.0, p.1, face_x(-side)));
+                    areas.push((p.0 + side * 16.0, p.1, 8.0, 12.0, "field"));
+                    at.push(p);
+                }
+            }
+            areas.push((0.0, 0.0, 3.0, 70.0, "road"));
+        }
+        ("village", Form::Ring) => {
             let n = rng.integers(5, 10);
             for i in 0..n {
                 let a = i as f64 / n as f64 * 2.0 * PI + rng.uniform(-0.2, 0.2);
@@ -207,30 +324,57 @@ fn layout(stype: &str, rng: &mut Rng) -> (Items, Areas) {
             areas.push((0.0, 0.0, 4.0, 45.0, "road"));
             areas.push((0.0, 0.0, 45.0, 4.0, "road"));
         }
-        "farm" => {
+        ("farm", _) => {
+            // 畑は、真ん中の道と、横切る水路で区切る
             out.extend([("barn", 0.0, 0.0, 0.0), ("silo", 14.0, -4.0, 0.0), ("house", -16.0, 4.0, 0.0)]);
-            for k in 0..rng.integers(2, 5) {
-                let fx = (k % 2) as f64 * 70.0 - 35.0 + rng.uniform(-5.0, 5.0);
+            let n = rng.integers(2, 5);
+            for k in 0..n {
+                let fx = (k % 2) as f64 * 72.0 - 36.0;
                 let fz = (k / 2) as f64 * 60.0 + 45.0;
-                areas.push((fx, fz, 30.0, 25.0, "field"));
+                areas.push((fx, fz, 30.0, 24.0, "field"));
+                if k >= 2 || n <= 2 {
+                    areas.push((fx, if k >= 2 { 75.0 } else { 73.0 }, 30.0, 2.0, "canal"));
+                }
+            }
+            areas.push((0.0, if n > 2 { 72.0 } else { 44.0 }, 2.0, if n > 2 { 58.0 } else { 30.0 }, "road"));
+            if form != Form::Ring {
+                out.push(("house", 78.0, 40.0, face_x(-1.0)));
+                if n > 2 {
+                    out.push(("house", -78.0, 92.0, face_x(1.0)));
+                }
             }
         }
-        "port" => {
+        ("port", Form::Shore) => {
+            // 奥の古い船だまり（2 本の細い桟橋と、家の密集・れんがの倉庫）と、まっすぐな新しい埠頭（クレーン・タンク）
+            for (j, z) in [16.0, 3.0].into_iter().enumerate() {
+                for k in 0..3 {
+                    if j + k > 0 {
+                        out.push(("house", -42.0 + 10.8 * k as f64, z, 0.0));
+                    }
+                }
+            }
+            out.extend([("brick", -36.0, -16.0, 0.0), ("crane", 20.0, 12.0, 0.0), ("tanks", 34.0, -12.0, 0.0), ("warehouse", 18.0, -22.0, 0.0)]);
+            areas.push((-40.0, 40.0, 2.0, 12.0, "pier"));
+            areas.push((-26.0, 40.0, 2.0, 12.0, "pier"));
+            areas.push((18.0, 30.0, 28.0, 6.0, "pier"));
+            areas.push((0.0, 0.0, 2.0, 24.0, "road"));
+        }
+        ("port", _) => {
             out.extend([("warehouse", -20.0, -18.0, 0.0), ("crane", 18.0, 12.0, 0.0), ("house", -30.0, 20.0, 0.3), ("house", -8.0, 28.0, -0.2),
                         ("tanks", 30.0, -20.0, 0.0)]);
             areas.push((0.0, 30.0, 40.0, 6.0, "pier"));
         }
-        "mine" => {
+        ("mine", _) => {
             out.push(("headframe", 0.0, 0.0, 0.0));
             let yaw = rng.uniform(0.0, 6.28);
             out.extend([("mine_entrance", 25.0, -10.0, yaw), ("house", -18.0, 12.0, 0.5), ("warehouse", -25.0, -20.0, 0.0)]);
             areas.push((0.0, 0.0, 30.0, 4.0, "road"));
         }
-        "industrial" => {
+        ("industrial", _) => {
             out.extend([("factory", 0.0, 0.0, 0.0), ("factory", 0.0, 30.0, 0.0), ("warehouse", 35.0, 10.0, 0.0), ("tanks", -32.0, 8.0, 0.0)]);
             areas.push((0.0, -20.0, 50.0, 4.0, "road"));
         }
-        "residential" => {
+        ("residential", _) => {
             for i in -1..2 {
                 for j in -1..2 {
                     if (i, j) != (0, 0) || rng.random() < 0.5 {
@@ -246,7 +390,7 @@ fn layout(stype: &str, rng: &mut Rng) -> (Items, Areas) {
         }
         _ => {}
     }
-    (out, areas)
+    (out, areas, shop)
 }
 
 fn half_of(kind: &str) -> f64 {
@@ -256,18 +400,47 @@ fn half_of(kind: &str) -> f64 {
         "factory" => 11.0,
         "crane" => 10.0,
         "headframe" => 10.0,
-        "tanks" => 8.0,
+        "tanks" | "brick" => 8.0,
+        "stone" => 1.5,
         _ => 6.0,
     }
 }
 
+/// 家のまわり・通り・畑の地面を塗る。塗った所には草木が生えない（通りや家の中から木が出ていた）
+fn paint(city: &City, planet: &Planet, d0: V3, fr: &M3, areas: &Areas) {
+    const CELL: f64 = 2.0;
+    const YARD: V3 = [0.44, 0.40, 0.30];
+    let mut rects: Vec<(f64, f64, f64, f64, u8)> = city.blocks.iter().filter_map(|b| match &b.kind {
+        BlockKind::Lazy { kind, x, z, .. } => { let h = half_of(kind) + 1.0; Some((*x, *z, h, h, 1)) }
+        _ => None,
+    }).collect();
+    rects.extend(areas.iter().filter(|a| a.4 != "pier").map(|a| (a.0, a.1, a.2, a.3, match a.4 { "road" => 2, "field" => 3, _ => 1 })));
+    let half = rects.iter().map(|q| (q.0.abs() + q.2).max(q.1.abs() + q.3)).fold(0.0, f64::max) + CELL;
+    let n = (2.0 * half / CELL).ceil() as usize;
+    let mut codes = vec![0u8; n * n];
+    for q in &rects {
+        let to = |v: f64| (((v + half) / CELL).round().max(0.0) as usize).min(n);
+        for i in to(q.0 - q.2)..to(q.0 + q.2) {
+            for k in to(q.1 - q.3)..to(q.1 + q.3) {
+                codes[i * n + k] = q.4;
+            }
+        }
+    }
+    let _ = planet.shape_arc().set_pave_grid(&format!("town:{}", city.id), d0, fr[0], fr[2], -half, -half, CELL, n, n, codes, vec![YARD, ROAD, GROUND]);
+}
+
 /// 集落を組み立てる：建物（city.blocks）・畑と道と桟橋（箱）・店（村・港・鉱山・工業地帯）。city.x は地表の真ん中
-pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &str) {
+/// face：前（+Z）の向き（港は海・ほかは街道の向き。無ければ乱数）。through：村を通り抜ける街道の向き（z が街道でない形のとき）
+#[allow(clippy::too_many_arguments)]
+pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &str, face: Option<V3>, form: Form, through: Option<V3>, ferry: bool) {
     let pc = planet.center;
     let f0 = frame(d0, None);
     let ang = rng.uniform(0.0, PI);
     let (ca, sa) = (ang.cos(), ang.sin());
-    let fr: M3 = [add(scl(f0[0], ca), scl(f0[2], sa)), f0[1], add(scl(f0[0], -sa), scl(f0[2], ca))];
+    let fr: M3 = match face {
+        Some(a) => frame(d0, Some(a)),
+        None => [add(scl(f0[0], ca), scl(f0[2], sa)), f0[1], add(scl(f0[0], -sa), scl(f0[2], ca))],
+    };
     let (gr, _) = ground(planet, &[d0]);
     city.x = madd(pc, d0, gr[0]);
     city.r = crate::util::v3::eye();
@@ -283,7 +456,19 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
         (madd(pc, d, r[0]), d, w[0] - r[0])
     };
 
-    let (items, areas) = layout(stype, rng);
+    let down = match form {
+        Form::Terrace { down } if dot(down, fr[0]) < 0.0 => -1.0,
+        _ => 1.0,
+    };
+    let (mut items, areas, shop) = layout(stype, form, down, rng);
+    // 通り抜ける街道 (x, z) の向き。その上の家はやめる
+    let through = through.map(|t| { let (x, z) = (dot(t, fr[0]), dot(t, fr[2])); let l = x.hypot(z).max(1e-9); (x / l, z / l) });
+    if let Some((x, z)) = through {
+        items.retain(|i| (i.1 * z - i.2 * x).abs() > half_of(i.0) + 2.0 || i.1.hypot(i.2) > 60.0);
+    }
+    if ferry {
+        items.push(("stone", 6.0, 6.5, 0.0));
+    }
     // 建物：形（ボクセル）は近くに来たときに作る（realize）。ここでは置き場所だけ
     for (kind, x, z, yaw) in items {
         let half = half_of(kind);
@@ -295,6 +480,7 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
             radius: half * 1.5 + 12.0,
         });
     }
+    paint(city, planet, d0, &fr, &areas);
     // 畑・道・桟橋：4〜6 m の小さな箱を地面に沿って並べる（地面の高さはまとめて調べる）
     let mut tiles: Vec<(f64, f64, f64, &str, V3)> = vec![];
     for (ax, az, hx, hz, kind) in areas {
@@ -307,6 +493,11 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
                 let k = 0.9 + 0.2 * ((i + j) % 2) as f64;
                 tiles.push((ax - hx + (i as f64 + 0.5) * tile, az - hz + (j as f64 + 0.5) * tile, tile, kind, scl(col0, k)));
             }
+        }
+    }
+    if let Some((x, z)) = through {
+        for k in -11..=11 {
+            tiles.push((x * 4.0 * k as f64, z * 4.0 * k as f64, 4.0, "road", ROAD));
         }
     }
     if !tiles.is_empty() {
@@ -322,7 +513,9 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
                     city.add(sub(madd(p, d, wet + 0.6), cx), tf, [tile / 2.0, 0.25, tile / 2.0], PIER_C, None, true, -1, "walk");
                 }
             } else if wet <= 0.0 {
-                if *kind == "field" {
+                if *kind == "canal" {
+                    city.add(sub(madd(p, d, 0.03), cx), tf, [tile / 2.0, 0.1, tile / 2.0 * 0.6], CANAL, None, false, -1, "ground");
+                } else if *kind == "field" {
                     city.add(sub(madd(p, d, 0.06), cx), tf, [tile / 2.0, 0.12, tile / 2.0 * 0.8], *col, None, false, -1, "ground");
                 } else {
                     city.add(sub(madd(p, d, 0.05), cx), tf, [tile / 2.0, 0.08, tile / 2.0], ROAD, None, false, -1, "ground");
@@ -332,9 +525,11 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
     }
     // 店（商人）
     if matches!(stype, "village" | "port" | "mine" | "industrial") {
-        let (p, up, wet) = at(-6.0, -30.0);
+        let (p, up, wet) = at(shop.0, shop.1);
         if wet <= 0.0 {
-            let tf = frame(up, Some(fr[2]));
+            // yaw = 0 が +z。家と同じ向きの決まり
+            let (sn, cs) = shop.2.sin_cos();
+            let tf = frame(up, Some(sub(scl(fr[2], cs), scl(fr[0], sn))));
             citylife::build_shop(city, rng, sub(p, cx), tf, 7.0, 6.0, 0, "trader", true);
         }
     }
@@ -510,8 +705,82 @@ pub fn classify(pl: &Planet, d: V3, h: f64, relief: f64, wet_mid: f64, t: f64, m
     None
 }
 
-/// 惑星 pl の集落（City のリスト）
-pub fn generate(cities: &[City], pl: &Planet, pi: usize, seed: &str, g: &mut GenCtx) -> Vec<City> {
+/// 岸の向き：まわりの輪で海のある方の平均（海が無ければ None）
+fn sea_dir(pl: &Planet, d: V3) -> Option<V3> {
+    let f = frame(d, None);
+    let mut dirs = vec![];
+    let mut pts = vec![];
+    for rr in [60.0, 150.0] {
+        for a in ring_angles(16) {
+            let t = add(scl(f[0], a.cos()), scl(f[2], a.sin()));
+            dirs.push(t);
+            pts.push(unit(madd(d, t, rr / pl.radius)));
+        }
+    }
+    let (g, w) = ground(pl, &pts);
+    let s = (0..pts.len()).filter(|&k| w[k] > g[k] + 0.2).fold([0.0; 3], |s, k| add(s, dirs[k]));
+    if crate::util::v3::norm(s) > 1e-6 { Some(unit(s)) } else { None }
+}
+
+/// 地域の計画の集落の 1 つ：(集落の番号, 細かく選び直した場所, 種類の候補（先の物から）)
+fn regional(pl: &Planet, rg: &Region, taken: &HashSet<usize>, g: &GenCtx) -> Vec<(usize, V3, Vec<&'static str>)> {
+    let mut order: Vec<usize> = rg.ranked();
+    order.extend((0..rg.hamlets.len()).filter(|&k| rg.hamlets[k].role == Role::Mine));
+    let mut out = vec![];
+    let n_live = order.iter().filter(|&&k| rg.hamlets[k].role != Role::Mine && !taken.contains(&k)).count();
+    let mut nth = 0;
+    // 集落が 2 つだけの小さな島：港町は 1 つ（もう 1 つは奥の村）
+    let lab = rg.field.grid.land_labels();
+    let mut isle_port: HashSet<i64> = HashSet::new();
+    for k in order {
+        let h = &rg.hamlets[k];
+        if taken.contains(&k) || g.in_mega(h.d, pl.radius) {
+            continue;
+        }
+        nth += 1;
+        let sp = cities::spots(h.d, pl.radius);
+        let ds: Vec<V3> = sp.iter().map(|x| x.0).collect();
+        let pr = probe(pl, &ds);
+        let sea = if rg.field.by_sea[h.node] { Some(sea_near(pl, &ds, 12)) } else { None };
+        let kind = |i: usize| classify(pl, ds[i], pr.h[i], pr.relief[i], pr.wet_mid[i], pr.t[i], pr.m[i], false, sea.as_ref().map(|s| s[i]));
+        let cost = |i: usize| pr.relief[i] + 100.0 * pr.wet_mid[i] + 0.02 * sp[i].1;
+        let mut ix: Vec<usize> = (0..sp.len()).filter(|&i| pr.wet_mid[i] <= 0.3).collect();
+        ix.sort_by(|a, b| cost(*a).total_cmp(&cost(*b)).then(a.cmp(b)));
+        // 漁村：岸に港を作れる所があればそこ
+        let l = lab[h.node];
+        let small = rg.hamlets.iter().filter(|x| lab[x.node] == l).count() <= 2;
+        if small && isle_port.contains(&l) {
+            if let Some(&i) = ix.first() {
+                out.push((k, ds[i], vec!["village"]));
+            }
+            continue;
+        }
+        if let Some(&i) = ix.iter().find(|&&i| sea.is_some() && kind(i) == Some("port")) {
+            isle_port.insert(l);
+            out.push((k, ds[i], vec!["port", "village"]));
+            continue;
+        }
+        let Some(&i) = ix.first() else { continue };
+        let kinds: Vec<&'static str> = if h.role == Role::Mine {
+            if pr.relief[i] < 45.0 { vec!["mine"] } else { vec![] }
+        } else {
+            match kind(i) {
+                // 畑に向く土地：人の行き来で育った所（渡し場・谷口の大きいほう）は村、育たなかった所は農場
+                Some("farm") if matches!(h.role, Role::Ferry | Role::Foot) && nth * 5 <= n_live * 3 => vec!["village", "farm"],
+                Some("farm") => vec!["farm", "village"],
+                Some("mine") if pr.relief[i] < 22.0 => vec!["mine", "village"],
+                Some(x) => vec![x],
+                None if pr.relief[i] < 22.0 && pr.t[i] > -0.05 => vec!["village"],
+                None => vec![],
+            }
+        };
+        out.push((k, ds[i], kinds));
+    }
+    out
+}
+
+/// 惑星 pl の集落（City のリスト）。region：地域の計画と、もう街になった集落（あれば、集落はその場所に作る）
+pub fn generate(made: &[City], pl: &Planet, pi: usize, seed: &str, g: &mut GenCtx, region: Option<(&Region, &HashSet<usize>)>) -> Vec<City> {
     let mut out = vec![];
     if pl.radius < 3000.0 {
         return out;
@@ -519,14 +788,43 @@ pub fn generate(cities: &[City], pl: &Planet, pi: usize, seed: &str, g: &mut Gen
     let air = air_pressure(pl) > 0.0;
     let mut count = [0usize; 6];
     let limit: Vec<usize> = KINDS.iter().map(|k| if air { k.2 } else if k.0 == "mine" { 4 } else { 0 }).collect();
-    let host: Vec<&City> = cities.iter().filter(|c| c.host == pi && c.kind == "surface").collect();
+    let host: Vec<&City> = made.iter().filter(|c| c.host == pi && c.kind == "surface").collect();
     let mut placed: Vec<V3> = host.iter().map(|c| unit(sub(c.x, pl.center))).collect();
     let n_host = placed.len();
     let up_s = unit(sub(g.spawn, pl.center));
     let mut rng = rng_of(&format!("settle|{seed}"));
     // 候補地：ほぼ等間隔（フィボナッチ球面）と、大きな街のまわり
     let th0 = rng.uniform(0.0, 2.0 * PI);
-    let mut cand: Vec<(V3, bool)> = fib_dirs(900, th0).into_iter().map(|d| (d, false)).collect();
+    if let Some((rg, taken)) = region {
+        for (k, d, kinds) in regional(pl, rg, taken, g) {
+            let Some(&st) = kinds.iter().find(|s| count[kind_ix(s)] < limit[kind_ix(s)]) else { continue };
+            let face = if st == "port" { sea_dir(pl, d) } else { rg.hamlets[k].along };
+            let h = &rg.hamlets[k];
+            let mut look = Look { face, origin: Some(Origin::of(h)), ..Look::default() };
+            match (st, h.role) {
+                ("port", _) => look = Look { form: Form::Shore, ..look },
+                ("village", Role::Fishing) => {
+                    if let Some(s) = sea_dir(pl, d) {
+                        look = Look { face: Some(s), form: Form::Shore, through: h.along, ..look };
+                    }
+                }
+                ("village", Role::Foot) => {
+                    if let Some(w) = downhill(pl, d) {
+                        look = Look { face: Some(cross(d, w)), form: Form::Terrace { down: w }, through: h.along, ..look };
+                    }
+                }
+                ("village", Role::Farm) if h.flow < ROW_FLOW => look.form = Form::Scatter,
+                _ => {}
+            }
+            if look.form == Form::Ring && (st == "farm" || h.along.is_some()) {
+                look.form = Form::Row;
+            }
+            out.push(make(pl, pi, d, st, look, &format!("s{k}"), &mut rng_of(&format!("settle|{seed}|{k}")), g));
+            placed.push(d);
+            count[kind_ix(st)] += 1;
+        }
+    }
+    let mut cand: Vec<(V3, bool)> = if region.is_some() { vec![] } else { fib_dirs(900, th0).into_iter().map(|d| (d, false)).collect() };
     for c in &host {
         let dc = unit(sub(c.x, pl.center));
         let f = frame(dc, None);
@@ -555,6 +853,9 @@ pub fn generate(cities: &[City], pl: &Planet, pi: usize, seed: &str, g: &mut Gen
             break; // 全部の種類が数に達した（残りの候補の資源を調べない。A-27）
         }
         let (d, near) = cand[oi];
+        if g.in_mega(d, pl.radius) {
+            continue;
+        }
         if dot(d, up_s).clamp(-1.0, 1.0).acos() * pl.radius < 400.0 {
             continue; // 出現地点のそばには作らない
         }
@@ -570,20 +871,62 @@ pub fn generate(cities: &[City], pl: &Planet, pi: usize, seed: &str, g: &mut Gen
         if count[ki] >= limit[ki] {
             continue;
         }
-        let mut srng = rng_of(&format!("settle|{seed}|{oi}"));
-        let mut name = base_name(&name_of(&mut srng, g.used_names, false)) + KINDS[ki].1;
-        if g.used_names.contains(&name) {
-            name += &srng.integers(2, 99).to_string();
-        }
-        g.used_names.insert(name.clone());
-        let mut c = City::new(&format!("{}{}-s{}", pl.id, pi, oi), &name, "surface", pi);
-        c.stype = st.into();
-        build(&mut c, pl, d, &mut srng, st);
-        c.region = region_of(&c, pl);
-        c.home = pi;
-        out.push(c);
+        // 地域の計画のある惑星では「s番号」は集落の番号なので、街のまわりの集落は「n番号」にする
+        let tail = format!("{}{oi}", if region.is_some() { "n" } else { "s" });
+        out.push(make(pl, pi, d, st, Look::default(), &tail, &mut rng_of(&format!("settle|{seed}|{tail}")), g));
         placed.push(d);
         count[ki] += 1;
     }
     out
+}
+
+/// 村の向き・形・できた理由
+struct Look {
+    face: Option<V3>,
+    form: Form,
+    through: Option<V3>,
+    origin: Option<Origin>,
+}
+
+impl Default for Look {
+    fn default() -> Look {
+        Look { face: None, form: Form::Ring, through: None, origin: None }
+    }
+}
+
+/// 街道沿いの列の村にする、街道を通る量（これより少ない農村は散らばる）
+const ROW_FLOW: f64 = 0.02;
+
+/// 下り坂の向き（地表に沿う単位ベクトル）。ほぼ平らなら None
+fn downhill(pl: &Planet, d: V3) -> Option<V3> {
+    let f = frame(d, None);
+    let t: Vec<V3> = ring_angles(12).into_iter().map(|a| add(scl(f[0], a.cos()), scl(f[2], a.sin()))).collect();
+    let pts: Vec<V3> = t.iter().map(|t| unit(madd(d, *t, 60.0 / pl.radius))).collect();
+    let (g, _) = ground(pl, &pts);
+    let m = g.iter().sum::<f64>() / g.len() as f64;
+    let s = (0..t.len()).fold([0.0; 3], |s, k| add(s, scl(t[k], (m - g[k]) / 6.0)));
+    if crate::util::v3::norm(s) > 1.5 { Some(unit(s)) } else { None }
+}
+
+/// 集落 1 つ（種類 st。tail：id の終わり）
+#[allow(clippy::too_many_arguments)]
+fn make(pl: &Planet, pi: usize, d: V3, st: &'static str, look: Look, tail: &str, srng: &mut Rng, g: &mut GenCtx) -> City {
+    // 村の名前は、できた理由から（〇〇橋・〇〇宿・〇〇浦・〇〇口）
+    let end = match look.origin {
+        Some(o) if st == "village" => chronicle::suffix(o),
+        _ => KINDS[kind_ix(st)].1,
+    };
+    let mut name = base_name(&name_of(srng, g.used_names, false)) + end;
+    while g.used_names.contains(&name) {
+        name += &srng.integers(2, 99).to_string();
+    }
+    g.used_names.insert(name.clone());
+    let mut c = City::new(&format!("{}{}-{tail}", pl.id, pi), &name, "surface", pi);
+    c.stype = st.into();
+    c.origin = look.origin;
+    let ferry = st == "village" && look.origin.map_or(false, |o| o.role == Role::Ferry);
+    build(&mut c, pl, d, srng, st, look.face, look.form, look.through, ferry);
+    c.region = region_of(&c, pl);
+    c.home = pi;
+    c
 }

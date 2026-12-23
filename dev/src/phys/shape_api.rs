@@ -343,6 +343,14 @@ impl PlanetShape {
         }).collect())
     }
 
+    /// 川の線のどちら側か（符号が変わる所が川の線）。川の無い惑星では空
+    pub fn river_side(&self, dirs: &[[f64; 3]]) -> Vec<f64> {
+        match self.shape.earth.as_ref() {
+            Some(e) if e.rivers > 0.0 => dirs.par_iter().map(|&d| self.shape.river_side(d)).collect(),
+            _ => vec![],
+        }
+    }
+
     /// 地球型：池を除いた高さ
     pub fn height0(&self, dirs: &[[f64; 3]]) -> Result<Vec<f64>, String> {
         let e = self.shape.earth.as_ref().ok_or("地球型ではありません")?;

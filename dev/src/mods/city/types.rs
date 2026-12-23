@@ -221,6 +221,8 @@ pub struct City {
     // ---- 種類ごとの欄（元は動的な属性）
     /// 集落・崖の町・地下都市・大都市圏の種類（village / farm / ... / cliff / under / metro / works）
     pub stype: String,
+    /// 地域の計画の、元になった集落（年表と名前に使う）
+    pub origin: Option<crate::mods::region::chronicle::Origin>,
     pub fallen: bool,
     /// 惑星の番号（元の c.home）
     pub home: usize,
@@ -274,6 +276,7 @@ impl City {
             impulse: [0.0; 3],
             ang_impulse: [0.0; 3],
             stype: String::new(),
+            origin: None,
             fallen: false,
             home: host,
             f: None,

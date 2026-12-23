@@ -209,6 +209,24 @@ pub fn bends_deg(p: &[V3]) -> Vec<f64> {
     (0..t.len() - 1).map(|k| acos_c(dot(t[k], t[k + 1])).to_degrees()).collect()
 }
 
+/// 線 u（向き）の、前後 w m の 3 点を通る円の半径：[(始まりからの長さ, 半径)] を 10 m おきに
+pub fn radii(u: &[V3], r: f64, w: f64) -> Vec<(f64, f64)> {
+    let s = cumarc(u, r);
+    let l = *s.last().unwrap_or(&0.0);
+    let at = |x: f64| -> V3 {
+        let i = ss_right(&s, x).clamp(1, s.len() - 1);
+        scl(lerp(u[i - 1], u[i], (x - s[i - 1]) / (s[i] - s[i - 1]).max(1e-9)), r)
+    };
+    if l <= 2.0 * w {
+        return vec![];
+    }
+    arange(w, l - w, 10.0).into_iter().map(|x| {
+        let (a, b, c) = (at(x - w), at(x), at(x + w));
+        let ar = 0.5 * norm(cross(sub(b, a), sub(c, a)));
+        (x, norm(sub(b, a)) * norm(sub(c, b)) * norm(sub(a, c)) / (4.0 * ar).max(1e-9))
+    }).collect()
+}
+
 /// 行列とベクトル（行が軸）：F·v = [F0·v, F1·v, F2·v]
 pub fn mv(f: &[V3; 3], v: V3) -> V3 {
     [dot(f[0], v), dot(f[1], v), dot(f[2], v)]

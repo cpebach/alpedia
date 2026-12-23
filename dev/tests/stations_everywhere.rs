@@ -73,8 +73,31 @@ fn every_town_has_station() {
             println!("[{tag}] 島の港 {h}：線 {}（駅 {:?}） フェリー {:?}", line.name, line.stations.iter().map(|s| &s.name).collect::<Vec<_>>(), ferry.map(|f| &f.name));
             assert!(ferry.is_some(), "{tag}：島の港 {h} からフェリーが出る");
         }
+        // どの島（大都市の無い、町のある陸地）にも、線路の駅のある港があって、そこからフェリーが出る。
+        // 港町のある島では、町の駅が港の駅を兼ねる（id は "harbor:" にならない）
+        let pl = &w.planets[0];
+        let rg = alpedia::mods::region::of(pl).unwrap();
+        let (grid, unit) = (&rg.field.grid, alpedia::util::v3::unit);
+        let (lab, land) = (grid.land_labels(), grid.land_mask());
+        let cont = |d: [f64; 3]| lab[grid.nearest(d, Some(&land))];
+        let big: std::collections::HashSet<i64> = plan.sites.iter().map(|s| cont(s.d)).collect();
+        let towns: Vec<([f64; 3], f64, String)> = w.addon_ref::<CityAddon>("city").unwrap().cities.cities.iter()
+            .filter(|c| c.host == 0 && c.kind == "surface" && !c.id.contains("-metro-"))
+            .map(|c| (unit(alpedia::util::v3::sub(c.x, pl.center)), c.radius, format!("t:{}", c.id))).collect();
+        let isles: std::collections::BTreeSet<i64> = towns.iter().map(|t| cont(t.0)).filter(|c| !big.contains(c)).collect();
+        for isle in &isles {
+            let ok = plan.ports.iter().filter(|p| p.cont == *isle).any(|p| {
+                let sta = harbors.contains(&p.id)
+                    || towns.iter().any(|t| alpedia::util::v3::dist(t.0, p.d) * pl.radius < t.1 + alpedia::mods::megalopolis::transit::HARBOR_NEAR
+                        && plan.lines.iter().any(|l| l.stations.iter().any(|s| s.node == t.2)));
+                sta && plan.ferries.iter().any(|f| f.a == p.id || f.b == p.id)
+            });
+            let names: Vec<&String> = plan.ports.iter().filter(|p| p.cont == *isle).map(|p| &p.name).collect();
+            println!("[{tag}] 島 {isle}：港 {names:?} 駅とフェリー {ok}");
+            assert!(ok, "{tag}：島 {isle} に、駅とフェリーのある港がある");
+        }
         if tag == "earth" {
-            assert!(!harbors.is_empty(), "アースには島の港の駅がある");
+            assert!(!isles.is_empty(), "アースには町のある島がある");
         }
     }
 }
