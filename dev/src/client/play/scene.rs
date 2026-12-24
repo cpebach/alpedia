@@ -195,7 +195,7 @@ pub struct PlayScene {
     ui_was_open: bool,
     leave: Option<LeaveAction>,
     /// 動作の確かめ：環境変数 ALPEDIA_AUTOKEYS="フレーム:キー,…"（キーは設定のキーの名前・"click0"/"click1"・
-    /// "turn:dx:dy"（マウスの量）・"hold:キー"/"release:キー"）
+    /// "turn:dx:dy"（マウスの量）・"look:x:y:z:度"（見る向き）・"hold:キー"/"release:キー"）
     autokeys: Vec<(u64, String)>,
     frame_no: u64,
 }
@@ -800,8 +800,8 @@ impl PlayScene {
             for i in 0..c.devs.len() {
                 let Some(d) = c.devs[i].as_ref() else { continue };
                 let t = c.reg.device_type(&d.def).unwrap_or("").to_string();
-                if QUIET_DEVICES.contains(&t.as_str()) {
-                    continue;
+                if QUIET_DEVICES.contains(&t.as_str()) || (d.name == crate::land::megalopolis::build::KIOSK && crate::land::megalopolis::MegaSystem::kiosk_id(&cid)) {
+                    continue; // 売店は MOD の側（megalopolis::client）が出す
                 }
                 let ctr = c.voxel_center(i);
                 let dist = norm(sub(ctr, eye));
@@ -1472,6 +1472,13 @@ impl PlayScene {
             let v: Vec<f64> = r.split(':').filter_map(|x| x.parse().ok()).collect();
             if v.len() == 2 {
                 self.turn(v[0], v[1], 0.0025);
+            }
+        } else if let Some(r) = k.strip_prefix("look:") {
+            // 見る向き（世界の x:y:z）と上下（度）をそのまま決める
+            let v: Vec<f64> = r.split(':').filter_map(|x| x.parse().ok()).collect();
+            if v.len() == 4 {
+                self.yaw_fwd = Some([v[0], v[1], v[2]]);
+                self.pitch = v[3].to_radians();
             }
         } else if let Some(h) = k.strip_prefix("hold:") {
             self.held.insert(h.to_string());

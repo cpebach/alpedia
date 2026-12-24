@@ -217,7 +217,10 @@ pub fn build(city: &mut City, pl: &Planet, d0: V3, face: Option<V3>, st: &Style,
             let (x, z) = mid(c);
             let zf = add(scl(fr[0], f.0 as f64), scl(fr[2], f.1 as f64));
             let bfr = [cross(fr[1], zf), fr[1], zf];
-            citylife::build_shop(city, rng, pos(x, k0 as f64 * fl + 0.02, z), bfr, 5.0, 5.0, 0, "trader", true);
+            // 建物はほかの家と同じ（realize の house）。ここでは看板と中身だけ
+            let base = pos(x, k0 as f64 * fl + 0.02, z);
+            citylife::signboard(city, base, bfr, 1.4, LOT as f64 / 2.0, 2.5, 0, "trader");
+            citylife::furnish_shop(city, rng, base, bfr, LOT as f64 - 1.5, LOT as f64 - 1.5, 0, "trader", fl - 1.0);
             p.shop = Some((k0, c));
         }
     }
@@ -322,9 +325,7 @@ fn lot(k: &mut Kit, p: &Plan, l: usize, c: usize, (x0, z0): (i64, i64), rng: &mu
     match u {
         Use::House => {
             let front = p.front(l, c).unwrap_or((0, 1));
-            if p.shop != Some((l, c)) {
-                house(k, p, front, (x0, y0, z0), rng);
-            }
+            house(k, p, front, (x0, y0, z0), p.shop == Some((l, c)), rng);
             if top {
                 fill(k, [x0, y0 + FLOOR, z0], [x0 + e, y0 + FLOOR, z0 + e], if p.stype == "water" { "clay" } else { p.slab });
                 roof(k, p, (x0, y0 + FLOOR + 1, z0), c, rng);
@@ -362,7 +363,7 @@ fn near(p: &Plan, i: i64, j: i64) -> f64 {
     if i < 0 || j < 0 || i >= p.town.n[0] as i64 || j >= p.town.n[1] as i64 { -1e9 } else { p.ground[i as usize * p.town.n[1] + j as usize] }
 }
 
-fn house(k: &mut Kit, p: &Plan, front: (i64, i64), (x0, y0, z0): (i64, i64, i64), rng: &mut Rng) {
+fn house(k: &mut Kit, p: &Plan, front: (i64, i64), (x0, y0, z0): (i64, i64, i64), shop: bool, rng: &mut Rng) {
     let e = LOT - 1;
     let wall = p.walls[rng.integers(0, p.walls.len() as i64) as usize];
     let (f0, f1) = ((x0 as f64, z0 as f64), ((x0 + e) as f64, (z0 + e) as f64));
@@ -381,10 +382,13 @@ fn house(k: &mut Kit, p: &Plan, front: (i64, i64), (x0, y0, z0): (i64, i64, i64)
             _ => ((x0 + t) as f64, z0 as f64),
         };
         if d == front {
-            let (x, z) = g(1);
+            // 店の扉は真ん中（両側が窓）
+            let (x, z) = g(if shop { 2 } else { 1 });
             k.door(x, lo, z, x, lo + 1.0, z);
-            let (x, z) = g(3);
-            k.paint("glass", x, y, z, x, y, z, None);
+            for t in if shop { &[1, 3][..] } else { &[3][..] } {
+                let (x, z) = g(*t);
+                k.paint("glass", x, y, z, x, y, z, None);
+            }
         } else {
             let (x, z) = g(2);
             k.paint("glass", x, y, z, x, y, z, None);

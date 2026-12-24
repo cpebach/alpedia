@@ -115,8 +115,8 @@ pub struct CliffHouse {
     pub door: (i64, i64),
     pub balcony: bool,
     pub church: bool,
-    /// 坑道の入り口（崖の鉱山町）
-    pub adit: bool,
+    /// 坑道の入り口（崖の鉱山町）。山の中へ進む向き (x, z)
+    pub adit: Option<(f64, f64)>,
     pub seed: i64,
 }
 
@@ -233,6 +233,8 @@ pub struct City {
     /// 集落・崖の町の向き（行が軸）
     pub f: Option<M3>,
     pub blocks: Vec<BlockEntry>,
+    /// 地面のくり抜き（惑星ローカルのカプセル (a, b, 半径)。坑道と、崖の折り返し階段の所）
+    pub bores: Vec<(V3, V3, f64)>,
     pub links: Vec<((i64, i64), Option<(i64, i64)>, String)>,
     pub stairs: Vec<Stair>,
     /// 区画 → (台の高さ, 桟橋か)
@@ -287,6 +289,7 @@ impl City {
             home: host,
             f: None,
             blocks: vec![],
+            bores: vec![],
             links: vec![],
             stairs: vec![],
             cells: vec![],

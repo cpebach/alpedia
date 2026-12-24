@@ -1017,6 +1017,10 @@ impl Addon for RailAddon {
             self.scan_rails(world);
             self.ahead.retain(|k, _| world.constructs.contains_key(k));
             self.guide.retain(|k, _| world.constructs.contains_key(k));
+            // 車輪・つながりの記録：同じ ID で別の形の物が作り直されたとき、古い記録を使うと車輪がレールから外れる
+            self.cache.retain(|k, _| world.constructs.contains_key(k));
+            self.gcache.retain(|k, _| world.constructs.contains_key(k));
+            self.vcache.retain(|k, _| world.constructs.contains_key(k));
         }
         let mut riding = HashMap::new();
         let ids: Vec<String> = world.constructs.keys().cloned().collect();

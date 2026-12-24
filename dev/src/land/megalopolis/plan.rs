@@ -1137,13 +1137,13 @@ pub fn generate(pl: &Planet, seed: &Seed, avoid: &[(V3, f64)], towns: &[Town]) -
         }
     };
     let mut nodes = transit::nodes_of(pl, &sites, towns);
-    let port_list = if has_water(pl) { transit::ports(pl, grid, &nodes, towns) } else { vec![] };
+    let mut port_list = if has_water(pl) { transit::ports(pl, grid, &nodes, towns) } else { vec![] };
+    let ferry_list = transit::voyages(pl, grid, &mut port_list);
     // 島（大都市の無い陸地）の港は、線路の駅にもする：島の町から港まで線路で行き、フェリーでほかの大陸へ渡れる（A-58）
     nodes.extend(transit::island_port_nodes(pl, grid, &nodes, &port_list));
     let mut tr = super::network::Transit::new(pl);
     let mut lines = tr.network(grid, &nodes, seed, rg.as_deref());
     let access = transit::access_roads(pl, grid, &nodes, &mut lines);
-    let ferry_list = transit::ferries(pl, grid, &port_list);
     let (mut roads, inner) = rg.as_deref().map_or((vec![], vec![]), |r| old_roads(pl, r, &sites, towns, &lines));
     for i in 0..sites.len() {
         let old: Vec<&road::Inner> = inner.iter().filter(|x| x.0 == i).map(|x| &x.1).collect();

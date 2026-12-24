@@ -309,6 +309,8 @@ pub struct Port {
     pub cont: i64,
     pub deep: usize,
     pub town: bool,
+    /// 使っている着く所の番号の範囲（桟橋の先の横木の長さ）
+    pub berths: (i32, i32),
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -319,6 +321,8 @@ pub struct Ferry {
     pub name: String,
     pub p: Vec<V3>,
     pub u: Vec<V3>,
+    /// 向かい合う船が右へ寄ってすれ違える広さがあるか
+    pub wide: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1083,6 +1087,34 @@ pub fn bores_of(lines: &[Line]) -> Option<(Vec<V3>, Vec<V3>, Vec<f64>)> {
         return None;
     }
     Some((a, b, rr))
+}
+
+/// 斜面の駅で、横の地面がホームより高い所のくり抜き（線路の切り通し BORE_R はホームの幅まで届かない。X-67）
+pub fn platform_bores(pl: &Planet, lines: &[Line]) -> Vec<(V3, V3, f64)> {
+    const STEP: f64 = 10.0;
+    const R: f64 = 3.0;
+    let mut out = vec![];
+    for ln in lines {
+        let s = np::cumlen(&ln.p);
+        for st in ln.stations.iter().filter(|st| !st.alias && st.cavern.is_empty()) {
+            let n = (build::STATION_LEN as f64 / STEP) as i64;
+            let at = |k: i64, x: f64, y: f64| {
+                let (p, _, u, r) = frame_at(&ln.p, &ln.u, &s, st.s + (k - n / 2) as f64 * STEP);
+                madd(madd(p, r, x), u, y)
+            };
+            for side in [-1.0, 1.0] {
+                let q: Vec<V3> = (0..=n).map(|k| at(k, side * 6.5, 0.6)).collect();
+                let (g, _) = P::ground(pl, &np::units(&q));
+                let high: Vec<bool> = q.iter().zip(&g).map(|(q, g)| *g > norm(*q)).collect();
+                for k in 0..n {
+                    if high[k as usize] || high[k as usize + 1] {
+                        out.push((at(k, side * 5.5, 2.7), at(k + 1, side * 5.5, 2.7), R));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -1921,7 +1953,7 @@ fn town_port(pl: &Planet, grid: &Grid, c: &Town, name: &str, pid: &str, cont: i6
     if !(0..seg.len()).all(|k| w2[k] - g2[k] > 1.0) {
         return None;
     }
-    Some(Port { id: pid.into(), name: name.into(), d, out, cont, deep, town: true })
+    Some(Port { id: pid.into(), name: name.into(), d, out, cont, deep, town: true, berths: (0, 0) })
 }
 
 fn port_at(pl: &Planet, grid: &Grid, i: usize, name: &str, pid: &str, cont: i64, (sea, open): (&[usize], usize)) -> Port {
@@ -1945,82 +1977,421 @@ fn port_at(pl: &Planet, grid: &Grid, i: usize, name: &str, pid: &str, cont: i64,
     };
     let d = line[k];
     let out = unit(sub(b, scl(d, dot(b, d))));
-    Port { id: pid.into(), name: name.into(), d, out, cont, deep, town: false }
+    Port { id: pid.into(), name: name.into(), d, out, cont, deep, town: false, berths: (0, 0) }
 }
 
-/// フェリーの航路：大陸どうしを港の組で最小全域木につなぐ
-pub fn ferries(pl: &Planet, grid: &Grid, port_list: &[Port]) -> Vec<Ferry> {
-    let r = grid.r;
-    let mut conts: Vec<i64> = port_list.iter().map(|p| p.cont).collect();
-    conts.sort();
-    conts.dedup();
-    if conts.len() < 2 {
-        return vec![];
+/// 船の着く所（桟橋の先の横木の右左）の間（m）と、船の幅の半分（m）
+pub const BERTH: f64 = 20.0;
+const SHIP_HALF: f64 = 8.0;
+/// 着く所からまっすぐ出る長さ（m）。船の長さより長い
+const FAIRWAY: f64 = 80.0;
+/// 着く所の番号（桟橋の真ん中から右・左の順）
+const BERTHS: [i32; 7] = [0, 1, -1, 2, -2, 3, -3];
+/// 船の通る所の、いちばん浅い所（m）
+const DRAFT: f64 = 1.6;
+/// すれ違う船が右へ寄る幅（m）
+pub const LANE: f64 = 11.0;
+
+/// 岸と島をつなげる海の点：陸のまとまり 2 つ以上に面していて、狭すぎない海
+pub fn voyage_sea(grid: &Grid) -> Vec<bool> {
+    let (sea, _) = seas(grid);
+    let lab = grid.land_labels();
+    let n = sea.iter().max().map_or(0, |m| m + 1);
+    let mut size = vec![0; n];
+    let mut lands: Vec<std::collections::HashSet<i64>> = vec![Default::default(); n];
+    for i in 0..sea.len() {
+        size[sea[i]] += 1;
+        if sea[i] > 0 {
+            lands[sea[i]].extend(grid.neighbors(i).map(|e| lab[grid.nb_b[e]]).filter(|l| *l >= 0));
+        }
     }
-    let sea: Vec<bool> = (0..grid.d.len()).map(|i| grid.water[i] && grid.depth[i] > FERRY_DEPTH).collect();
-    let (id, _) = seas(grid);
-    let tip = |p: &Port| unit(add(scl(p.d, r), scl(p.out, PIER_LEN)));
-    let mut pairs: std::collections::BTreeMap<(i64, i64), Vec<(f64, String, usize, usize)>> = Default::default();
-    for (ia, a) in port_list.iter().enumerate() {
-        for (ib, b) in port_list.iter().enumerate() {
-            // 船で行き来できる海どうしだけ
-            if a.cont < b.cont && id[a.deep] == id[b.deep] && id[a.deep] > 0 {
-                let dd = acos_c(dot(a.d, b.d)) * r;
-                pairs.entry((a.cont, b.cont)).or_default().push((dd, a.id.clone(), ia, ib));
+    sea.iter().map(|&k| k > 0 && size[k] >= 30 && lands[k].len() >= 2).collect()
+}
+
+/// 港の桟橋の先から、右へ x・沖へ z m の向き
+fn off_tip(p: &Port, r: f64, x: f64, z: f64) -> V3 {
+    unit(add(scl(p.d, r), add(scl(p.out, PIER_LEN + z), scl(cross(p.d, p.out), x))))
+}
+
+/// 着く所 b に船が出入りできるか
+fn berth_ok(pl: &Planet, p: &Port, b: i32) -> bool {
+    let q: Vec<V3> = (0..=8).flat_map(|k| [-SHIP_HALF, 0.0, SHIP_HALF].map(|x| off_tip(p, pl.radius, b as f64 * BERTH + x, k as f64 * FAIRWAY / 8.0))).collect();
+    let (g, w) = P::ground(pl, &q);
+    (0..q.len()).all(|k| w[k] - g[k] > DRAFT)
+}
+
+/// 港から沖の点までの道：(沖の点, 途中の向き)
+type Lead = (usize, Vec<V3>);
+
+fn lead_of(pl: &Planet, grid: &Grid, p: &Port, good: &[bool]) -> Option<Lead> {
+    if !berth_ok(pl, p, 0) {
+        return None;
+    }
+    sea_way(pl, grid, off_tip(p, pl.radius, 0.0, FAIRWAY), &|k| good[k])
+}
+
+/// 岸の向き d（沖の向き out）に、島へ渡る船の来られる桟橋を作れるか（港町の場所選び）
+pub fn port_site(pl: &Planet, grid: &Grid, good: &[bool], d: V3, out: V3) -> bool {
+    let r = pl.radius;
+    if acos_c(dot(grid.d[grid.nearest(d, Some(good))], d)) * r > 1800.0 {
+        return false;
+    }
+    let line: Vec<V3> = np::linspace(-40.0, 400.0, 111).iter().map(|t| unit(add(scl(d, r), scl(out, *t)))).collect();
+    let (g, w) = P::ground(pl, &line);
+    let Some(k) = (0..line.len()).find(|&k| w[k] - g[k] > 0.5) else { return false };
+    let d = line[k.saturating_sub(1)];
+    let out = unit(sub(out, scl(d, dot(out, d))));
+    let p = Port { id: String::new(), name: String::new(), d, out, cont: 0, deep: 0, town: true, berths: (0, 0) };
+    lead_of(pl, grid, &p, good).is_some()
+}
+
+/// 岸の点 near（近い順）から、船の来られる港を探す
+fn fit_port(pl: &Planet, grid: &Grid, near: &[usize], good: &[bool], name: &str, pid: &str, cont: i64) -> Option<(Port, Lead)> {
+    let sea: Vec<usize> = good.iter().map(|g| *g as usize).collect();
+    near.iter().find_map(|&i| {
+        let p = port_at(pl, grid, i, name, pid, cont, (&sea, 1));
+        lead_of(pl, grid, &p, good).map(|l| (p, l))
+    })
+}
+
+/// 海の点 a から b までまっすぐ、両わき side_m まで深い所が続いているか
+fn clear(pl: &Planet, a: V3, b: V3, side_m: f64) -> bool {
+    let r = pl.radius;
+    let n = ((acos_c(dot(a, b)) * r / 20.0).ceil() as usize).max(1);
+    let side = unit(cross(a, b));
+    let q: Vec<V3> = (0..=n).flat_map(|k| {
+        let c = unit(np::lerp(a, b, k as f64 / n as f64));
+        [-1.0, -0.5, 0.0, 0.5, 1.0].map(|x| unit(add(scl(c, r), scl(side, x * side_m))))
+    }).collect();
+    let (g, w) = P::ground(pl, &q);
+    (0..q.len()).all(|k| w[k] - g[k] > WAY_DEPTH)
+}
+
+/// 折れ線の途中の点を、海の上をまっすぐ行ける限り飛ばす
+fn pull(pl: &Planet, d: &[V3], side_m: f64) -> Vec<V3> {
+    let mut out = vec![d[0]];
+    let mut i = 0;
+    while i + 1 < d.len() {
+        let mut j = (i + 48).min(d.len() - 1);
+        while j > i + 1 && (dot(d[i], d[j]) > 1.0 - 1e-12 || !clear(pl, d[i], d[j], side_m)) {
+            j = i + (j - i) / 2;
+        }
+        out.push(d[j]);
+        i = j;
+    }
+    out
+}
+
+/// 沖の点 e（向き out）から半径 rad の円で曲がり、点 t へまっすぐ向くまでの点（8 m おき）。right：右回り
+fn swing(r: f64, e: V3, out: V3, t: V3, rad: f64, right: bool) -> Option<Vec<V3>> {
+    let (x, z) = (cross(e, out), unit(sub(out, scl(e, dot(out, e)))));
+    let v = sub(scl(t, r / dot(t, e)), scl(e, r));
+    let (tx, tz) = (dot(v, x), dot(v, z));
+    let s = if right { 1.0 } else { -1.0 };
+    let mut pts = vec![];
+    let mut toward = false;
+    let mut a = 0.0f64;
+    while a < 1.7 * std::f64::consts::PI {
+        let (px, pz) = (s * rad * (1.0 - a.cos()), rad * a.sin());
+        pts.push(unit(add(scl(e, r), add(scl(x, px), scl(z, pz)))));
+        let (hx, hz) = (s * a.sin(), a.cos());
+        // 行き先が、向いている方の曲がる側に何度あるか
+        let off = s * ((tx - px) * hz - (tz - pz) * hx);
+        let ahead = (tx - px) * hx + (tz - pz) * hz;
+        if ahead > 0.0 && (toward && off <= 0.0 || off.abs() < 0.05 * ahead) {
+            return Some(pts);
+        }
+        toward = off > 0.0;
+        a += 8.0 / rad;
+    }
+    None
+}
+
+/// 折れ線 q の両わき x m（from〜最後から from 番目）が、船の通れる深さか
+fn lane_deep(pl: &Planet, q: &[V3], x: f64, from: usize) -> bool {
+    let (r, k) = (pl.radius, q.len());
+    let pts: Vec<V3> = (from..k.saturating_sub(from)).map(|i| {
+        let side = unit(cross(q[i], sub(q[(i + 1).min(k - 1)], q[i.saturating_sub(1)])));
+        unit(add(scl(q[i], r), scl(side, x)))
+    }).collect();
+    let (g, w) = P::ground(pl, &pts);
+    (0..pts.len()).all(|i| w[i] - g[i] > DRAFT)
+}
+
+/// 両端 pin 点を動かさずに、n 回ならす
+fn ease(q: &mut [V3], n: usize, pin: usize) {
+    for _ in 0..n {
+        let old = q.to_vec();
+        for i in pin..q.len().saturating_sub(pin) {
+            q[i] = unit(add(scl(old[i], 0.5), scl(add(old[i - 1], old[i + 1]), 0.25)));
+        }
+    }
+}
+
+/// 着く所からまっすぐ出て、円を描いて本線 mid に合流する道：(点, 合流する mid の番号)。cap：合流する所までの距離の上限（m）
+fn leave(pl: &Planet, p: &Port, b: i32, mid: &[V3], cap: f64) -> Option<(Vec<V3>, usize)> {
+    let r = pl.radius;
+    let pier = |z: f64| off_tip(p, r, b as f64 * BERTH, z);
+    let e = pier(FAIRWAY);
+    let deep = |w: &[V3], t: usize| -> Option<(Vec<V3>, usize)> {
+        let mut q: Vec<V3> = (0..4).map(|k| pier(k as f64 * FAIRWAY / 4.0)).collect();
+        q.extend(w);
+        q.push(mid[t]);
+        let line = resample(&q, r, 10.0);
+        [0.0, SHIP_HALF, -SHIP_HALF].iter().all(|x| lane_deep(pl, &line, *x, 0)).then_some((q, t))
+    };
+    let fars = || [600.0, 400.0, 250.0, 150.0, 100.0].into_iter().filter(|f| *f <= cap);
+    for far in fars() {
+        let Some(t) = (0..mid.len()).find(|&k| acos_c(dot(mid[k], e)) * r > far) else { continue };
+        for rad in [120.0, 90.0, 65.0] {
+            let mut ways: Vec<Vec<V3>> = [true, false].into_iter().filter_map(|s| swing(r, e, p.out, mid[t], rad, s)).collect();
+            ways.sort_by_key(|w| w.len());
+            if let Some(x) = ways.iter().find_map(|w| deep(w, t)) {
+                return Some(x);
             }
         }
     }
-    for v in pairs.values_mut() {
-        v.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(Ordering::Equal).then(x.1.cmp(&y.1)));
-        v.truncate(6);
+    // 円を描く広さが無い所：向きの変わりが小さければ、そのまま合流する（角はあとでならす）
+    for far in fars() {
+        let Some(t) = (0..mid.len()).find(|&k| acos_c(dot(mid[k], e)) * r > far) else { continue };
+        if dot(unit(sub(mid[t], e)), p.out) > 0.6 {
+            if let Some(x) = deep(&[e], t) {
+                return Some(x);
+            }
+        }
     }
-    let mut best: std::collections::BTreeMap<(i64, i64), (f64, usize, usize)> = pairs.iter().map(|(k, v)| (*k, (v[0].0, v[0].2, v[0].3))).collect();
-    let mut inside: std::collections::HashSet<i64> = [conts[0]].into_iter().collect();
-    let mut routes = vec![];
-    let mut tried: std::collections::HashSet<(i64, i64)> = Default::default();
-    while inside.len() < conts.len() {
-        let mut cand: Vec<(f64, (i64, i64))> = best.iter()
-            .filter(|(k, _)| inside.contains(&k.0) != inside.contains(&k.1) && !tried.contains(*k))
-            .map(|(k, v)| (v.0, *k))
-            .collect();
-        if cand.is_empty() {
+    None
+}
+
+/// 10 m おきの折れ線の曲がりのきつさ：60 m の間に向きの変わる角の最大（rad）
+fn bend(q: &[V3]) -> f64 {
+    let way = |i: usize| unit(sub(q[i + 3], q[i]));
+    (0..q.len().saturating_sub(9)).map(|i| acos_c(dot(way(i), way(i + 6)))).fold(0.0, f64::max)
+}
+/// これより緩やかなら、そのまま使う（半径 120 m の円で 0.5）
+const BEND_OK: f64 = 0.62;
+
+/// 港 a の着く所 ba から港 b の着く所 bb までの航路：(点, 向き, 右と左に分かれてすれ違えるか)。
+/// 浅瀬から離れた道から順に試し、緩やかに曲がる物が無ければ、いちばん緩やかな物
+/// far：これより長い遠回りはしない（m）
+fn sail(pl: &Planet, grid: &Grid, sea: &[usize], shoals: &mut Shoals, far: f64, a: (&Port, &Lead, i32), b: (&Port, &Lead, i32)) -> Option<(Vec<V3>, Vec<V3>, bool)> {
+    let mut best: Option<(f64, Vec<V3>)> = None;
+    for (k, side_m) in [70.0, 40.0, 20.0].into_iter().enumerate() {
+        if let Some(x) = sail_way(pl, grid, sea, &mut shoals[k], far, a, b, side_m) {
+            if best.as_ref().map_or(true, |y| x.0 < y.0) {
+                best = Some(x);
+            }
+            if best.as_ref().unwrap().0 < BEND_OK {
+                break;
+            }
+        }
+    }
+    let q = best?.1;
+    let wide = [LANE + SHIP_HALF, -LANE - SHIP_HALF].iter().all(|x| lane_deep(pl, &q, *x, 8));
+    let w = P::ground(pl, &q).1;
+    Some(((0..q.len()).map(|i| scl(q[i], w[i])).collect(), q, wide))
+}
+
+/// 浅瀬で通れないと分かった格子の区間（浅瀬から離れる幅ごと）。航路をまたいで覚えておく
+type Shoals = [std::collections::HashSet<(usize, usize)>; 3];
+
+/// 浅瀬から side_m 離れて行く航路：(曲がりのきつさ, 点)
+#[allow(clippy::too_many_arguments)]
+fn sail_way(pl: &Planet, grid: &Grid, sea: &[usize], shoal: &mut std::collections::HashSet<(usize, usize)>, far: f64, (a, la, ba): (&Port, &Lead, i32), (b, lb, bb): (&Port, &Lead, i32), side_m: f64) -> Option<(f64, Vec<V3>)> {
+    let r = pl.radius;
+    if sea[la.0] != sea[lb.0] {
+        return None;
+    }
+    // 格子の点の間に細い浅瀬があれば、その区間を避けて引き直す（X-68）
+    let mut path = vec![];
+    for _ in 0..60 {
+        let Some(q) = grid.astar(la.0, lb.0, |i, j, l, e| {
+            // 浅瀬のある区間は、ほかに道が無いときだけ（細かい道でよける）
+            let k = if shoal.contains(&(i.min(j), i.max(j))) { 10.0 } else { 1.0 };
+            if grid.depth_mid[e] <= FERRY_DEPTH { f64::INFINITY } else { l * k * (1.0 + 2.0 / grid.depth[j].max(1.0)) }
+        }, Some(&|j: usize| sea[j] == sea[la.0])) else { break };
+        path = q;
+        if path.windows(2).map(|w| acos_c(dot(grid.d[w[0]], grid.d[w[1]])) * r).sum::<f64>() > far {
+            return None;
+        }
+        let n = shoal.len();
+        shoal.extend(path.windows(2).filter(|w| !clear(pl, grid.d[w[0]], grid.d[w[1]], side_m)).map(|w| (w[0].min(w[1]), w[0].max(w[1]))));
+        if shoal.len() == n {
             break;
         }
-        cand.sort_by(|x, y| x.partial_cmp(y).unwrap_or(Ordering::Equal));
-        let key = cand[0].1;
-        let (_, ia, ib) = best[&key];
-        let lst = pairs.get_mut(&key).unwrap();
-        lst.remove(0);
-        if !lst.is_empty() {
-            best.insert(key, (lst[0].0, lst[0].2, lst[0].3));
-        } else {
-            tried.insert(key);
-        }
-        let (a, b) = (&port_list[ia], &port_list[ib]);
-        let (s, t) = (a.deep, b.deep);
-        let okf = |j: usize| sea[j];
-        let path = grid.astar(s, t, |_i, j, l, e| {
-            if grid.depth_mid[e] <= FERRY_DEPTH {
-                return f64::INFINITY;
-            }
-            l * (1.0 + 2.0 / grid.depth[j].max(1.0))
-        }, Some(&okf));
-        let Some(path) = path else { continue };
-        let mut dirs = vec![tip(a)];
-        dirs.extend(path.iter().map(|&k| grid.d[k]));
-        dirs.push(tip(b));
-        // なめらかにすると岬や浅瀬に掛かるなら、ならし方を弱める
-        let Some((d, w)) = [20, 8, 3, 1].into_iter().find_map(|n| {
-            let d = smooth_path(&dirs, r, SEA_STEP, n);
-            let (g, w) = P::ground(pl, &d);
-            let mn = (5..d.len().max(10) - 5).map(|k| w[k] - g[k]).fold(f64::MAX, f64::min);
-            (mn > 1.0).then_some((d, w))
-        }) else { continue };
-        let pm: Vec<V3> = (0..d.len()).map(|k| scl(d[k], w[k])).collect();
-        routes.push(Ferry { id: format!("F{}", routes.len()), a: a.id.clone(), b: b.id.clone(), name: format!("{}・{}フェリー", a.name, b.name), p: pm, u: d });
-        inside.insert(key.0);
-        inside.insert(key.1);
     }
+    if path.is_empty() {
+        return None;
+    }
+    let mut mid = la.1.clone();
+    for (i, &k) in path.iter().enumerate() {
+        if i > 0 && shoal.contains(&(path[i - 1].min(k), path[i - 1].max(k))) {
+            if let Some((_, w)) = sea_way(pl, grid, grid.d[path[i - 1]], &|q| q == k) {
+                mid.extend(w);
+            }
+        }
+        mid.push(grid.d[k]);
+    }
+    mid.extend(lb.1.iter().rev());
+    let mid = resample(&pull(pl, &mid, side_m), r, SEA_STEP);
+    let mut best: Option<(f64, Vec<V3>)> = None;
+    for (cap, n) in [600.0, 250.0, 100.0].into_iter().flat_map(|cap| [60, 20, 6, 2].map(|n| (cap, n))) {
+        let mut m = mid.clone();
+        ease(&mut m, n, 1);
+        let Some((mut d, ka)) = leave(pl, a, ba, &m, cap) else { continue };
+        m.drain(..=ka);
+        m.reverse();
+        let Some((mut e, kb)) = leave(pl, b, bb, &m, cap) else { continue };
+        m.drain(..=kb);
+        m.reverse();
+        e.reverse();
+        d.extend(m);
+        d.extend(e);
+        let d = resample(&d, r, 10.0);
+        // 桟橋の前（まっすぐな所）は動かさずに、合流の角と浅瀬をよける角をならす
+        for k in [12, 40, 150] {
+            let mut q = d.clone();
+            ease(&mut q, k, 7);
+            if ![0.0, SHIP_HALF, -SHIP_HALF].iter().all(|x| lane_deep(pl, &q, *x, 0)) {
+                continue;
+            }
+            let x = bend(&q);
+            if best.as_ref().map_or(true, |y| x < y.0) {
+                best = Some((x, q));
+            }
+            if x < BEND_OK {
+                return best;
+            }
+        }
+    }
+    best
+}
+
+/// 行き先の無人の島の名前
+const ISLES: [&str; 24] = ["カモメ", "イルカ", "ホタル", "サンゴ", "ナギサ", "シラナミ", "ウミネコ", "ツキミ", "アオサギ", "トビウオ", "ハマユウ", "オキツ",
+    "シオサイ", "マツカゼ", "クジラ", "アサナギ", "ヨイヤミ", "タマモ", "ハヤブサ", "ミサゴ", "カガリ", "ソラマメ", "ユウナギ", "ワダツミ"];
+
+/// フェリーの航路（X-68）。どの港にも、別の島（陸のまとまり）へ渡る便を通す。
+///
+/// 1. 大陸どうしを港の組で最小全域木につなぐ
+/// 2. まだ便の無い港は、いちばん行きやすい別の島の港へ。近くに港のある島が無ければ、無人の島に港を作る
+/// 3. それでも船の来られない港（陸に閉じた湖など）はやめる
+pub fn voyages(pl: &Planet, grid: &Grid, ports: &mut Vec<Port>) -> Vec<Ferry> {
+    let r = grid.r;
+    let good = voyage_sea(grid);
+    if !good.iter().any(|x| *x) {
+        ports.clear();
+        return vec![];
+    }
+    let (sea, _) = seas(grid);
+    let lab = grid.land_labels();
+    let dist = |a: V3, b: V3| acos_c(dot(a, b)) * r;
+    // 岸の点：島ごと
+    let mut shore: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
+    for i in 0..lab.len() {
+        if lab[i] >= 0 && grid.neighbors(i).any(|e| good[grid.nb_b[e]]) {
+            shore.entry(lab[i]).or_default().push(i);
+        }
+    }
+    let nearest = |c: i64, d: V3| -> Vec<usize> {
+        let mut v = shore.get(&c).cloned().unwrap_or_default();
+        v.sort_by(|a, b| dot(grid.d[*b], d).total_cmp(&dot(grid.d[*a], d)));
+        v
+    };
+    let mut lead: Vec<Lead> = vec![];
+    ports.retain_mut(|p| {
+        let l = lead_of(pl, grid, p, &good).or_else(|| {
+            let near: Vec<usize> = nearest(p.cont, p.d).into_iter().filter(|k| dist(grid.d[*k], p.d) < 3000.0).take(40).collect();
+            let (q, l) = fit_port(pl, grid, &near, &good, &p.name, &p.id, p.cont)?;
+            *p = q;
+            Some(l)
+        });
+        l.map(|l| { p.deep = l.0; lead.push(l) }).is_some()
+    });
+    let mut routes: Vec<Ferry> = vec![];
+    let mut used: Vec<Vec<i32>> = vec![vec![]; ports.len()];
+    // 港 a と b を結ぶ。できたら true
+    let mut shoals: Shoals = Default::default();
+    let mut join = |ports: &mut Vec<Port>, lead: &[Lead], used: &mut Vec<Vec<i32>>, a: usize, b: usize, far: f64| -> bool {
+        let free = |k: usize| BERTHS.into_iter().find(|x| !used[k].contains(x) && berth_ok(pl, &ports[k], *x));
+        let got = (|| {
+            let (ba, bb) = (free(a)?, free(b)?);
+            sail(pl, grid, &sea, &mut shoals, far, (&ports[a], &lead[a], ba), (&ports[b], &lead[b], bb)).map(|x| (ba, bb, x))
+        })();
+        let Some((ba, bb, (p, u, wide))) = got else { return false };
+        for (k, x) in [(a, ba), (b, bb)] {
+            used[k].push(x);
+            let q = &mut ports[k].berths;
+            *q = (q.0.min(x), q.1.max(x));
+        }
+        let (a, b) = (&ports[a], &ports[b]);
+        routes.push(Ferry { id: format!("F{}", routes.len()), a: a.id.clone(), b: b.id.clone(), name: format!("{}・{}フェリー", a.name, b.name), p, u, wide });
+        true
+    };
+    // 1. 大陸どうし
+    let mut group: std::collections::BTreeMap<i64, i64> = ports.iter().map(|p| (p.cont, p.cont)).collect();
+    let mut pairs: Vec<(f64, usize, usize)> = vec![];
+    for a in 0..ports.len() {
+        for b in a + 1..ports.len() {
+            if ports[a].cont != ports[b].cont && sea[lead[a].0] == sea[lead[b].0] {
+                pairs.push((dist(ports[a].d, ports[b].d), a, b));
+            }
+        }
+    }
+    pairs.sort_by(|x, y| x.partial_cmp(y).unwrap_or(Ordering::Equal));
+    for (l, a, b) in pairs {
+        let (ga, gb) = (group[&ports[a].cont], group[&ports[b].cont]);
+        if ga != gb && join(ports, &lead, &mut used, a, b, 2.0 * l + 3000.0) {
+            group.values_mut().filter(|g| **g == gb).for_each(|g| *g = ga);
+        }
+    }
+    // 2. 便の無い港
+    for a in 0..ports.len() {
+        if !used[a].is_empty() {
+            continue;
+        }
+        // (行きにくさ, 港か, 番号)。短すぎる航路と、港を新しく作る島・小さな島は後回し
+        let far = |x: f64| x + 3.0 * (1500.0 - x).max(0.0);
+        let mut cand: Vec<(f64, bool, i64)> = (0..ports.len()).filter(|&b| ports[b].cont != ports[a].cont && sea[lead[b].0] == sea[lead[a].0])
+            .map(|b| (far(dist(ports[a].d, ports[b].d)) + 1500.0 * used[b].len() as f64, true, b as i64)).collect();
+        for (c, s) in &shore {
+            if *c == ports[a].cont || ports.iter().any(|p| p.cont == *c) || !s.iter().any(|&i| grid.neighbors(i).any(|e| sea[grid.nb_b[e]] == sea[lead[a].0])) {
+                continue;
+            }
+            let x = dist(grid.d[nearest(*c, ports[a].d)[0]], ports[a].d);
+            let size = lab.iter().filter(|l| *l == c).count();
+            cand.push((far(x) + if size > 1 { 3000.0 } else { 5000.0 }, false, *c));
+        }
+        cand.sort_by(|x, y| x.partial_cmp(y).unwrap_or(Ordering::Equal));
+        // まず遠回りにならない行き先、無ければ遠回りでも行ける所
+        for (long, is_port, k) in [false, true].into_iter().flat_map(|w| cand.iter().map(move |c| (w, c.1, c.2))) {
+            let far = |d: V3| if long { f64::INFINITY } else { 2.0 * dist(ports[a].d, d) + 3000.0 };
+            if is_port {
+                let far = far(ports[k as usize].d);
+                if join(ports, &lead, &mut used, a, k as usize, far) {
+                    break;
+                }
+                continue;
+            }
+            let near: Vec<usize> = nearest(k, ports[a].d).into_iter().take(20).collect();
+            let i = ports.iter().filter(|p| p.id.starts_with("i:")).count();
+            let name = format!("{}島{}港", ISLES[i % ISLES.len()], if i < ISLES.len() { String::new() } else { (i / ISLES.len() + 1).to_string() });
+            let Some((p, l)) = fit_port(pl, grid, &near, &good, &name, &format!("i:{k}"), k) else { continue };
+            let far = far(p.d);
+            ports.push(Port { deep: l.0, ..p });
+            lead.push(l);
+            used.push(vec![]);
+            let b = ports.len() - 1;
+            if join(ports, &lead, &mut used, a, b, far) {
+                break;
+            }
+            ports.pop();
+            lead.pop();
+            used.pop();
+        }
+    }
+    // 3. 便の来ない港はやめる
+    ports.retain(|p| routes.iter().any(|f| f.a == p.id || f.b == p.id));
     routes
 }
 
@@ -2057,4 +2428,91 @@ pub fn restation(pl: &Planet, sts: &mut [Station], pm: &[V3], u: &[V3], g: &[f64
         }
     }
     station_ledges(pl, sts, pm, u);
+}
+
+// ---------------------------------------------------------------------------
+// 港から沖への細かい道（X-68）
+// ---------------------------------------------------------------------------
+
+/// 細かい道の升（m）と、探す広さ（m）・船の通れる深さ（m）
+const WAY_CELL: f64 = 40.0;
+const WAY_REACH: f64 = 6000.0;
+const WAY_DEPTH: f64 = 2.5;
+
+/// 桟橋の先 from から、ok の沖の点（格子の点）のどれかまで、船の通れる海を 40 m の升目でたどる。
+/// 計画の格子（420 m）では途切れて見える細い水道も通れる。返す物：(着いた沖の点, 途中の向き)
+pub fn sea_way(pl: &Planet, grid: &Grid, from: V3, ok: &dyn Fn(usize) -> bool) -> Option<(usize, Vec<V3>)> {
+    const T: i32 = 16;
+    let r = pl.radius;
+    let x = unit(cross(from, if from[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] }));
+    let y = cross(from, x);
+    let m = (WAY_REACH / WAY_CELL) as i32;
+    let dir = |i: i32, j: i32| unit(add(scl(from, r), add(scl(x, i as f64 * WAY_CELL), scl(y, j as f64 * WAY_CELL))));
+    let level = P::ground(pl, &[from]).1[0];
+    // 沖の点の升
+    let mut goal: HashMap<(i32, i32), usize> = HashMap::new();
+    for k in 0..grid.d.len() {
+        let c = dot(grid.d[k], from);
+        if c > 0.5 && ok(k) {
+            let q = scl(grid.d[k], r / c);
+            let (i, j) = ((dot(q, x) / WAY_CELL).round() as i32, (dot(q, y) / WAY_CELL).round() as i32);
+            if i.abs() <= m && j.abs() <= m {
+                goal.insert((i, j), k);
+            }
+        }
+    }
+    if goal.is_empty() {
+        return None;
+    }
+    let mut tiles: HashMap<(i32, i32), Vec<f64>> = HashMap::new();
+    let mut deep = |i: i32, j: i32| -> f64 {
+        let key = (i.div_euclid(T), j.div_euclid(T));
+        let t = tiles.entry(key).or_insert_with(|| {
+            let q: Vec<V3> = (0..T * T).map(|k| dir(key.0 * T + k % T, key.1 * T + k / T)).collect();
+            let (g, w) = P::ground(pl, &q);
+            (0..q.len()).map(|k| if (w[k] - level).abs() < 1.0 { w[k] - g[k] } else { -1.0 }).collect()
+        });
+        t[(j.rem_euclid(T) * T + i.rem_euclid(T)) as usize]
+    };
+    let mut best: HashMap<(i32, i32), (f64, (i32, i32))> = HashMap::new();
+    let mut cells: Vec<(i32, i32)> = vec![(0, 0)];
+    let mut heap = BinaryHeap::new();
+    let mut done: std::collections::HashSet<usize> = Default::default();
+    best.insert((0, 0), (0.0, (0, 0)));
+    heap.push(Q(0.0, 0));
+    while let Some(Q(c, k)) = heap.pop() {
+        if !done.insert(k) {
+            continue;
+        }
+        let at = cells[k];
+        if let Some(&g) = goal.get(&at) {
+            let mut way = vec![dir(at.0, at.1)];
+            let mut q = at;
+            while q != (0, 0) {
+                q = best[&q].1;
+                way.push(dir(q.0, q.1));
+            }
+            way.reverse();
+            return Some((g, way));
+        }
+        for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let n = (at.0 + di, at.1 + dj);
+            if n.0.abs() > m || n.1.abs() > m {
+                continue;
+            }
+            let near = deep(n.0, n.1);
+            if near < WAY_DEPTH {
+                continue;
+            }
+            // 岸のそばは避ける
+            let side = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().map(|s| deep(n.0 + s.0, n.1 + s.1)).fold(f64::MAX, f64::min);
+            let c2 = c + ((di * di + dj * dj) as f64).sqrt() * if side < WAY_DEPTH { 6.0 } else { 1.0 };
+            if best.get(&n).map_or(true, |b| c2 < b.0) {
+                best.insert(n, (c2, at));
+                cells.push(n);
+                heap.push(Q(c2, cells.len() - 1));
+            }
+        }
+    }
+    None
 }

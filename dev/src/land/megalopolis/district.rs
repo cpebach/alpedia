@@ -379,7 +379,10 @@ pub fn build(pl: &Planet, pi: usize, site: &Site, mplan: &Plan, seed: &Seed) -> 
             let (p, f) = m.spot(s, r);
             let z = [f[0], f[2], scl(f[0], -1.0), scl(f[2], -1.0)][d];
             let b = cx.nb();
-            citylife::build_shop(&mut c, &mut rng, at(p, f[1]), [np::cross(f[1], z), f[1], z], 5.0, 5.0, b, "trader", true);
+            // 店の殻は、ほかの店先と同じ（under::hall）
+            let fr = [np::cross(f[1], z), f[1], z];
+            citylife::signboard(&mut c, at(p, f[1]), fr, 1.4, 2.5, 2.5, b, "trader");
+            citylife::furnish_shop(&mut c, &mut rng, at(p, f[1]), fr, 3.5, 3.5, b, "trader", 3.0);
         }
         let ways: Vec<usize> = (0..m.role.len()).filter(|&k| m.role[k] == Use::Street).collect();
         for (n, k) in ways.into_iter().step_by(5).enumerate() {

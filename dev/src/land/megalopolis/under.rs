@@ -304,13 +304,13 @@ pub fn hall(m: &Mall, k: (usize, usize), r: f64) -> (Vec<Vox>, V3, M3) {
         let own = m.shop == Some(c);
         for d in 0..4 {
             let nb = m.at(step(c, NB[d]));
-            if match u { Use::Street => nb != Use::Void, _ => own || Some(d) == m.front(c) } {
+            if match u { Use::Street => nb != Use::Void, _ => Some(d) == m.front(c) } {
                 continue;
             }
             let (a, b) = (edge(d, 0), edge(d, e));
             fill([a[0], 1, a[1]], [b[0], 3, b[1]], if u == Use::Street { "hull_white" } else { "concrete" });
         }
-        if u == Use::House && !own {
+        if u == Use::House {
             // 店先：ガラスと入口・色の看板。奥に棚と台
             let d = m.front(c).unwrap_or(0);
             let sign = SIGNS[rng.integers(0, SIGNS.len() as i64) as usize];
@@ -322,7 +322,8 @@ pub fn hall(m: &Mall, k: (usize, usize), r: f64) -> (Vec<Vox>, V3, M3) {
             let p = edge(d, 2);
             kit.door((x0 + p[0]) as f64, 1.0, (z0 + p[1]) as f64, (x0 + p[0]) as f64, 2.0, (z0 + p[1]) as f64);
             let back = |t: i64, y: i64| { let q = edge((d + 2) % 4, t); let n = NB[d]; [x0 + q[0] + n.0, y, z0 + q[1] + n.1] };
-            for t in 1..e {
+            // 商人の店の中は、街の側で置く（district）
+            for t in if own { 0..0 } else { 1..e } {
                 for y in 1..=2 {
                     if (t + y) % 2 == 0 || rng.random() < 0.5 {
                         let q = back(t, y);

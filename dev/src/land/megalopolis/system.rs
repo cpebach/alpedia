@@ -4,7 +4,8 @@
 //!   手を加えた物は残し、壊されて無くなった物は作り直さない（settings["megalopolis"] に保存）。
 //! - 線路：各線は複線。2 本ともレールの機能（core::rail）の線路の形として持つ。
 //! - 電車：路線を各駅に止まりながら往復する（trains の Timeline）。プレイヤーの近く（NEAR_C）では車輪で走る 1 つの構築物にする（A-55）。
-//! - フェリー：ほかの大陸の港どうしを時刻表どおりに結ぶ（乗れる）。
+//! - フェリー：どの港からも、別の島の港へ時刻表どおりに行き来する（乗れる。X-68）。長い航路は何隻かで走らせる。
+//! - 船と長距離列車には個室・売店・展望デッキがある（X-69）。
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +21,7 @@ use crate::util::v3::{self, M3, V3};
 use crate::util::Val;
 
 use crate::land::region::{self, chronicle};
+use crate::land::city::citylife;
 use super::build;
 use super::district;
 use super::np;
@@ -62,23 +64,49 @@ pub const FAR_F: f64 = 1800.0;
 pub const FERRY_VMAX: f64 = 14.0;
 pub const FERRY_ACC: f64 = 0.25;
 pub const FERRY_DWELL: f64 = 45.0;
+/// 船の間隔の目安（秒）と、1 つの航路の船の数の上限
+pub const FERRY_EVERY: f64 = 600.0;
+pub const FERRY_MAX: i64 = 6;
+/// 出てから、右へ寄り終わるまでの長さ（m）
+const LANE_IN: f64 = 250.0;
+/// 売店の品物と、もとの値段（citylife::BASE）に掛ける倍率
+pub const KIOSK_ITEMS: [&str; 5] = ["fuel", "water", "iron", "parts", "electronics"];
+pub const KIOSK_MARKUP: f64 = 1.5;
+/// 売店で買える、乗り物の中の人までの距離（m）
+const KIOSK_REACH: f64 = 6.0;
 /// 電車が踏切にかかる何秒前に遮断機を下ろすか・通ってから何秒で上げるか
 pub const GATE_BEFORE: f64 = 16.0;
 pub const GATE_AFTER: f64 = 2.0;
 pub const FERRY_STOP: f64 = 1.0;
+/// 桟橋の先から、着いている船の真ん中まで（m）
+pub const SHIP_STOP: f64 = FERRY_STOP + build::FERRY_LEN / 2.0;
 
-/// 線路の長さ length の端と端（stop）の間を行き来する物の (真ん中の s, 速さ)
-pub fn schedule(length: f64, t: f64, phase: f64, vmax: f64, acc: f64, dwell: f64, stop: f64) -> (f64, f64) {
-    let (sa, sb) = (stop, (length - stop).max(stop + 1.0));
-    let ln = sb - sa;
+/// 距離 ln を走る (加速の時間, 全部の時間, いちばん速いときの速さ)
+fn run_of(ln: f64, vmax: f64, acc: f64) -> (f64, f64, f64) {
     let d_acc = vmax * vmax / (2.0 * acc);
-    let (t_acc, t_run, vpk) = if ln < 2.0 * d_acc {
+    if ln < 2.0 * d_acc {
         let ta = (ln / acc).sqrt();
         (ta, 2.0 * ta, acc * ta)
     } else {
         let ta = vmax / acc;
         (ta, 2.0 * ta + (ln - 2.0 * d_acc) / vmax, vmax)
-    };
+    }
+}
+
+/// schedule の物が次に着く・出るまでの秒 (着くまで。止まっている間は 0, 出るまで)。end：終わりの端なら true
+#[allow(clippy::too_many_arguments)]
+pub fn next_call(length: f64, t: f64, phase: f64, vmax: f64, acc: f64, dwell: f64, stop: f64, end: bool) -> (f64, f64) {
+    let t_run = run_of((length - stop).max(stop + 1.0) - stop, vmax, acc).1;
+    let period = 2.0 * (t_run + dwell);
+    let tt = (t + phase * period - if end { dwell + t_run } else { 0.0 }).rem_euclid(period);
+    if tt < dwell { (0.0, dwell - tt) } else { (period - tt, period - tt + dwell) }
+}
+
+/// 線路の長さ length の端と端（stop）の間を行き来する物の (真ん中の s, 速さ)
+pub fn schedule(length: f64, t: f64, phase: f64, vmax: f64, acc: f64, dwell: f64, stop: f64) -> (f64, f64) {
+    let (sa, sb) = (stop, (length - stop).max(stop + 1.0));
+    let ln = sb - sa;
+    let (t_acc, t_run, vpk) = run_of(ln, vmax, acc);
     let run = |tt: f64| -> (f64, f64) {
         if tt < t_acc {
             (0.5 * acc * tt * tt, acc * tt)
@@ -106,6 +134,13 @@ pub fn schedule(length: f64, t: f64, phase: f64, vmax: f64, acc: f64, dwell: f64
     tt -= dwell;
     let (d, v) = run(tt.min(t_run));
     (sb - d, -v)
+}
+
+/// 売店の看板
+fn kiosk_sign(d: &mut crate::core::construct::Device, width: f64) {
+    if let Ok(Some(p)) = display_payload(d.dir, Some("売店\nE で買い物"), Face::Default, Some(width), Some(vec![1.0, 1.0, 1.0]), Some(vec![0.6, 0.12, 0.1])) {
+        d.state.insert("display".into(), p);
+    }
 }
 
 /// 置く物の種類
@@ -178,6 +213,8 @@ pub struct MegaSystem {
     swt: f64,
     /// (航路の番号, 線路)
     pub ferries: Vec<(usize, Track)>,
+    /// 船：(ferries の番号, 時刻のずれ（1 往復を 1 として）, その航路の何隻目か)
+    pub ships: Vec<(usize, f64, i64)>,
     pub boats: HashMap<String, usize>,
     ft: f64,
     /// 置いた建物の組が変わったら増える（画面側の遠景を作り直す）
@@ -537,7 +574,13 @@ impl MegaSystem {
                 let (g, wv) = P::ground(pl, &dirs);
                 let depths: Vec<f64> = g.iter().zip(&wv).map(|(g, w)| (w - g).max(0.0) + build::PIER_TOP + 1.0).collect();
                 let (org, rot) = build::pier_place(o.p, po.d, po.out);
-                let v = buildkit::anchored(&build::pier(n, &depths), 3);
+                let right = v3::cross(po.d, po.out);
+                let tips: Vec<V3> = (po.berths.0..=po.berths.1).map(|b| {
+                    v3::unit(v3::add(v3::add(v3::scl(po.d, pl.radius), v3::scl(po.out, transit::PIER_LEN)), v3::scl(right, b as f64 * transit::BERTH)))
+                }).collect();
+                let (g, wv) = P::ground(pl, &tips);
+                let tip = g.iter().zip(&wv).map(|(g, w)| w - g).fold(0.0, f64::max) + build::PIER_TOP + 1.0;
+                let v = buildkit::anchored(&build::pier(n, &depths, po.berths, tip), 3);
                 mk(&v, org, &rot, build::PORT_S, &format!("{}の桟橋", po.name))
             }
         }
@@ -593,13 +636,20 @@ impl MegaSystem {
         self.bats.remove(cid);
     }
 
+    /// 路線 li は長距離列車か（X-69）
+    pub fn is_long(&self, li: usize) -> bool {
+        trains::is_long(self.route_tracks[li].len, self.plan.as_ref().unwrap().lines[li].tier)
+    }
+
     /// 編成を作る：まっすぐに作ってから、車両ごとに線路の上の姿勢へ置き直す
     fn make_train(&self, world: &mut World, cid: &str, li: usize, poses: &[Pose]) {
-        let v = build::train(build::LINE_COLORS[li % build::LINE_COLORS.len()], CARS);
+        let color = build::LINE_COLORS[li % build::LINE_COLORS.len()];
+        let long = self.is_long(li);
+        let v = if long { build::long_train(color) } else { build::train(color, CARS) };
         let mid = (CARS / 2) as usize;
         let (rm, xm, _) = poses[mid];
         let org = v3::add(xm, v3::mv(&rm, build::car_origin_local(mid as i64)));
-        let name = format!("{}の電車", self.plan.as_ref().unwrap().lines[li].name);
+        let name = format!("{}の{}", self.plan.as_ref().unwrap().lines[li].name, if long { "長距離列車" } else { "電車" });
         let Ok(mut c) = buildkit::construct_from_voxels(&world.registry, &v, org, &rm, build::CAR_S, &name, Some(cid)) else { return };
         let mut pos = c.pos.clone();
         let mut vel = vec![[0.0; 3]; pos.len()];
@@ -909,6 +959,60 @@ impl MegaSystem {
         lines.join("\n")
     }
 
+    /// 航路 k の端 end に次の船が (着く・出る) までの秒。いちばん早い船
+    pub fn next_ship(&self, k: usize, end: bool, t: f64) -> (f64, f64) {
+        let tr = &self.ferries[k].1;
+        self.ships.iter().filter(|x| x.0 == k).map(|x| next_call(tr.length, t, x.1, FERRY_VMAX, FERRY_ACC, FERRY_DWELL, SHIP_STOP, end))
+            .min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((f64::MAX, f64::MAX))
+    }
+
+    /// 桟橋の掲示板：次に着くフェリーの時間と行き先（X-65）。航路ごとに 1 行（どの港にも便がある。X-68）
+    pub fn port_text(&self, port: usize, t: f64) -> String {
+        let plan = self.plan.as_ref().unwrap();
+        let po = &plan.ports[port];
+        let mut v: Vec<((f64, f64), &str)> = self.ferries.iter().enumerate().filter_map(|(k, (fi, _))| {
+            let f = &plan.ferries[*fi];
+            let end = f.b == po.id;
+            if !end && f.a != po.id {
+                return None;
+            }
+            Some((self.next_ship(k, end, t), self.port_name(if end { &f.a } else { &f.b })))
+        }).collect();
+        v.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+        let mut lines = vec![format!("{}　フェリーのりば", po.name)];
+        for ((come, go), to) in v {
+            let when = if come <= 0.0 {
+                format!("停船中（あと{}秒で出航）", go.ceil() as i64)
+            } else if come < 30.0 {
+                "まもなく".into()
+            } else {
+                format!("{}分{:02}秒後", (come / 60.0).floor() as i64, (come % 60.0).floor() as i64)
+            };
+            lines.push(format!("{when}　{to}行き"));
+        }
+        lines.join("\n")
+    }
+
+    fn port_name(&self, id: &str) -> &str {
+        self.plan.as_ref().unwrap().ports.iter().find(|p| p.id == id).map_or("", |p| p.name.as_str())
+    }
+
+    /// 船内の案内：次の港と着くまでの時間（X-69）
+    pub fn ship_text(&self, n: usize, t: f64) -> String {
+        let (k, ph, _) = self.ships[n];
+        let (fi, tr) = &self.ferries[k];
+        let f = &self.plan.as_ref().unwrap().ferries[*fi];
+        let (s, v) = self.ferry_s(n, t);
+        let far = s > tr.length / 2.0;
+        let call = |end: bool| next_call(tr.length, t, ph, FERRY_VMAX, FERRY_ACC, FERRY_DWELL, SHIP_STOP, end);
+        if v == 0.0 {
+            let (here, to) = if far { (&f.b, &f.a) } else { (&f.a, &f.b) };
+            return format!("{}に停船中\n{}行き　あと{}秒で出航", self.port_name(here), self.port_name(to), call(far).1.ceil() as i64);
+        }
+        let come = call(v > 0.0).0;
+        format!("次は{}\n到着まで {}分{:02}秒", self.port_name(if v > 0.0 { &f.b } else { &f.a }), (come / 60.0).floor() as i64, (come % 60.0).floor() as i64)
+    }
+
     fn displays(&mut self, world: &mut World, dt: f64) {
         self.dt_disp += dt;
         if self.dt_disp < 1.0 {
@@ -932,9 +1036,43 @@ impl MegaSystem {
             let c = world.constructs.get_mut(&cid).unwrap();
             for d in c.devs.iter_mut().flatten() {
                 if d.def == "computer" {
+                    if d.name == build::KIOSK {
+                        kiosk_sign(d, 0.7);
+                        continue;
+                    }
                     if let Ok(Some(p)) = display_payload(d.dir, Some(&text), Face::Default, Some(1.6), col.clone(), bg.clone()) {
                         d.state.insert("display".into(), p);
                     }
+                }
+            }
+        }
+        // 船の案内・売店・明かりの電池
+        let boats: Vec<(String, usize)> = self.boats.iter().map(|(a, b)| (a.clone(), *b)).collect();
+        for (cid, n) in boats {
+            let text = self.ship_text(n, t);
+            let Some(c) = world.constructs.get_mut(&cid) else { continue };
+            for d in c.devs.iter_mut().flatten() {
+                if d.def == "battery" {
+                    d.state.insert("charge".into(), json!(1.0e7));
+                } else if d.def == "computer" && d.name == build::KIOSK {
+                    kiosk_sign(d, 1.1);
+                } else if d.def == "computer" {
+                    let s = if d.name.starts_with("展望") { format!("展望デッキ\n{text}") } else { text.clone() };
+                    if let Ok(Some(p)) = display_payload(d.dir, Some(&s), Face::Default, Some(3.0), col.clone(), bg.clone()) {
+                        d.state.insert("display".into(), p);
+                    }
+                }
+            }
+        }
+        let ids: Vec<String> = self.made.keys().filter(|c| c.starts_with("mp-")).cloned().collect();
+        for cid in ids {
+            let Some(&oi) = self.by_id.get(&cid) else { continue };
+            let ObjKind::Port(k) = self.objs[oi].kind else { continue };
+            let text = self.port_text(k, t);
+            let Some(c) = world.constructs.get_mut(&cid) else { continue };
+            for d in c.devs.iter_mut().flatten().filter(|d| d.def == "computer") {
+                if let Ok(Some(p)) = display_payload(d.dir, Some(&text), Face::Default, Some(3.2), col.clone(), bg.clone()) {
+                    d.state.insert("display".into(), p);
                 }
             }
         }
@@ -959,11 +1097,56 @@ impl MegaSystem {
         }
     }
 
-    // ------------------------------------------------------------------ フェリー（A-24）
-    /// 航路 k のフェリーの (船の真ん中の s, 速さ)
-    pub fn ferry_s(&self, k: usize, t: f64) -> (f64, f64) {
+    // ------------------------------------------------------------------ フェリー（A-24・X-68）
+    /// 航路 list（計画の ferries）と、その船の時刻表を作る
+    pub fn set_ferries(&mut self, pi: usize, list: &[transit::Ferry]) {
+        for (fi, fr) in list.iter().enumerate() {
+            if let Ok(tr) = Track::new(&format!("mega:{}", fr.id), pi, fr.p.clone(), Some(fr.u.clone()), &fr.name) {
+                let period = 2.0 * (run_of(tr.length - 2.0 * SHIP_STOP, FERRY_VMAX, FERRY_ACC).1 + FERRY_DWELL);
+                // すれ違えない狭い航路は 1 隻
+                let n = if fr.wide { ((period / FERRY_EVERY) as i64).clamp(1, FERRY_MAX) } else { 1 };
+                for j in 0..n {
+                    self.ships.push((self.ferries.len(), 0.37 * fi as f64 + j as f64 / n as f64, j));
+                }
+                self.ferries.push((fi, tr));
+            }
+        }
+    }
+
+    /// 船 n の (船の真ん中の s, 速さ)
+    pub fn ferry_s(&self, n: usize, t: f64) -> (f64, f64) {
+        let (k, ph, _) = self.ships[n];
+        schedule(self.ferries[k].1.length, t, ph, FERRY_VMAX, FERRY_ACC, FERRY_DWELL, SHIP_STOP)
+    }
+
+    /// 船 n の (向き, 真ん中の点)。向かい合う船とすれ違えるように、進む向きの右へ寄る
+    fn ferry_place(&self, pc: V3, n: usize, t: f64) -> (M3, V3) {
+        let (s, v) = self.ferry_s(n, t);
+        let (k, _, _) = self.ships[n];
         let (fi, tr) = &self.ferries[k];
-        schedule(tr.length, t, 0.37 * *fi as f64, FERRY_VMAX, FERRY_ACC, FERRY_DWELL, FERRY_STOP + build::FERRY_LEN / 2.0)
+        let up = tr.at(s).2;
+        // 折れ線の角で急に向きと速度が変わらないように、船の前と後ろの点から向きと場所を決める
+        let (bow, stern) = (tr.at(s + build::FERRY_LEN / 2.0).0, tr.at(s - build::FERRY_LEN / 2.0).0);
+        let f = v3::unit(v3::sub(bow, stern));
+        let p = v3::scl(v3::add(bow, stern), 0.5);
+        let r = v3::unit(v3::cross(up, f));
+        let q = ((s - SHIP_STOP).min(tr.length - SHIP_STOP - s) / LANE_IN).clamp(0.0, 1.0);
+        let side = if self.plan.as_ref().unwrap().ferries[*fi].wide { transit::LANE * q * q * (3.0 - 2.0 * q) * v.signum() } else { 0.0 };
+        (build::cols(r, up, v3::cross(r, up)), v3::add(pc, v3::madd(p, r, side)))
+    }
+
+    /// 船 n の (向き, 点, 速度, 角速度)。甲板の上の人が船と一緒に動くように、曲がる速さも入れる
+    pub fn ferry_pose(&self, pc: V3, n: usize, t: f64) -> (M3, V3, V3, V3) {
+        const H: f64 = 0.05;
+        let (r, x) = self.ferry_place(pc, n, t);
+        if self.ferry_s(n, t).1 == 0.0 {
+            return (r, x, [0.0; 3], [0.0; 3]);
+        }
+        let ((r0, x0), (r1, x1)) = (self.ferry_place(pc, n, t - H), self.ferry_place(pc, n, t + H));
+        let col = |m: &M3, k: usize| [m[0][k], m[1][k], m[2][k]];
+        // w = Σ e × e' / 2（e：3 本の軸）
+        let w = (0..3).fold([0.0; 3], |a, k| v3::madd(a, v3::cross(col(&r, k), v3::sub(col(&r1, k), col(&r0, k))), 0.5 / (2.0 * H)));
+        (r, x, v3::scl(v3::sub(x1, x0), 0.5 / H), w)
     }
 
     fn ferries_make(&mut self, world: &mut World, dt: f64) {
@@ -974,11 +1157,10 @@ impl MegaSystem {
         self.ft = 0.0;
         let pp = Self::players(world);
         let pc = pc_of(world, self.planet.unwrap());
-        for k in 0..self.ferries.len() {
-            let (s, v) = self.ferry_s(k, world.time);
-            let fi = self.ferries[k].0;
-            let cid = format!("mf-{fi}");
-            let (r, x, t) = self.ferries[k].1.frame(pc, s);
+        for n in 0..self.ships.len() {
+            let (r, x, v, w) = self.ferry_pose(pc, n, world.time);
+            let fi = self.ferries[self.ships[n].0].0;
+            let cid = format!("mf-{fi}-{}", self.ships[n].2);
             let d = pp.iter().map(|p| v3::dist(x, *p)).fold(1e9, f64::min);
             if world.constructs.contains_key(&cid) {
                 if d > FAR_F && !world.seated_in(&cid) {
@@ -993,9 +1175,9 @@ impl MegaSystem {
             let org = v3::add(x, v3::mv(&r, build::ferry_origin_local()));
             let name = self.plan.as_ref().unwrap().ferries[fi].name.clone();
             let Ok(mut c) = buildkit::construct_from_voxels(&world.registry, &build::ferry(), org, &r, build::PORT_S, &name, Some(&cid)) else { continue };
-            c.hold_in_frame(r, x, v3::scl(t, v), [0.0; 3]);
+            c.hold_in_frame(r, x, v, w);
             world.add_construct(c);
-            self.boats.insert(cid, k);
+            self.boats.insert(cid, n);
         }
     }
 
@@ -1003,14 +1185,13 @@ impl MegaSystem {
         let mut out = HashSet::new();
         let pc = pc_of(world, self.planet.unwrap());
         let list: Vec<(String, usize)> = self.boats.iter().map(|(a, b)| (a.clone(), *b)).collect();
-        for (cid, k) in list {
-            let (s, v) = self.ferry_s(k, world.time);
-            let (r, x, t) = self.ferries[k].1.frame(pc, s);
+        for (cid, n) in list {
+            let (r, x, v, w) = self.ferry_pose(pc, n, world.time);
             let Some(c) = world.constructs.get_mut(&cid) else {
                 self.boats.remove(&cid);
                 continue;
             };
-            c.move_with_frame(r, x, v3::scl(t, v), [0.0; 3]);
+            c.move_with_frame(r, x, v, w);
             out.insert(cid);
         }
         out
@@ -1018,13 +1199,49 @@ impl MegaSystem {
 
     /// 画面・テスト用：[(航路の名前, 世界の点, 速さ)]
     pub fn ferry_positions(&self, world: &World) -> Vec<(String, V3, f64)> {
-        let t = world.time;
         let pc = pc_of(world, self.planet.unwrap());
-        (0..self.ferries.len()).map(|k| {
-            let (fi, tr) = &self.ferries[k];
-            let (s, v) = self.ferry_s(k, t);
-            (self.plan.as_ref().unwrap().ferries[*fi].name.clone(), tr.frame(pc, s).1, v)
+        (0..self.ships.len()).map(|n| {
+            let fi = self.ferries[self.ships[n].0].0;
+            (self.plan.as_ref().unwrap().ferries[fi].name.clone(), self.ferry_place(pc, n, world.time).1, self.ferry_s(n, world.time).1)
         }).collect()
+    }
+
+    // ------------------------------------------------------------------ 売店（X-69）
+    /// 売店の品物 [(資源, 1 単位の値段)]
+    pub fn kiosk_prices() -> Vec<(&'static str, f64)> {
+        KIOSK_ITEMS.iter().filter_map(|r| citylife::BASE.iter().find(|b| b.0 == *r).map(|b| (*r, citylife::round2(b.1 * KIOSK_MARKUP)))).collect()
+    }
+
+    /// 売店のある乗り物（船・電車）の ID か
+    pub fn kiosk_id(cid: &str) -> bool {
+        cid.starts_with("mf-") || cid.starts_with("mt-")
+    }
+
+    /// 乗り物 cid の売店のブロックの番号
+    pub fn kiosk_in(world: &World, cid: &str) -> Option<usize> {
+        if !Self::kiosk_id(cid) {
+            return None;
+        }
+        world.constructs.get(cid)?.devs.iter().position(|d| d.as_ref().map_or(false, |d| d.def == "computer" && d.name == build::KIOSK))
+    }
+
+    fn kiosk_buy(world: &mut World, cid: &str, res: &str, amount: f64) -> String {
+        if world.creative() {
+            return "クリエイティブでは取引はありません".into();
+        }
+        let near = Self::kiosk_in(world, cid).map_or(false, |i| v3::dist(world.constructs[cid].voxel_center(i), world.player().pos) < KIOSK_REACH);
+        if !near {
+            return "売店から離れています".into();
+        }
+        let Some((_, price)) = Self::kiosk_prices().into_iter().find(|p| p.0 == res) else { return "その品物は扱っていません".into() };
+        let amount = amount.min(citylife::credits(world) / price).floor();
+        if !(amount > 0.0) {
+            return "クレジットが足りません".into();
+        }
+        let cost = citylife::round2(price * amount);
+        citylife::add_credits(world, -cost);
+        *world.player_mut().inventory.entry(res.to_string()).or_insert(0.0) += amount;
+        format!("{} {:.0} を {:.1} クレジットで買いました", world.registry.res_name(res), amount, cost)
     }
 
     fn where_(&mut self, world: &mut World, dt: f64) {
@@ -1118,7 +1335,10 @@ impl Addon for MegaSystem {
         log::info!(target: "megalopolis", "大都市圏：計画 {:.1} 秒", t0.elapsed().as_secs_f64());
         pave::apply(&mut world.planets[pi], &plan, &seed);
         let (mut a, mut b, mut r) = transit::bores_of(&plan.lines).unwrap_or_default();
-        for x in plan.malls.iter().flat_map(|m| m.bores(world.planets[pi].radius)) {
+        // 街の坑道・崖の階段のくり抜き（X-64）
+        let town = world.city().map(|ca| ca.cities.bores(pi)).unwrap_or_default();
+        let platform = transit::platform_bores(&world.planets[pi], &plan.lines);
+        for x in plan.malls.iter().flat_map(|m| m.bores(world.planets[pi].radius)).chain(town).chain(platform) {
             a.push(x.0);
             b.push(x.1);
             r.push(x.2);
@@ -1148,11 +1368,8 @@ impl Addon for MegaSystem {
                 self.at_node.entry(st.node.clone()).or_default().push(li);
             }
         }
-        for (fi, fr) in plan.ferries.iter().enumerate() {
-            if let Ok(tr) = Track::new(&format!("mega:{}", fr.id), pi, fr.p.clone(), Some(fr.u.clone()), &fr.name) {
-                self.ferries.push((fi, tr));
-            }
-        }
+        let ferries = plan.ferries.clone();
+        self.set_ferries(pi, &ferries);
         // 保存されていた車両・船は作り直す（位置は時刻で決まる）
         world.constructs.retain(|k, _| !(k.starts_with("mt-") || k.starts_with("mf-")));
         // 保存されていた建物・線路（手を加えていない物）：これからも出し入れする
@@ -1188,6 +1405,15 @@ impl Addon for MegaSystem {
             .map(|(k, _)| k.clone()).collect();
         out.extend(world.constructs.keys().filter(|k| k.starts_with("mt-") || k.starts_with("mf-")).cloned());
         out
+    }
+
+    /// 画面からの操作（参加者の操作はホストへ送られてここで動く）
+    fn call(&mut self, world: &mut World, path: &str, args: &[Val]) -> Option<Val> {
+        let s = |k: usize| args.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        match path {
+            "kiosk.buy" => Some(Val::from(Self::kiosk_buy(world, s(0), s(1), args.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0)))),
+            _ => None,
+        }
     }
 
     fn before_physics(&mut self, world: &mut World, dt: f64) -> HashSet<String> {

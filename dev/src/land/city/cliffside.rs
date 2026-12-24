@@ -24,7 +24,9 @@ use crate::util::v3::{M3, V3};
 use super::cities::{base_name, name_of, region_of, GenCtx};
 use super::types::*;
 use super::util::*;
-use super::{blockify, citylife};
+use super::shopfront::{self, Roof};
+use super::terraces::{self, Path};
+use super::{blockify, citylife, mine};
 
 /// 1 つの惑星の崖の町の上限
 pub const MAX_TOWNS: usize = 12;
@@ -335,7 +337,8 @@ pub fn mine_town(pl: &Planet, pi: usize, site: &Site, tail: &str, decay: f64, rn
     }
     let mut c = City::new(&format!("{}{}-{tail}", pl.id, pi), "", "surface", pi);
     c.decay = decay;
-    if !build(&mut c, pl, site, rng) {
+    // 坑道の入り口を作れない崖には、鉱山の町を作らない（ふつうの鉱山にする）
+    if !build(&mut c, pl, site, rng) || !mine::has(&c) {
         return None;
     }
     let mut name = base_name(&name_of(rng, g.used_names, false)) + "鉱山";
@@ -359,6 +362,8 @@ pub struct Lot {
     pub edge: bool,
     pub gx: f64,
     pub gz: f64,
+    /// 2.5 m おきの地面の高さ [x][z]
+    pub s: [[f64; 3]; 3],
 }
 
 /// 育てた区画（足した順）
@@ -468,7 +473,8 @@ fn grow(pl: &Planet, site: &Site, rng: &mut Rng) -> (M3, f64, i64, Grown) {
         let (iu, ju) = (x.node / nl, x.node % nl);
         let k = (iu as i64, ju as i64);
         grown.keys.push(k);
-        grown.map.insert(k, Lot { h: hc[iu][ju], hi: hi[iu][ju], lo: lo[iu][ju], edge: edge[iu][ju], gx: gx[iu][ju], gz: gz[iu][ju] });
+        grown.map.insert(k, Lot { h: hc[iu][ju], hi: hi[iu][ju], lo: lo[iu][ju], edge: edge[iu][ju], gx: gx[iu][ju], gz: gz[iu][ju],
+                               s: [0, 1, 2].map(|a| [0, 1, 2].map(|b| hh(a + 2 * iu, b + 2 * ju))) });
     }
     (fr, r0, nli, grown)
 }
@@ -482,6 +488,44 @@ fn yard_of(grown: &Grown, role: &HashMap<(i64, i64), &'static str>) -> Option<(i
         let (a, b) = near(i, j).fold((f64::MIN, f64::MAX), |m, q| (m.0.max(grown.map[&q].hi), m.1.min(grown.map[&q].lo)));
         (a - b, (i, j))
     }).filter(|x| x.0 < 7.0).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1)
+}
+
+/// 崖の鉱山町の坑道の入り口：町の縁の通りから、町の外の山へ入る所。広場に近い物から試す
+fn pit_of(pl: &Planet, city: &City, fr: M3, r0: f64, grown: &Grown, role: &mut HashMap<(i64, i64), &'static str>) -> Option<mine::Mouth> {
+    let way = |role: &HashMap<(i64, i64), &'static str>, k: (i64, i64)| matches!(role.get(&k), Some(&("street" | "stair" | "plaza")));
+    let c0 = grown.keys[0];
+    let mut cand: Vec<(i64, (i64, i64), (i64, i64))> = vec![];
+    for &k in &grown.keys {
+        let house = role[&k] == "house";
+        if !way(role, k) && !(house && NB4.iter().any(|d| way(role, (k.0 + d.0, k.1 + d.1)))) || grown.map[&k].hi - grown.map[&k].lo > terraces::STEEP {
+            continue;
+        }
+        for d in NB4 {
+            if !grown.has((k.0 + d.0, k.1 + d.1)) {
+                cand.push(((k.0 - c0.0).abs() + (k.1 - c0.1).abs() + if house { 8 } else { 0 }, k, d));
+            }
+        }
+    }
+    cand.sort();
+    let lot = |p: V3| {
+        let q = sub(add(pl.center, p), city.x);
+        (((dot(q, fr[0]) + HALF) / LOT).floor() as i64, ((dot(q, fr[2]) + HALF) / LOT).floor() as i64)
+    };
+    for (_, k, d) in cand.into_iter().take(160) {
+        let (x, z) = mid(k.0, k.1);
+        let inw = add(scl(fr[0], d.0 as f64), scl(fr[2], d.1 as f64));
+        let p = unit(sub(add(add(add(city.x, scl(fr[0], x)), scl(fr[2], z)), scl(inw, LOT / 2.0 + 1.0)), pl.center));
+        let v = &grown.map[&k];
+        let edge = (0..3).map(|t| match d { (1, 0) => v.s[2][t], (-1, 0) => v.s[0][t], (0, 1) => v.s[t][2], _ => v.s[t][0] }).fold(f64::MIN, f64::max);
+        let clear = |o: V3, f: &M3, half: i64, len: i64| (0..=len + 1).all(|a| (-half - 1..=half + 1).all(|b| !grown.has(lot(madd(madd(o, f[2], -a as f64), f[0], b as f64)))));
+        if let Some(m) = mine::dug(pl, p, scl(inw, -1.0), 0.7, r0 + edge, &clear) {
+            if role[&k] == "house" {
+                role.insert(k, "street");
+            }
+            return Some(m);
+        }
+    }
+    None
 }
 
 /// 海の崖の町の船着き場：いちばん低い列から海へ向かって、水に入った所に桟橋を出す
@@ -549,11 +593,11 @@ fn layout(style: &str, grown: &Grown, nl: i64) -> HashMap<(i64, i64), &'static s
         let slope = (v.hi - v.lo) / LOT;
         let lower = NB4.iter().map(|(di, dj)| (i + di, j + dj)).filter(|q| grown.has(*q)).any(|q| band[&q] < band[&(i, j)]);
         let r = if slope > 1.0 {
-            if i % 7 == 3 { "stair" } else { "house" } // 崖の面：段々の家と、ところどころ下る階段
+            if terraces::column(i) { "stair" } else { "house" } // 崖の面：段々の家と、ところどころ下る階段
         } else if lower && (i * 7 + j) % 3 != 0 {
             "street" // 等高線の通り（帯の下の縁）
-        } else if slope > 0.2 && i % 7 == 3 {
-            "stair" // 坂を下る階段の路地
+        } else if terraces::column(i) {
+            if slope > 0.2 { "stair" } else { "street" } // 坂を下る階段の路地（列の途中で途切れない）
         } else if slope <= 0.2 && (j - c0).rem_euclid(5) == 0 {
             "street" // 平らな所：縁に沿う通り
         } else {
@@ -561,67 +605,182 @@ fn layout(style: &str, grown: &Grown, nl: i64) -> HashMap<(i64, i64), &'static s
         };
         role.insert((i, j), r);
     }
+    link(grown, &mut role, c0);
     role
 }
 
-/// 通り・階段・広場の箱（区画の坂に沿って段にする）
-fn paths(city: &mut City, pl: &Planet, fr: M3, r0: f64, grown: &Grown, role: &HashMap<(i64, i64), &'static str>, style: &str) {
-    let col = path_c(style);
-    let pc = pl.center;
-    for &(i, j) in &grown.keys {
-        let rl = role[&(i, j)];
-        if rl == "house" {
+/// 家に囲まれて離れた通りを、広場につながる通りまで（急でない区画を通って）つなぐ。つなげなければ家にする
+fn link(grown: &Grown, role: &mut HashMap<(i64, i64), &'static str>, c0: i64) {
+    let mut main: HashSet<(i64, i64)> = HashSet::new();
+    let spread = |from: (i64, i64), role: &HashMap<(i64, i64), &'static str>, into: &mut HashSet<(i64, i64)>| {
+        let mut go = vec![from];
+        while let Some(k) = go.pop() {
+            if role.get(&k).is_some_and(|r| *r != "house") && into.insert(k) {
+                go.extend(NB4.iter().map(|d| (k.0 + d.0, k.1 + d.1)));
+            }
+        }
+    };
+    spread((c0, c0), role, &mut main);
+    for &k in &grown.keys {
+        if role[&k] == "house" || main.contains(&k) {
             continue;
         }
-        let v = &grown.map[&(i, j)];
-        let lx = (i as f64 + 0.5) * LOT - HALF;
-        let lz = (j as f64 + 0.5) * LOT - HALF;
-        let dh = v.hi - v.lo;
-        let n = (dh / 0.45).ceil().clamp(1.0, 10.0) as i64;
-        // 段は区画の坂を上る向きに並べる（上る側の縁がいちばん高い段。A-39：外向きを下り坂と決めていて、逆向きの階段があった）
-        let along_x = v.gx.abs() > v.gz.abs();
-        let up_s = if (if along_x { v.gx } else { v.gz }) >= 0.0 { 1.0 } else { -1.0 };
-        let nf = n as f64;
-        for s in 0..n {
-            let sf = s as f64;
-            let top = v.hi - dh * sf / nf;
-            let u = up_s * LOT * (0.5 - (sf + 0.5) / nf); // 区画の真ん中から、上る向きへの位置
-            let p = add(add(city.x, scl(fr[0], lx + if along_x { u } else { 0.0 })), scl(fr[2], lz + if along_x { 0.0 } else { u }));
-            let dd = unit(sub(p, pc));
-            let bot = (v.lo - 0.6).max(top - dh / nf - 1.2); // 段の板（崖の面で縁まで埋めると白い刃のようになる）
-            let mid = (top + bot) / 2.0;
-            let e = if along_x {
-                [LOT / nf / 2.0 + 0.05, (top - bot) / 2.0, LOT / 2.0 + 0.05]
-            } else {
-                [LOT / 2.0 + 0.05, (top - bot) / 2.0, LOT / nf / 2.0 + 0.05]
-            };
-            let k = if rl != "stair" { 1.0 } else { 0.94 };
-            let c = sub(madd(pc, dd, r0 + mid), city.x);
-            city.add(c, fr, e, scl(col, k), None, true, -1, "ground");
+        // 幅優先でいちばん近いつながった通りまで。急でない区画だけで行けなければ、急な区画も（折り返し階段になる）
+        let mut from: HashMap<(i64, i64), (i64, i64)> = HashMap::new();
+        let hit = [terraces::STEEP, f64::INFINITY].into_iter().find_map(|steep| {
+            from = HashMap::from([(k, k)]);
+            let mut q = std::collections::VecDeque::from([k]);
+            while let Some(a) = q.pop_front() {
+                if main.contains(&a) {
+                    return Some(a);
+                }
+                for d in NB4 {
+                    let b = (a.0 + d.0, a.1 + d.1);
+                    let Some(v) = grown.map.get(&b) else { continue };
+                    if from.contains_key(&b) || (role[&b] == "house" && v.hi - v.lo > steep) {
+                        continue;
+                    }
+                    from.insert(b, a);
+                    q.push_back(b);
+                }
+            }
+            None
+        });
+        match hit {
+            Some(mut a) => {
+                while a != k {
+                    a = from[&a];
+                    if role[&a] == "house" {
+                        role.insert(a, "street");
+                    }
+                }
+                spread(k, role, &mut main);
+            }
+            None => {
+                let mut part = HashSet::new();
+                spread(k, role, &mut part);
+                if part.len() < 4 {
+                    part.into_iter().for_each(|a| { role.insert(a, "house"); });
+                }
+            }
         }
     }
 }
 
-/// 崖の面の坑道の入り口：岩の塊に、通りへ開いた穴と木の枠と線路
-fn adit_voxels(k: &mut Kit, ox: i64, oz: i64, base: i64, low: i64, door: (i64, i64)) {
-    let e = LOT as i64 - 1;
-    k.fill(ox as f64, low as f64, oz as f64, (ox + e) as f64, (base + 5) as f64, (oz + e) as f64, "rock");
-    for d in 0..=3 {
-        for s in -1..=1i64 {
-            let (x, z) = if door.0 != 0 { (if door.0 > 0 { ox + e - d } else { ox + d }, oz + 2 + s) } else { (ox + 2 + s, if door.1 > 0 { oz + e - d } else { oz + d }) };
-            k.clear(x as f64, base as f64, z as f64, x as f64, (base + 2) as f64, z as f64);
-            if d == 0 && s != 0 {
-                k.fill(x as f64, base as f64, z as f64, x as f64, (base + 2) as f64, z as f64, "wood");
+/// 通り・階段・広場の箱。折り返し階段の所は、地面をくり抜く
+fn paths(city: &mut City, pl: &Planet, fr: M3, r0: f64, grown: &Grown, role: &HashMap<(i64, i64), &'static str>, style: &str) -> HashMap<(i64, i64), Path> {
+    let col = path_c(style);
+    let pc = pl.center;
+    let out = terraces::lay(grown, role);
+    let dir = |x: f64, z: f64| unit(sub(add(add(city.x, scl(fr[0], x)), scl(fr[2], z)), pc));
+    let (mut boxes, mut bores) = (vec![], vec![]);
+    for &(i, j) in &grown.keys {
+        let Some(p) = out.get(&(i, j)) else { continue };
+        let (lx, lz) = mid(i, j);
+        let c = scl(col, if role[&(i, j)] != "stair" { 1.0 } else { 0.94 });
+        for s in &p.slabs {
+            let d = dir(lx + (s.x.0 + s.x.1) / 2.0, lz + (s.z.0 + s.z.1) / 2.0);
+            let pad = if s.walk { 0.03 } else { 0.0 };
+            let e = [(s.x.1 - s.x.0) / 2.0 + pad, (s.top - s.bot) / 2.0, (s.z.1 - s.z.0) / 2.0 + pad];
+            boxes.push((sub(madd(pc, d, r0 + (s.top + s.bot) / 2.0), city.x), e, c));
+        }
+        if let Some((a, b)) = p.cut {
+            for (x, z) in [(1.25, 1.25), (1.25, -1.25), (-1.25, 1.25), (-1.25, -1.25)] {
+                let d = dir(lx + x, lz + z);
+                bores.push((scl(d, r0 + a), scl(d, r0 + b.max(a + 0.1)), 1.75));
             }
-            if d == 0 {
-                k.fill(x as f64, (base + 3) as f64, z as f64, x as f64, (base + 3) as f64, z as f64, "wood");
-            }
-            if s == 0 {
-                k.fill(x as f64, (base - 1) as f64, z as f64, x as f64, (base - 1) as f64, z as f64, "steel");
+        } else {
+            // 地面が通りの上に出ている所を削る
+            const Q: [f64; 3] = [-1.7, 0.0, 1.7];
+            let q: Vec<(f64, f64)> = Q.iter().flat_map(|x| Q.iter().map(move |z| (*x, *z))).collect();
+            let ds: Vec<V3> = q.iter().map(|(x, z)| dir(lx + x, lz + z)).collect();
+            for (((x, z), d), g) in q.iter().zip(&ds).zip(ground(pl, &ds).0) {
+                let top = p.tops(*x, *z).fold(f64::MIN, f64::max);
+                if g - r0 > top + 0.4 {
+                    bores.push((scl(*d, r0 + top + 1.5), scl(*d, g.max(r0 + top + 1.6)), 1.75));
+                }
             }
         }
     }
-    k.light(ox + 2, base + 2, oz + 2, &LightOpt { name: Some("坑道の明かり".into()), ..Default::default() });
+    for (c, e, col) in boxes {
+        city.add(c, fr, e, col, None, true, -1, "ground");
+    }
+    city.bores.extend(bores);
+    out
+}
+
+/// 区画の真ん中（街ローカルの面の座標）
+fn mid(i: i64, j: i64) -> (f64, f64) {
+    ((i as f64 + 0.5) * LOT - HALF, (j as f64 + 0.5) * LOT - HALF)
+}
+
+/// 坑道 1 本：入り口の区画 (i, j) の床 base から、坂を上る向き dir へ。(幹の折れ線)。岩が薄い・となりの家の土台に当たるなら None
+fn tunnel(pl: &Planet, city: &City, fr: M3, r0: f64, grown: &Grown, (i, j): (i64, i64), base: f64, dir: (f64, f64)) -> Option<Vec<V3>> {
+    let (x0, z0) = mid(i, j);
+    let at = |s: f64, y: f64| {
+        let q = unit(sub(add(add(city.x, scl(fr[0], x0 + dir.0 * s)), scl(fr[2], z0 + dir.1 * s)), pl.center));
+        scl(q, r0 + y)
+    };
+    let y = |s: f64| base + ADIT_AXIS - 0.35 * (s - ADIT_IN).max(0.0);
+    let ss: Vec<f64> = (0..=24).map(|k| ADIT_IN + k as f64).collect();
+    let q: Vec<V3> = ss.iter().map(|s| at(*s, y(*s))).collect();
+    let (g, w) = ground(pl, &q.iter().map(|q| unit(*q)).collect::<Vec<_>>());
+    for (k, s) in ss.iter().enumerate() {
+        let need = if *s < 5.0 { 0.0 } else if *s < 18.0 { ADIT_R + 1.5 } else { 5.5 };
+        if w[k] > g[k] || g[k] - norm(q[k]) < need {
+            return None;
+        }
+        let c = |d: f64, o: f64| ((o + d * s + HALF) / LOT).floor() as i64;
+        for side in [-1.0, 1.0] {
+            let k = (c(dir.0, x0 - dir.1 * side * ADIT_R), c(dir.1, z0 + dir.0 * side * ADIT_R));
+            if k != (i, j) && grown.map.get(&k).is_some_and(|v| v.lo - 2.0 < y(*s) + ADIT_R) {
+                return None;
+            }
+        }
+    }
+    Some(vec![at(0.0, base + ADIT_AXIS), q[0], q[18]])
+}
+
+/// 崖の坑道：半径・床から軸までの高さ・平らな所の長さ（入り口の岩を抜けるまで）
+const ADIT_R: f64 = 1.9;
+const ADIT_AXIS: f64 = 1.6;
+const ADIT_IN: f64 = 3.8;
+
+/// 崖の面の坑道の入り口：岩の塊に、通りへ開いた穴と木の枠。奥はそのまま山の中の坑道（dir）へ続く
+fn adit_voxels(k: &mut Kit, ox: i64, oz: i64, base: i64, low: i64, door: (i64, i64), dir: (f64, f64)) {
+    let e = LOT as i64 - 1;
+    k.fill(ox as f64, low as f64, oz as f64, (ox + e) as f64, (base + 5) as f64, (oz + e) as f64, "rock");
+    let (cx, cz) = (ox + 2, oz + 2);
+    // 坑道の通る所
+    for x in ox..=ox + e {
+        for z in oz..=oz + e {
+            let (a, b) = ((x - cx) as f64, (z - cz) as f64);
+            let s = (a * dir.0 + b * dir.1).max(0.0);
+            let side = (a - s * dir.0).hypot(b - s * dir.1);
+            for y in base..=base + 3 {
+                if side.hypot(y as f64 + 0.5 - base as f64 - ADIT_AXIS) < ADIT_R {
+                    k.clear(x as f64, y as f64, z as f64, x as f64, y as f64, z as f64);
+                }
+            }
+        }
+    }
+    // 通りから真ん中まで（幅 3 m）
+    for d in 0..=2 {
+        for s in -1..=1i64 {
+            let (x, z) = if door.0 != 0 { (if door.0 > 0 { ox + e - d } else { ox + d }, cz + s) } else { (cx + s, if door.1 > 0 { oz + e - d } else { oz + d }) };
+            k.clear(x as f64, base as f64, z as f64, x as f64, (base + 2) as f64, z as f64);
+            if d == 0 {
+                k.fill(x as f64, (base + 3) as f64, z as f64, x as f64, (base + 3) as f64, z as f64, "wood");
+            }
+        }
+        if d == 0 {
+            for s in [-2, 2] {
+                let (x, z) = if door.0 != 0 { (if door.0 > 0 { ox + e } else { ox }, cz + s) } else { (cx + s, if door.1 > 0 { oz + e } else { oz }) };
+                k.fill(x as f64, base as f64, z as f64, x as f64, (base + 3) as f64, z as f64, "wood");
+            }
+        }
+    }
+    k.light(cx, base + 4, cz, &LightOpt { color: Some([1.0, 0.8, 0.5]), name: Some("坑道の明かり".into()), ..Default::default() });
 }
 
 /// 家 1 軒（Kit のセル）。ox, oz：区画の角（クラスターの原点から）、base：床の高さ、low：土台の下
@@ -754,7 +913,7 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
             best = Some((sc, fr, r0, nl, grown, role));
         }
     }
-    let Some((sc, fr, r0, _nl, grown, role)) = best else { return false };
+    let Some((sc, fr, r0, nl, grown, role)) = best else { return false };
     if sc < MIN_SCENIC {
         return false;
     }
@@ -767,6 +926,7 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
                 role.insert((i + a, j + b), "yard");
             }
         }
+        link(&grown, &mut role, nl / 2);
     }
     city.scenic = sc;
     let style = site.style;
@@ -780,25 +940,33 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
     city.blocks = vec![];
     city.links = vec![];
     city.stairs = vec![];
-    paths(city, pl, fr, r0, &grown, &role, style);
+    let pit = if site.mine { pit_of(pl, city, fr, r0, &grown, &mut role) } else { None };
+    let ways = paths(city, pl, fr, r0, &grown, &role, style);
     // 家：5×5 区画ごとにまとめる
     let houses: Vec<(i64, i64)> = grown.keys.iter().filter(|k| role[k] == "house").cloned().collect();
     let n_church = (houses.len() / 60).max(1);
     let church_at: HashSet<usize> =
         if houses.is_empty() { HashSet::new() } else { choice_noreplace(rng, houses.len(), n_church.min(houses.len())).into_iter().collect() };
     let mut clusters: BTreeMap<(i64, i64), Vec<CliffHouse>> = BTreeMap::new();
+    let mut galleries: Vec<(V3, V3)> = vec![];
     // 崖の面の、通りに面した区画の 1 割ほどは坑道の入り口（鉱山の町）
-    let mut adits = 0;
     let adit_max = if site.mine { (houses.len() / 25).max(2) } else { 0 };
+    let mut halls: Vec<V3> = vec![];
     for (hn, &(i, j)) in houses.iter().enumerate() {
         let v = &grown.map[&(i, j)];
         let nb: Vec<((i64, i64), Option<&str>)> = NB4.iter().map(|&(di, dj)| ((di, dj), role.get(&(i + di, j + dj)).copied())).collect();
         // 扉は通り・階段・広場に面した側（無ければ下り坂の側 +z）
-        let door = nb.iter().find(|(_, rl)| matches!(rl, Some("street" | "stair" | "plaza"))).map_or((0, 1), |x| x.0);
+        let mut door = nb.iter().find(|(_, rl)| matches!(rl, Some("street" | "stair" | "plaza"))).map_or((0, 1), |x| x.0);
         let lo_ = v.lo.floor() as i64 - 1;
         let mut base = (v.hi + 0.1).ceil() as i64;
+        // 扉の前の通りの高さ（折り返し階段なら踊り場のどれか）のうち、y にいちばん近いもの
+        let level = |d: (i64, i64), y: f64| {
+            let p = ways.get(&(i + d.0, j + d.1))?;
+            p.edge((-d.0, -d.1), 0.0).into_iter().filter(|h| *h > v.lo + 0.4 && *h < v.hi + 1.0).min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))
+        };
         if v.hi - v.lo > LOT {
-            base = (v.lo + 1.5).ceil() as i64; // 崖の面：低い側に建て、背中は崖に埋める（段々に重なる。土台の柱にしない）
+            // 崖の面：低い側に建て、背中は崖に埋める（段々に重なる。土台の柱にしない）。床は扉の前の通りに合わせる
+            base = level(door, v.lo + 1.5).map_or((v.lo + 1.5).ceil(), f64::round) as i64;
         }
         let mut stories = rng.integers(st.stories.0, st.stories.1 + 1);
         if style == "cuenca" && v.edge {
@@ -807,9 +975,39 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
         if v.hi - v.lo > LOT {
             stories = stories.max(4.min(((v.hi - base as f64) / 3.0).ceil() as i64)); // 区画の上の縁まで届く（家の列の間に崖が見えない）
         }
-        let adit = adits < adit_max && v.hi - v.lo > 0.8 * LOT && nb.iter().any(|(_, r)| matches!(r, Some("street" | "stair" | "plaza"))) && hn % 3 == 0;
-        adits += adit as usize;
-        let balcony = !adit && style == "cuenca" && v.edge && nb[2].1.is_none();
+        // 坑道：通りから入り、山の中の広間まで続く。続けられない所には作らない
+        let l = v.gx.hypot(v.gz).max(1e-9);
+        let dir = (v.gx / l, v.gz / l);
+        let mut adit = None;
+        if halls.len() < adit_max && v.hi - v.lo > 0.8 * LOT {
+            for (d, _) in &nb {
+                let Some(h) = level(*d, v.lo + 1.0) else { continue };
+                if d.0 as f64 * dir.0 + d.1 as f64 * dir.1 > 0.5 {
+                    continue; // 山側から入る形
+                }
+                let Some(t) = tunnel(pl, city, fr, r0, &grown, (i, j), h.round(), dir) else { continue };
+                let end = t[2];
+                if halls.iter().any(|q| norm(sub(*q, end)) < 9.0) {
+                    continue;
+                }
+                (door, base, adit) = (*d, h.round() as i64, Some(dir));
+                let up = unit(end);
+                city.bores.extend(t.windows(2).map(|w| (w[0], w[1], ADIT_R)));
+                city.bores.push((madd(end, up, 1.2), madd(end, up, 1.3), 3.6));
+                // 近い広間どうしをつなぐ
+                if let Some(q) = halls.iter().min_by(|a, b| norm(sub(**a, end)).total_cmp(&norm(sub(**b, end)))) {
+                    let run = norm(sub(*q, end));
+                    if run < 90.0 && (norm(*q) - norm(end)).abs() < 0.45 * run && mine::covered(pl, end, *q, ADIT_R) {
+                        city.bores.push((end, *q, ADIT_R));
+                        galleries.push((end, *q));
+                    }
+                }
+                galleries.push((t[1], end));
+                halls.push(end);
+                break;
+            }
+        }
+        let balcony = adit.is_none() && style == "cuenca" && v.edge && nb[2].1.is_none();
         let wall = st.walls[rng.integers(0, st.walls.len() as i64) as usize].to_string();
         let seed = rng.integers(0, 1 << 30);
         clusters.entry((i.div_euclid(CLUSTER), j.div_euclid(CLUSTER))).or_default().push(CliffHouse {
@@ -821,10 +1019,13 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
             wall,
             door,
             balcony,
-            church: !adit && !site.mine && church_at.contains(&hn),
+            church: adit.is_none() && !site.mine && church_at.contains(&hn),
             adit,
             seed,
         });
+    }
+    for (a, b) in galleries {
+        mine::frames(city, pl, &mine::along(&[a, b], 5.0, 8.0));
     }
     let cl = CLUSTER as f64 * LOT;
     for ((ci, cj), hs) in clusters {
@@ -838,6 +1039,9 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
             radius: cl * 0.75 + 10.0,
         });
     }
+    if let Some(m) = pit {
+        mine::place(city, pl, m);
+    }
     if let Some((i, j)) = yard {
         let (x, z) = ((i as f64 + 0.5) * LOT - HALF, (j as f64 + 0.5) * LOT - HALF);
         city.blocks.push(BlockEntry { bld: -1, kind: BlockKind::Lazy { kind: "hoist".into(), x, z, yaw: 0.0, seed: 1 },
@@ -847,10 +1051,17 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
         harbor(city, pl, fr, &grown);
     }
     // 広場に店と住民
-    let p = add(add(city.x, scl(fr[0], -4.0)), scl(fr[2], -4.0));
-    let d = unit(sub(p, pc));
-    let gg = ground(pl, &[d]).0[0];
-    citylife::build_shop(city, rng, sub(madd(pc, d, gg + 0.05), city.x), frame(d, Some(fr[2])), 6.0, 5.0, 0, "trader", true);
+    let k0 = (nl / 2 - 1, nl / 2 - 1);
+    let (x, z) = mid(k0.0, k0.1);
+    let wall = st.walls[rng.integers(0, st.walls.len() as i64) as usize];
+    // 町の家と同じ作り：白い壁に平らな屋根と青い横木、または瓦の屋根
+    let look = if style == "santorini" {
+        shopfront::Look { wall, floor: wall, lintel: "hull_blue", roof: Roof::Flat(wall) }
+    } else {
+        shopfront::Look { wall, floor: "wood", lintel: "wood", roof: Roof::Tier("clay") }
+    };
+    let low = r0 + ways.get(&k0).map_or(0.0, |p| p.slabs.iter().map(|s| s.top).fold(0.0, f64::max)) + 0.02;
+    shopfront::stand(city, pl, rng, add(add(city.x, scl(fr[0], x)), scl(fr[2], z)), fr[2], &look, (2, 2), low, 0, "trader");
     for &(i, j) in grown.keys.iter().step_by(9) {
         if matches!(role[&(i, j)], "street" | "plaza") {
             let v = &grown.map[&(i, j)];
@@ -878,8 +1089,8 @@ pub fn realize(city: &City, bl: &BlockEntry) -> Option<(Vec<Vox>, V3, M3, f64, S
         let hx = round_i((h.i as f64 * LOT - HALF) - ox);
         let hz = round_i((h.j as f64 * LOT - HALF) - oz);
         let mut rng = Rng::new(h.seed);
-        if h.adit {
-            adit_voxels(&mut k, hx, hz, h.base - y0, h.lo - y0, h.door);
+        if let Some(dir) = h.adit {
+            adit_voxels(&mut k, hx, hz, h.base - y0, h.lo.min(h.base - 1) - y0, h.door, dir);
             continue;
         }
         house_voxels(&mut k, hx, hz, h.base - y0, h.lo - y0, h.stories, &h.wall, &mut rng, style, h.door, h.balcony, h.church);

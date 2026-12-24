@@ -150,6 +150,7 @@ pub fn voxel_info(world: &mut World, cid: &str, i: usize) -> String {
         }
         let beh = dd.s("behavior", "");
         let hint = match t {
+            "computer" if d.name == crate::land::megalopolis::build::KIOSK && crate::land::megalopolis::MegaSystem::kiosk_id(cid) => "E 買い物をする",
             "computer" => "E 起動/停止・P プログラム",
             "thruster" => "E 点火・止めるのはバルブで",
             "valve" => "E 開閉・P 開き具合",

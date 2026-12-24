@@ -18,7 +18,7 @@ use crate::util::v3::{self, M3, V3};
 use super::cities::{base_name, name_of, GenCtx};
 use super::types::*;
 use super::util::*;
-use super::{blockify, citylife};
+use super::{blockify, citylife, shopfront};
 
 /// 大空洞のうち地下都市にする割合
 pub const SHARE: f64 = 0.6;
@@ -206,7 +206,12 @@ pub fn build(city: &mut City, pl: &Planet, cv: &Cavern, rng: &mut crate::util::r
         });
     }
     // 広場の角に店、通り・広場に住民
-    citylife::build_shop(city, rng, [-lf, 0.14, -lf], eye, 6.0, 5.0, 0, "trader", true);
+    let wall = WALLS[rng.integers(0, WALLS.len() as i64) as usize];
+    let look = shopfront::Look { wall, floor: wall, lintel: "wood", roof: shopfront::Roof::Flat(if wall != "hull_dark" { "hull_dark" } else { "rock" }) };
+    let base = [-lf, 0.14, -lf];
+    shopfront::put(city, shopfront::shell(&look, 2, 2).voxels(), base, eye, 0, 10.0, "店");
+    citylife::signboard(city, base, eye, 1.4, 2.5, 2.6, 0, "trader");
+    citylife::furnish_shop(city, rng, base, eye, 3.5, 3.5, 0, "trader", shopfront::CEIL);
     for &(i, j) in keys.iter().step_by(5) {
         if matches!(lots[&(i, j)].role, "street" | "plaza") {
             let wander = rng.uniform(1.5, 3.0);

@@ -383,12 +383,12 @@ fn add_rails(w: &mut World, key: &str, tr: &Track, lift: f64) {
 }
 
 /// 3 両の編成を tr の 40 m の所に置き、速さ v で終わりの近くまで走らせる → (進んだ所, 車輪の浮き, 横のずれ)
-fn run_train(w: &mut World, tr: &Track, v: f64) -> (f64, f64, f64) {
+fn run_train(w: &mut World, tr: &Track, v: f64, vox: &[alpedia::core::buildkit::Vox]) -> (f64, f64, f64) {
     use alpedia::land::megalopolis::build;
     let pc = w.planets[0].center;
     let (rm, xm, _) = tr.frame(pc, 40.0);
     let org = v3::add(xm, v3::mv(&rm, build::car_origin_local(1)));
-    let mut c = alpedia::core::buildkit::construct_from_voxels(&w.registry, &build::train("hull_red", 3), org, &rm, build::CAR_S, "電車", Some("mt-t")).unwrap();
+    let mut c = alpedia::core::buildkit::construct_from_voxels(&w.registry, vox, org, &rm, build::CAR_S, "電車", Some("mt-t")).unwrap();
     c.no_contact = true;
     let cid = w.add_construct(c);
     let eye = v3::add(xm, [0.0, 30.0, 0.0]);
@@ -448,11 +448,17 @@ fn rail_train_follows_crests_sags_and_curves() {
     }
     let tr = Track::new("mid", 0, pts, None, "").unwrap();
     add_rails(&mut w, "own", &tr, 0.0);
-    let (end, lift, side) = run_train(&mut w, &tr, 14.0);
-    assert!(end > tr.length - 50.0, "終わりの近くまで走る {end}");
-    // 坂が 16% 折れる所を 14 m/s で通ると、弾道で 0.25 m まで跳ねる。横の案内が効く高さ（RAIL_HOLD_UP）までに収まればよい
-    assert!(lift < 0.3, "車輪が大きく浮かない {lift:.2}");
-    assert!(side < 0.3, "車輪が横へ外れない {side:.2}");
+    // 普通の電車と、個室・売店・展望デッキのある長距離列車（X-69）
+    use alpedia::land::megalopolis::build;
+    for vox in [build::train("hull_red", 3), build::long_train("hull_red")] {
+        let (end, lift, side) = run_train(&mut w, &tr, 14.0, &vox);
+        w.constructs.shift_remove("mt-t");
+        run_for(&mut w, 1.5); // 同じ ID で次の編成を置いても、前の編成の車輪の記録を使わない
+        assert!(end > tr.length - 50.0, "終わりの近くまで走る {end}");
+        // 坂が 16% 折れる所を 14 m/s で通ると、弾道で 0.25 m まで跳ねる。横の案内が効く高さ（RAIL_HOLD_UP）までに収まればよい
+        assert!(lift < 0.3, "車輪が大きく浮かない {lift:.2}");
+        assert!(side < 0.3, "車輪が横へ外れない {side:.2}");
+    }
 }
 
 /// 別の線路と平面で交わっても、その線路へ乗り移らない（X-60）。交わる線のレールが 5 cm 高いと、近い方として選ばれて外れた
@@ -470,7 +476,7 @@ fn rail_train_keeps_its_track_at_level_crossings() {
     add_rails(&mut w, "own", &tr, 0.0);
     add_rails(&mut w, "a", &line(110.0, 13.0, -60.0, 60.0), 0.05);
     add_rails(&mut w, "b", &line(190.0, 33.0, -60.0, 60.0), 0.05);
-    let (end, _, side) = run_train(&mut w, &tr, 12.0);
+    let (end, _, side) = run_train(&mut w, &tr, 12.0, &alpedia::land::megalopolis::build::train("hull_red", 3));
     assert!(end > tr.length - 50.0, "終わりの近くまで走る {end}");
     assert!(side < 0.3, "交わる線へ乗り移らない {side:.2}");
 }

@@ -219,6 +219,14 @@ impl Timeline {
     }
 }
 
+/// 長距離列車（個室・売店・展望デッキつき。X-69）の走る路線の長さ（m）。急カーブの多い軽便鉄道は除く
+pub const LONG: f64 = 12000.0;
+
+/// 長さ length m・規格 tier の路線は長距離列車か
+pub fn is_long(length: f64, tier: u8) -> bool {
+    length >= LONG && tier != super::tier::NARROW.no
+}
+
 pub fn trains_for(length: f64) -> i64 {
     1.max((length / TRAIN_EVERY).ceil() as i64)
 }

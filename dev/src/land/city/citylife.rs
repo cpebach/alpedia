@@ -201,14 +201,30 @@ pub const LIGHT_COL: V3 = [0.9, 0.95, 1.0];
 /// 店（商人）・不動産屋：中にカウンターと NPC。walls=false：既にある建物の中に置く。屋根の上（壁を作ったとき）を返す
 #[allow(clippy::too_many_arguments)]
 pub fn build_shop(city: &mut City, rng: &mut Rng, base: V3, fr: M3, w: f64, d: f64, b: i64, role: &str, with_walls: bool) -> Option<V3> {
+    let top = with_walls.then(|| {
+        let top = walls(city, base, fr, w, d, b, &[0.0], &[], "wall");
+        signboard(city, base, fr, (w / 2.0 - 0.3).min(2.2), d / 2.0, DOOR_H + 0.55, b, role);
+        top
+    });
+    furnish_shop(city, rng, base, fr, w, d, b, role, H_IN);
+    top
+}
+
+/// 店の看板（扉の上の光る板）と、扉の前の光る敷物。front：真ん中から壁の外の面まで、h：看板の真ん中の高さ
+#[allow(clippy::too_many_arguments)]
+pub fn signboard(city: &mut City, base: V3, fr: M3, half: f64, front: f64, h: f64, b: i64, role: &str) {
+    let [_, u, z] = fr;
+    let sc = sign(role);
+    city.add(madd(madd(base, u, h), z, front + 0.08), fr, [half, 0.3, 0.06], sc, Some(sc), false, b, "sign");
+    city.add(madd(madd(base, u, 0.02), z, front + 0.6), fr, [DOOR_W / 2.0, 0.02, 0.5], scl(sc, 0.6), Some(scl(sc, 0.6)), false, b, "neon");
+}
+
+/// 店の中：カウンター・棚・明かり・店員。w, d：壁の外の面までの大きさ（壁の厚さは T）、ceil：天井の高さ
+#[allow(clippy::too_many_arguments)]
+pub fn furnish_shop(city: &mut City, rng: &mut Rng, base: V3, fr: M3, w: f64, d: f64, b: i64, role: &str, ceil: f64) {
     let [x, u, z] = fr;
-    let top = if with_walls { Some(walls(city, base, fr, w, d, b, &[0.0], &[], "wall")) } else { None };
     let hd = d / 2.0;
     let sc = sign(role);
-    if with_walls {
-        city.add(madd(madd(base, u, DOOR_H + 0.55), z, hd + 0.08), fr, [(w / 2.0 - 0.3).min(2.2), 0.3, 0.06], sc, Some(sc), false, b, "sign");
-        city.add(madd(madd(base, u, 0.02), z, hd + 0.6), fr, [DOOR_W / 2.0, 0.02, 0.5], scl(sc, 0.6), Some(scl(sc, 0.6)), false, b, "neon");
-    }
     let cz = -hd + 1.7;
     city.add(madd(madd(base, u, 0.55), z, cz), fr, [w / 2.0 - T - 0.6, 0.55, 0.3], if role == "estate" { WOOD } else { FURN }, None, true, b,
              "furn");
@@ -219,9 +235,8 @@ pub fn build_shop(city: &mut City, rng: &mut Rng, base: V3, fr: M3, w: f64, d: f
                      "neon");
         }
     }
-    light(city, base, fr, 0.0, 0.0, b, LIGHT_COL);
+    city.add(madd(base, u, ceil - 0.05), fr, [0.6, 0.03, 0.3], LIGHT_COL, Some(LIGHT_COL), false, b, "neon");
     add_npc(city, rng, role, madd(base, z, cz - 0.9), z, u, b, 0.0);
-    top
 }
 
 /// 住宅（何部屋か横に並ぶ）。部屋ごとに扉・ベッド・収納箱・明かり。屋根の上を返す

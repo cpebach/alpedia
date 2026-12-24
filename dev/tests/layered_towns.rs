@@ -76,9 +76,10 @@ fn look(seed: i64) {
     }
     // 鉱山：坑口と町が 1 つ
     let mines = of("mine");
-    let mouth = mines.iter().filter(|c| lazy(c, "portal").count() > 0).count();
+    let mouth = mines.iter().filter(|c| !c.bores.is_empty()).count();
     let cliff = mines.iter().filter(|c| c.style == "cuenca" || c.style == "santorini").count();
-    eprintln!("[{seed}] 鉱山 {} うち洞窟の口 {mouth} 崖 {cliff}", mines.len());
+    eprintln!("[{seed}] 鉱山 {} うち坑道に入れる {mouth} 崖 {cliff}", mines.len());
+    assert_eq!(mouth, mines.len(), "どの鉱山も中へ入れる");
     for c in mines.iter().filter(|c| c.origin.is_some()) {
         let homes = lazy(c, "house").count() + c.blocks.iter().map(|b| if let BlockKind::Cliff { houses, .. } = &b.kind { houses.len() } else { 0 }).sum::<usize>();
         assert!(homes >= 5, "{} の家 {homes}", c.name);

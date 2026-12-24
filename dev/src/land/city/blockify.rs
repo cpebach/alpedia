@@ -140,6 +140,24 @@ fn box_voxels(c: V3, a: &M3, e: V3, s: f64, mat: &str, shell: bool, floor: bool)
     (vox, org)
 }
 
+/// 街の建物 b のビルの素材（ビルと、その 1 階の店・住宅の壁で同じになる）
+pub fn tower_mat(city: &City, b: i64) -> &'static str {
+    TOWER_MATS[rng_of(&format!("blk|{}|b{b}", city.id)).integers(0, 5) as usize]
+}
+
+/// 店・住宅の前と後ろの壁の窓（ビルの窓と同じガラスの帯。セル 0.5 m）
+fn shop_windows(v: &mut [([i64; 3], String)]) {
+    let hi = v.iter().fold([0; 3], |m: [i64; 3], c| [0, 1, 2].map(|a| m[a].max(c.0[a])));
+    if hi[2] > 0 || hi[1] < 5 || hi[0] < 3 {
+        return;
+    }
+    for (c, m) in v.iter_mut().filter(|c| (2..=4).contains(&c.0[1]) && c.0[0] > 0 && c.0[0] < hi[0]) {
+        if c[0] % 4 != 0 {
+            *m = "glass".into();
+        }
+    }
+}
+
 /// 置く建物 1 つ：(ID, 建物番号, ボクセル, 原点（世界）, 回転（列が軸）, セルの大きさ, 名前)
 #[derive(Clone)]
 pub struct PlanItem {
@@ -175,14 +193,15 @@ pub fn plan(city: &City, planet: &Planet) -> Vec<PlanItem> {
             continue;
         }
         let BlockKind::Boxes { kind, boxes } = &bl.kind else { continue };
-        let mut rng = rng_of(&format!("blk|{}|{}", city.id, k));
         let (s, mat, shell) = match kind.as_str() {
             "body" => {
                 let big = boxes.iter().map(|bx| 2.0 * bx.e[0].max(bx.e[1]).max(bx.e[2])).fold(f64::NEG_INFINITY, f64::max);
                 let s = if big <= 24.0 { 1.0 } else { 2.0 };
-                (s, TOWER_MATS[rng.integers(0, 5) as usize], true)
+                (s, tower_mat(city, bl.bld), true)
             }
             "glass" => (0.5, "glass", false),
+            // 店・住宅の壁は、上に載るビルと同じ素材（X-63）
+            "wall" => (0.5, tower_mat(city, bl.bld), false),
             _ => (0.5, WALL_MAT, false),
         };
         let floor = kind == "furn" || kind == "stair";
@@ -190,7 +209,10 @@ pub fn plan(city: &City, planet: &Planet) -> Vec<PlanItem> {
         let mut vox: IndexMap<[i64; 3], (String, Option<Val>)> = IndexMap::new();
         let mut org0: Option<V3> = None;
         for bx in boxes {
-            let (v, org) = box_voxels(bx.c, &a0, bx.e, s, bx.mat.as_deref().unwrap_or(mat), shell, floor);
+            let (mut v, org) = box_voxels(bx.c, &a0, bx.e, s, bx.mat.as_deref().unwrap_or(mat), shell, floor);
+            if kind == "wall" && !bx.door {
+                shop_windows(&mut v);
+            }
             let o0 = *org0.get_or_insert(org);
             let rel = v3::mv(&a0, sub(org, o0));
             let off = [round_i(rel[0] / s), round_i(rel[1] / s), round_i(rel[2] / s)];

@@ -832,13 +832,150 @@ pub fn train(color: &str, n: i64) -> Vec<Vox> {
         for (c, m, d) in car(color, j == n - 1, j == 0) {
             out.push(([c[0], c[1], c[2] + z0], m, d));
         }
-        if j < n - 1 {
-            let ze = z0 + CAR_N.2;
-            // 左右（カーブ）と上下（坂の変わり目）の 2 つのヒンジ。左右だけだと編成が 1 本の棒になり、坂の変わり目で車輪が浮いて外れる
-            for (k, side) in [(0, 0), (1, 2)] {
-                out.push(([COUPLER_X, 1, ze + k], "steel".into(), Some(json!({"def": "hinge", "dir": 4, "name": "連結器", "state": {"hinge": side, "torque": 0.0}}))));
+    }
+    out.extend(couplers(n));
+    out
+}
+
+/// n 両の車両の間の連結器：左右（カーブ）と上下（坂の変わり目）の 2 つのヒンジ。
+/// 左右だけだと編成が 1 本の棒になり、坂の変わり目で車輪が浮いて外れる
+fn couplers(n: i64) -> Vec<Vox> {
+    (0..n - 1).flat_map(|j| [(0, 0), (1, 2)].map(|(k, side)| {
+        ([COUPLER_X, 1, j * CAR_STRIDE + CAR_N.2 + k], "steel".to_string(),
+         Some(json!({"def": "hinge", "dir": 4, "name": "連結器", "state": {"hinge": side, "torque": 0.0}})))
+    })).collect()
+}
+
+/// 長距離列車の車両（X-69）：0 展望車（後ろ）・1 売店車・2 個室車（先頭）
+pub const DECK_LEN: i64 = 7;
+/// 個室車の部屋：(手前の壁のセル z, 奥の壁のセル z, 扉のある壁のセル z)
+pub const CAR_ROOMS: [(i64, i64, i64); 3] = [(10, 19, 10), (19, 27, 27), (31, 37, 31)];
+
+/// 長距離列車の車両 j（X-69）。車輪・扉・案内は普通の車両と同じ。車両の間は通り抜けられる
+pub fn long_car(color: &str, j: i64) -> Vec<Vox> {
+    let (nx, ny, nz) = CAR_N;
+    let signs: Vec<[i64; 3]> = car_signs().iter().map(|s| s.1).collect();
+    let mut v: IndexMap<[i64; 3], (String, Option<Val>)> = car(color, j == 2, false).into_iter().map(|x| (x.0, (x.1, x.2))).collect();
+    // 普通の車両の席はどける
+    v.retain(|_, x| x.1.as_ref().and_then(|d| d["def"].as_str()) != Some("seat"));
+    let put = |v: &mut IndexMap<[i64; 3], (String, Option<Val>)>, c: [i64; 3], m: &str, d: Option<Val>| {
+        if !signs.contains(&c) {
+            v.insert(c, (m.to_string(), d));
+        }
+    };
+    let light = |z: i64| ([2, ny - 1, z], json!({"def": "light", "dir": 3, "name": "車内の明かり", "state": {"enabled": true}}));
+    let seat = |dir: i64| Some(json!({"def": "seat", "dir": dir, "name": "席"}));
+    // 車両の間の通り道
+    let gang = |v: &mut IndexMap<[i64; 3], (String, Option<Val>)>, z: i64| {
+        for x in 2..=3 {
+            for y in 2..=5 {
+                v.shift_remove(&[x, y, z]);
             }
         }
+    };
+    if j > 0 {
+        gang(&mut v, 0);
+    }
+    if j < 2 {
+        gang(&mut v, nz - 1);
+        // 連結器の両わきの床と、ほろ（次の車両とは 1 セルあける：曲がり角で動く）
+        for x in [1, 3, 4] {
+            put(&mut v, [x, 1, nz], "steel", None);
+        }
+        for y in 1..ny {
+            for x in [0, nx - 1] {
+                put(&mut v, [x, y, nz], "rubber", None);
+            }
+        }
+        for x in 1..nx - 1 {
+            put(&mut v, [x, ny - 1, nz], "rubber", None);
+        }
+    }
+    match j {
+        0 => {
+            // 後ろの 3.5 m は屋根の無い展望デッキ。その前は、窓と天井がガラスの展望室
+            v.retain(|c, _| !(c[2] < DECK_LEN && c[1] >= 4));
+            for x in 1..nx - 1 {
+                for y in 2..ny - 1 {
+                    if !((2..=3).contains(&x) && y <= 5) {
+                        put(&mut v, [x, y, DECK_LEN], if y > 3 { "glass" } else { color }, None);
+                    }
+                }
+            }
+            for z in 10..=27 {
+                for y in 4..=6 {
+                    for x in [0, nx - 1] {
+                        put(&mut v, [x, y, z], "glass", None);
+                    }
+                }
+                for x in 2..=3 {
+                    put(&mut v, [x, ny - 1, z], "glass", None);
+                }
+            }
+            for z in [12, 15, 18, 22, 25] {
+                put(&mut v, [1, 2, z], "steel", seat(1));
+                put(&mut v, [nx - 2, 2, z], "steel", seat(0));
+            }
+            put(&mut v, [1, 2, 2], "steel", seat(5));
+            put(&mut v, [nx - 2, 2, 2], "steel", seat(5));
+        }
+        1 => {
+            // 売店のカウンターと棚。反対側と前の方は席
+            for z in 11..=17 {
+                for y in [2, 3] {
+                    put(&mut v, [1, y, z], "wood", None);
+                }
+                put(&mut v, [1, 7, z], "wood", None);
+                put(&mut v, [1, 6, z], ["hull_red", "hull_yellow", "hull_green", "hull_blue"][(z % 4) as usize], None);
+            }
+            put(&mut v, [1, 4, 14], "steel", Some(json!({"def": "computer", "dir": 0, "name": KIOSK})));
+            for z in [20, 23, 26, 32, 35] {
+                put(&mut v, [1, 2, z], "steel", seat(4));
+            }
+            for z in [4, 12, 15, 18, 21, 24, 33] {
+                put(&mut v, [nx - 2, 2, z], "steel", seat(4));
+            }
+        }
+        _ => {
+            for z in [10, 19, 27, 31] {
+                for x in 1..nx - 1 {
+                    for y in 2..ny - 1 {
+                        put(&mut v, [x, y, z], "hull_cream", None);
+                    }
+                }
+            }
+            for (i, (a, b, dz)) in CAR_ROOMS.into_iter().enumerate() {
+                for x in 2..=3 {
+                    for y in 2..=5 {
+                        put(&mut v, [x, y, dz], "steel", Some(json!({"def": "door", "dir": 4, "name": format!("個室{}の扉", i + 1)})));
+                    }
+                }
+                // ベッドは扉から遠い側、席は扉の側
+                let (far, near) = if dz == a { (b - 1, a + 2) } else { (a + 1, b - 2) };
+                let step = if dz == a { -1 } else { 1 };
+                put(&mut v, [1, 2, far], "cloth_white", Some(json!({"def": "bed", "dir": 2, "name": format!("個室{}のベッド", i + 1)})));
+                for h in 1..if i == 2 { 3 } else { 4 } {
+                    put(&mut v, [1, 2, far + step * h], "cloth_white", None);
+                }
+                put(&mut v, [nx - 2, 2, near], "steel", seat(4));
+            }
+            for z in [3, 6] {
+                put(&mut v, [1, 2, z], "steel", seat(4));
+            }
+        }
+    }
+    for z in match j { 0 => vec![9, 30], 1 => vec![6, 14, 24, 33], _ => vec![5, 14, 23, 29, 34] } {
+        let (c, d) = light(z);
+        put(&mut v, c, "glass", Some(d));
+    }
+    v.into_iter().map(|(c, (m, d))| (c, m, d)).collect()
+}
+
+/// 長距離列車（3 両。X-69）
+pub fn long_train(color: &str) -> Vec<Vox> {
+    let mut out = couplers(3);
+    for j in 0..3 {
+        out.extend(long_car(color, j).into_iter().map(|(c, m, d)| ([c[0], c[1], c[2] + j * CAR_STRIDE], m, d)));
     }
     out
 }
@@ -861,8 +998,12 @@ pub const PORT_S: f64 = 1.0;
 pub const PIER_W: i64 = 6;
 pub const PIER_TOP: f64 = 1.6;
 
+/// 桟橋の待合の屋根から下がる掲示板 (セル, 向き)：陸の側（-z）と沖の側（+z）（X-65）
+pub const PIER_SIGNS: [([i64; 3], i64); 2] = [([2, 3, 2], 5), ([3, 3, 9], 4)];
+
 /// 桟橋：幅 PIER_W・長さ n_len セル。depths：杭の所（6 m ごと）の、床から海底までの深さ（m）
-pub fn pier(n_len: i64, depths: &[f64]) -> Vec<Vox> {
+/// berths：船の着く所の番号の範囲（2 つ以上なら、先に横木を足して並べる）、tip：先の深さ（m）
+pub fn pier(n_len: i64, depths: &[f64], berths: (i32, i32), tip: f64) -> Vec<Vox> {
     let mut v: IndexMap<[i64; 3], &str> = IndexMap::new();
     for z in 0..n_len {
         for x in 0..PIER_W {
@@ -894,13 +1035,40 @@ pub fn pier(n_len: i64, depths: &[f64]) -> Vec<Vox> {
             }
         }
     }
-    for x in [1, PIER_W - 2] {
-        v.insert([x, 1, n_len - 1], "hull_black");
+    for (c, _) in PIER_SIGNS {
+        v.shift_remove(&c);
+    }
+    let step = super::transit::BERTH as i64;
+    if berths.0 < berths.1 {
+        let (xa, xb) = (berths.0 as i64 * step - 2, berths.1 as i64 * step + PIER_W + 1);
+        for x in xa..=xb {
+            for z in n_len - 5..n_len {
+                v.insert([x, 0, z], "wood");
+                v.shift_remove(&[x, 1, z]);
+            }
+            let open = (0..PIER_W).contains(&x);
+            if x % 2 == 0 && !open {
+                v.insert([x, 1, n_len - 5], "steel");
+            }
+            if (x - xa) % 8 == 0 {
+                for y in 1..=(tip.ceil() as i64) {
+                    v.insert([x, -y, n_len - 3], "concrete");
+                }
+            }
+        }
+    }
+    for b in berths.0..=berths.1 {
+        for x in [1, PIER_W - 2] {
+            v.insert([b as i64 * step + x, 1, n_len - 1], "hull_black");
+        }
     }
     let mut out: Vec<Vox> = v.into_iter().map(|(c, m)| (c, m.to_string(), None)).collect();
     for z in [4, 7] {
         out.retain(|x| x.0 != [1, 1, z]);
         out.push(([1, 1, z], "wood".into(), Some(json!({"def": "seat", "dir": 0}))));
+    }
+    for (c, dir) in PIER_SIGNS {
+        out.push((c, "steel".into(), Some(json!({"def": "computer", "dir": dir, "name": "フェリー案内"}))));
     }
     out
 }
@@ -914,62 +1082,148 @@ pub fn pier_place(p_land: V3, u: V3, out_dir: V3) -> (V3, M3) {
     (org, cols(right, up, fwd))
 }
 
-pub const FERRY_N: (i64, i64, i64) = (10, 7, 32);
-pub const FERRY_LEN: f64 = FERRY_N.2 as f64 * PORT_S;
+/// 船・長距離列車の売店のコンピューターの名前（E で買い物の画面。X-69）
+pub const KIOSK: &str = "売店";
 
-/// フェリー（船体・甲板・客室）。甲板の上面が y=3（海面から PIER_TOP）
+pub const FERRY_N: (i64, i64, i64) = (14, 11, 48);
+pub const FERRY_LEN: f64 = FERRY_N.2 as f64 * PORT_S;
+/// 甲板の下の面・展望デッキの床のセル y
+pub const FERRY_DECKS: (i64, i64) = (2, 6);
+/// 客室（個室と売店のある所）の範囲のセル z
+const CABIN: (i64, i64) = (8, 39);
+/// 個室の手前の壁のセル z（奥行き 5 m ずつ、左右に 1 部屋）
+pub const FERRY_ROOMS: [i64; 4] = [17, 22, 27, 32];
+
+/// フェリー（X-69）。甲板（上面が y=3・海面から PIER_TOP）に売店と休憩室・個室 8 つ、階段の上に展望デッキ・操舵室・煙突。
+/// 船首と船尾のどちらでも桟橋に着くので、両端の真ん中を開けてある
 pub fn ferry() -> Vec<Vox> {
-    let (nx, _ny, nz) = FERRY_N;
-    let mut v: IndexMap<[i64; 3], &str> = IndexMap::new();
+    let (nx, _, nz) = FERRY_N;
+    let (dk, up) = FERRY_DECKS;
+    let (za, zb) = CABIN;
+    let c = nx / 2;
+    let mut k = Kit::new();
+    let mut fill = |x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, m: &str| {
+        k.fill(x0 as f64, y0 as f64, z0 as f64, x1 as f64, y1 as f64, z1 as f64, m);
+    };
+    // 船体・甲板・手すり
     for z in 0..nz {
-        let bow = 0.max(z - (nz - 6));
-        let (x0, x1) = (bow / 2, nx - 1 - bow / 2);
-        for x in x0 + 1..x1 {
-            v.insert([x, 0, z], "hull_black");
+        let bow = 0.max(z - (nz - 8)) / 2;
+        let (x0, x1) = (bow, nx - 1 - bow);
+        fill(x0 + 1, 0, z, x1 - 1, 0, z, "hull_black");
+        for x in [x0, x1] {
+            fill(x, 0, z, x, 0, z, "hull_black");
+            fill(x, 1, z, x, 1, z, "hull_red");
         }
-        for y in [0, 1] {
-            v.insert([x0, y, z], if y == 1 { "hull_red" } else { "hull_black" });
-            v.insert([x1, y, z], if y == 1 { "hull_red" } else { "hull_black" });
-        }
-        for x in x0..=x1 {
-            v.insert([x, 2, z], "wood");
-        }
-        if z % 2 == 0 && z > 1 {
-            v.insert([x0, 3, z], "steel");
-            v.insert([x1, 3, z], "steel");
+        fill(x0, dk, z, x1, dk, z, "wood");
+        for x in [x0, x1] {
+            fill(x, dk + 1, z, x, dk + 1, z, "hull_white");
         }
     }
-    for z in 0..2 {
-        v.insert([0, 1, z], "hull_red");
-        v.insert([nx - 1, 1, z], "hull_red");
+    fill(1, 1, 0, nx - 2, 1, 0, "hull_red");
+    fill(4, 1, nz - 1, nx - 5, 1, nz - 1, "hull_red");
+    fill(1, dk + 1, 0, 3, dk + 1, 0, "hull_white");
+    fill(nx - 4, dk + 1, 0, nx - 2, dk + 1, 0, "hull_white");
+    // 客室の外の壁と、天井（展望デッキの床）
+    for x in [1, nx - 2] {
+        fill(x, dk + 1, za, x, up - 1, zb, "hull_white");
+        fill(x, dk + 2, za + 2, x, dk + 2, zb - 2, "glass");
     }
-    for z in 10..20 {
-        for x in 2..nx - 2 {
-            v.insert([x, 6, z], "hull_white");
-        }
-        for y in [3, 4, 5] {
-            for x in [2, nx - 3] {
-                if (z == 14 || z == 15) && y < 5 {
-                    continue;
-                }
-                v.insert([x, y, z], if y == 4 { "glass" } else { "hull_white" });
+    for z in [za, zb] {
+        fill(1, dk + 1, z, nx - 2, up - 1, z, "hull_white");
+        fill(2, dk + 2, z, nx - 3, dk + 2, z, "glass");
+    }
+    fill(1, up, za, nx - 2, up, zb, "wood");
+    // 廊下（真ん中の 2 m）と個室の壁
+    for z in FERRY_ROOMS.into_iter().chain([zb - 2]) {
+        fill(2, dk + 1, z, nx - 3, up - 1, z, "hull_cream");
+    }
+    for x in [c - 2, c + 1] {
+        fill(x, dk + 1, FERRY_ROOMS[0], x, up - 1, zb - 2, "hull_cream");
+    }
+    fill(c - 1, dk, za, c, dk, zb, "carpet_blue");
+    k.clear((c - 1) as f64, (dk + 1) as f64, za as f64, c as f64, (dk + 2) as f64, zb as f64);
+    k.clear((c - 1) as f64, (up - 1) as f64, (za + 1) as f64, c as f64, (up - 1) as f64, (zb - 1) as f64);
+    let light = |k: &mut Kit, x: i64, y: i64, z: i64| {
+        k.put(x, y, z, "glass", Some(json!({"def": "light", "dir": 3, "name": "船の明かり", "state": {"enabled": true}})));
+    };
+    let seat = |k: &mut Kit, x: i64, y: i64, z: i64, dir: i64| {
+        k.put(x, y, z, "steel", Some(json!({"def": "seat", "dir": dir, "name": "席"})));
+    };
+    // 個室：ベッド・机・席・明かり・扉
+    for (i, z) in FERRY_ROOMS.into_iter().enumerate() {
+        for side in 0..2 {
+            // 外の壁ぎわ（0）から廊下の側（2）へのセル x
+            let x = |a: i64| if side == 0 { 2 + a } else { nx - 3 - a };
+            let no = i * 2 + side as usize + 1;
+            let y = dk + 1;
+            let floor = |k: &mut Kit| { k.fill(x(0).min(x(2)) as f64, dk as f64, (z + 1) as f64, x(0).max(x(2)) as f64, dk as f64, (z + 4) as f64, "carpet_red"); };
+            floor(&mut k);
+            for h in 0..2 {
+                k.put(x(3), y + h, z + 1, "steel", Some(json!({"def": "door", "dir": if side == 0 { 0 } else { 1 }, "name": format!("個室{no}の扉")})));
             }
-        }
-        if z == 10 || z == 19 {
-            for x in 3..nx - 3 {
-                for y in [3, 4, 5] {
-                    v.insert([x, y, z], if y == 4 { "glass" } else { "hull_white" });
-                }
-            }
+            k.put(x(0), y, z + 4, "cloth_white", Some(json!({"def": "bed", "dir": 2, "name": format!("個室{no}のベッド")})));
+            k.put(x(0), y, z + 3, "cloth_white", None);
+            k.put(x(2), y, z + 4, "wood", None);
+            seat(&mut k, x(2), y, z + 3, 4);
+            light(&mut k, x(1), up, z + 2);
         }
     }
-    let mut out: Vec<Vox> = v.into_iter().map(|(c, m)| (c, m.to_string(), None)).collect();
-    for z in [12, 17] {
-        for x in [3, nx - 4] {
-            out.push(([x, 3, z], "steel".into(), Some(json!({"def": "seat", "dir": 4}))));
+    // 売店（左）と休憩の席（右）
+    k.fill(5.0, (dk + 1) as f64, 10.0, 5.0, (dk + 1) as f64, 14.0, "wood");
+    for z in 10..=14 {
+        for y in [dk + 1, dk + 3] {
+            k.put(2, y, z, "wood", None);
+        }
+        k.put(2, dk + 2, z, ["hull_red", "hull_yellow", "hull_green", "hull_blue", "hull_orange"][(z - 10) as usize], None);
+    }
+    k.put(5, dk + 2, 12, "steel", Some(json!({"def": "computer", "dir": 0, "name": KIOSK})));
+    for z in [10, 12, 14] {
+        for x in [9, 11] {
+            seat(&mut k, x, dk + 1, z, 4);
         }
     }
-    out
+    for (x, z) in [(3, 12), (c - 1, 12), (10, 12), (c, 20), (c, 25), (c, 30), (c, 35)] {
+        light(&mut k, x, up, z);
+    }
+    // 展望デッキへの階段：船尾の右・船首の右。甲板と同じ木なので、段ではなく続いた斜面になり歩いて上れる
+    for h in 1..=3 {
+        k.fill((nx - 4) as f64, (dk + 1) as f64, (za - 4 + h) as f64, (nx - 3) as f64, (dk + h) as f64, (za - 4 + h) as f64, "wood");
+        k.fill((nx - 4) as f64, (dk + 1) as f64, (zb + 4 - h) as f64, (nx - 3) as f64, (dk + h) as f64, (zb + 4 - h) as f64, "wood");
+    }
+    // 展望デッキ：ガラスの手すり・外を向いた席・日よけ
+    for z in za..=zb {
+        for x in [1, nx - 2] {
+            k.put(x, up + 1, z, if (z - za) % 4 == 0 { "steel" } else { "glass" }, None);
+        }
+    }
+    for x in 1..nx - 1 {
+        if !(nx - 5..=nx - 2).contains(&x) {
+            k.put(x, up + 1, za, "glass", None);
+            k.put(x, up + 1, zb, "glass", None);
+        }
+    }
+    for z in [11, 13, 15, 18, 20, 22, 25] {
+        seat(&mut k, 3, up + 1, z, 1);
+        seat(&mut k, nx - 4, up + 1, z, 0);
+    }
+    for z in [17, 24] {
+        for x in [5, nx - 6] {
+            k.fill(x as f64, (up + 1) as f64, z as f64, x as f64, (up + 3) as f64, z as f64, "steel");
+        }
+    }
+    k.fill(2.0, (up + 4) as f64, 17.0, (nx - 3) as f64, (up + 4) as f64, 24.0, "hull_white");
+    // 煙突・操舵室
+    k.fill((c - 1) as f64, (up + 1) as f64, 28.0, c as f64, (up + 4) as f64, 29.0, "hull_red");
+    k.fill((c - 1) as f64, (up + 4) as f64, 28.0, c as f64, (up + 4) as f64, 29.0, "hull_black");
+    k.shell(4.0, up as f64, 32.0, (nx - 5) as f64, (up + 4) as f64, 37.0, "hull_white", Side::Mat("wood".into()), Side::Mat("hull_white".into()));
+    k.paint("glass", 4.0, (up + 2) as f64, 32.0, (nx - 5) as f64, (up + 3) as f64, 37.0, None);
+    k.clear((c - 1) as f64, (up + 1) as f64, 32.0, c as f64, (up + 2) as f64, 32.0);
+    k.fill(5.0, (up + 1) as f64, 36.0, (nx - 6) as f64, (up + 1) as f64, 36.0, "hull_dark");
+    // 案内：休憩室の前の壁・展望デッキ
+    k.put(c + 3, dk + 2, FERRY_ROOMS[0], "steel", Some(json!({"def": "computer", "dir": 5, "name": "船内の案内"})));
+    k.put(c, up + 3, 28, "steel", Some(json!({"def": "computer", "dir": 5, "name": "展望デッキの案内"})));
+    k.put(c, 1, nz / 2, "steel", Some(json!({"def": "battery", "dir": 2, "name": "船のバッテリー"})));
+    k.voxels()
 }
 
 /// フェリーの原点の、船の真ん中・海面からのずれ（右・上・前）

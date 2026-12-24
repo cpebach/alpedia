@@ -499,12 +499,59 @@ fn ports_and_ferry() {
         let tt = (0..3000).map(|k| k as f64 * 2.0).find(|t| m.ferry_s(0, *t).1 == 0.0).unwrap();
         let (s, _) = m.ferry_s(0, tt);
         assert!((s - (1.0 + build::FERRY_LEN / 2.0)).abs() < 0.01, "船尾が桟橋の先に着く");
-        let (r, x, _) = m.ferries[0].1.frame(pc, m.ferry_s(0, w.time).0);
+        // X-68：どの港にも、別の陸のまとまりへ渡る便がある
+        for p in &plan.ports {
+            let to = plan.ferries.iter().filter_map(|f| if f.a == p.id { Some(&f.b) } else if f.b == p.id { Some(&f.a) } else { None });
+            let to: Vec<i64> = to.map(|id| plan.ports.iter().find(|q| &q.id == id).unwrap().cont).collect();
+            assert!(!to.is_empty() && to.iter().all(|c| *c != p.cont), "{} の行き先 {to:?}", p.name);
+        }
+        // 同じ航路の船はすれ違ってもぶつからない・船の速度は動きと合う
+        for t in (0..400).map(|k| k as f64 * 11.0) {
+            let at: Vec<_> = (0..m.ships.len()).map(|n| m.ferry_pose(pc, n, t)).collect();
+            for a in 0..at.len() {
+                for b in a + 1..at.len() {
+                    if m.ships[a].0 == m.ships[b].0 {
+                        // 横に並んだとき（前後のずれが船の長さより小さい）の、横の間
+                        let d = v3::mv(&v3::transpose(&at[a].0), v3::sub(at[b].1, at[a].1));
+                        assert!(d[2].abs() > build::FERRY_LEN || d[0].abs() > build::FERRY_N.0 as f64, "船 {a} と {b} がぶつかる {t} {d:?}");
+                    }
+                }
+                let x1 = m.ferry_pose(pc, a, t + 0.5).1;
+                assert!(v3::dist(x1, v3::madd(at[a].1, at[a].2, 0.5)) < 0.6, "船 {a} {t} の速度");
+            }
+        }
+        println!("船 {}（航路 {}）", m.ships.len(), m.ferries.len());
+        let (r, x, _, _) = m.ferry_pose(pc, 0, w.time);
         (x, [r[0][1], r[1][1], r[2][1]])
     };
     w.player_mut().flying = true;
     hold(&mut w, v3::add(x, v3::scl(up, 30.0)), 1.0);
-    assert!(w.constructs.contains_key("mf-0"), "近くのフェリーは船を作る");
+    assert!(w.constructs.contains_key("mf-0-0"), "近くのフェリーは船を作る");
+    // 桟橋の掲示板（X-65）：言った時間に船が着き、出る。どの港にも行き先が出る
+    {
+        let m = mega(&w);
+        let plan = m.plan().unwrap();
+        for k in 0..m.ferries.len() {
+            let len = m.ferries[k].1.length;
+            for end in [false, true] {
+                let stop = |t: f64| (0..m.ships.len()).filter(|n| m.ships[*n].0 == k).any(|n| { let (s, v) = m.ferry_s(n, t); v == 0.0 && (s > len / 2.0) == end });
+                for t in [0.0, 123.0, 777.0, 4321.0] {
+                    let (come, go) = m.next_ship(k, end, t);
+                    assert!(stop(t + come + 0.5) && stop(t + go - 0.5) && !stop(t + go + 0.5), "便 {k} {end} {t} {come} {go}");
+                    assert!(come == 0.0 || !stop(t + come - 0.5), "便 {k} {end} {t} {come}");
+                }
+            }
+        }
+        for n in 0..m.ships.len() {
+            println!("{}", m.ship_text(n, w.time).replace('\n', "　"));
+        }
+        for (k, p) in plan.ports.iter().enumerate() {
+            let s = m.port_text(k, w.time);
+            println!("{s}");
+            let to = plan.ferries.iter().filter(|f| f.a == p.id || f.b == p.id).count();
+            assert!(s.contains(&p.name) && s.matches("行き").count() == to && to > 0, "{s}");
+        }
+    }
 }
 
 /// 画面の確かめ用（手で流す）：saves/mega_view のプレイヤーを、大都市圏の駅のホームの横へ置く
@@ -637,3 +684,61 @@ fn terminal_switch_turns_trains() {
 }
 
 const DWELL_T: f64 = alpedia::land::megalopolis::system::DWELL;
+
+/// 長距離列車（X-69）が、本物の線路の急な曲線・坂でも外れずに走る
+#[test]
+fn long_trains_stay_on_the_rails() {
+    let mut w = mega_world("long", false);
+    let pc = w.planets[0].center;
+    let long: Vec<usize> = {
+        let m = mega(&w);
+        (0..m.route_tracks.len()).filter(|&li| m.is_long(li)).collect()
+    };
+    println!("長距離列車の路線 {}", long.len());
+    assert!(!long.is_empty());
+    w.player_mut().flying = true;
+    for li in long.into_iter().take(6) {
+        // 走っている時刻：いちばん速い区間の 15 秒前から
+        let (name, tl_len, t0) = {
+            let m = mega(&w);
+            let off = m.trains.iter().find(|t| t.0 == li).unwrap().1;
+            let tl = &m.route_tracks[li].tl;
+            let t = (0..).map(|k| w.time + 5.0 + k as f64 * 5.0).find(|t| (0..40).all(|k| tl.state(t + off + k as f64).v.abs() > 4.0) || *t > w.time + 4000.0).unwrap();
+            (m.plan().unwrap().lines[li].name.clone(), m.route_tracks[li].len, t)
+        };
+        w.time = t0;
+        let at = |w: &World| {
+            let m = mega(w);
+            let k = m.trains.iter().position(|t| t.0 == li).unwrap();
+            let s = m.route_tracks[li].tl.state(w.time + m.trains[k].1).s;
+            let (r, x, _) = m.route_tracks[li].tr0.frame(pc, s);
+            v3::add(x, v3::scl([r[0][1], r[1][1], r[2][1]], 30.0))
+        };
+        let (mut side, mut lift, mut run, mut last) = (0.0f64, 0.0f64, 0.0f64, None);
+        for n in 0..(35.0 / DT) as usize {
+            let p = at(&w);
+            let pl = w.player_mut();
+            pl.pos = p;
+            pl.vel = [0.0; 3];
+            w.step(DT, [0.0; 3], false, [0.0; 3]);
+            let Some((_, c)) = w.constructs.iter().find(|(k, _)| k.starts_with(&format!("mt-{li}-"))) else { continue };
+            if n % 30 != 0 {
+                continue;
+            }
+            let here = c.center_of_mass();
+            if let Some(q) = last {
+                run += v3::dist(here, q);
+            }
+            last = Some(here);
+            let m = mega(&w);
+            for (i, _) in c.devs.iter().enumerate().filter(|d| d.1.as_ref().map_or(false, |d| d.def == "wheel")) {
+                let v = alpedia::core::devices::vox_center(c, i);
+                let (_, up, sd) = [&m.route_tracks[li].tr0, &m.route_tracks[li].tr1].into_iter().map(|t| t.nearest(pc, v)).min_by(|a, b| a.2.abs().total_cmp(&b.2.abs())).unwrap();
+                lift = lift.max((up - 0.5).abs());
+                side = side.max((sd.abs() - 0.75).abs());
+            }
+        }
+        println!("{name} {tl_len:.0} m：{run:.0} m 走って 上下 {lift:.2} 横 {side:.2}");
+        assert!(run > 60.0 && lift < 1.0 && side < 0.6, "{name} が外れる：{run:.0} {lift:.2} {side:.2}");
+    }
+}

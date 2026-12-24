@@ -4,13 +4,20 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::client::addon::{ClientAddon, ClientCx};
+use serde_json::json;
+
+use crate::client::addon::{ClientAddon, ClientCx, Nearby, PlayCtx};
 use crate::client::gfx::{DynMesh, Gfx, ROOT};
 use crate::client::play::render::{shade_rs, sun, AMBIENT};
-use crate::client::ui::Overlay;
+use crate::client::panels::w::{rgb, ub, GREY};
+use crate::client::ui::{Act, Builder, Cx, Overlay, Screen};
+use crate::core::hooks::Hit;
+use crate::land::city::citylife;
+use crate::land::city::ui::{frame, result_text, tx};
 use crate::land::region::streets;
 use crate::util::v3::{self, V3};
 
+use super::build;
 use super::system::MegaSystem;
 use super::forms;
 use super::np;
@@ -56,6 +63,47 @@ fn push_box(vs: &mut Vec<f32>, ts: &mut Vec<u32>, c: V3, x: V3, y: V3, z: V3, e:
         }
         ts.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     }
+}
+
+/// 船・長距離列車の売店の画面（X-69）
+pub struct KioskPanel {
+    cid: String,
+    status: String,
+}
+
+impl Screen<PlayCtx> for KioskPanel {
+    fn build(&mut self, b: &mut Builder<'_>, app: &mut PlayCtx) {
+        let w = &app.world;
+        let name = w.constructs.get(&self.cid).map_or(String::new(), |c| c.name.clone());
+        frame(b, &format!("売店  {name}"), "旅の途中で使う物をそろえています。町の店より少し高めです。", &self.status);
+        let white = rgb(1.0, 1.0, 1.0);
+        let mut y = 0.28;
+        for (s, x) in [("品物", -0.7), ("手持ち", -0.42), ("値段（1単位）", -0.27)] {
+            tx(b, s, x, y, 0.7, GREY);
+        }
+        for (res, price) in MegaSystem::kiosk_prices() {
+            y -= 0.062;
+            tx(b, &w.registry.res_name(res), -0.7, y, 0.7, white);
+            tx(b, &format!("{:.0}", w.player().inventory.get(res).copied().unwrap_or(0.0)), -0.42, y, 0.7, white);
+            tx(b, &format!("{price:.2}"), -0.27, y, 0.7, rgb(1.0, 0.75, 0.6));
+            for (k, amt) in [1.0, 10.0, 100.0].into_iter().enumerate() {
+                ub(b, &format!("買う {amt:.0}"), 0.25 + k as f64 * 0.115, y, 0.1, 0.04, rgb(0.22, 0.32, 0.45), 0.65, Act::on(move |p: &mut KioskPanel, cx: &mut Cx<'_, PlayCtx>| {
+                    let m = result_text(cx.app.world.call_addon("megalopolis", "kiosk.buy", &[json!(p.cid), json!(res), json!(amt)]));
+                    cx.app.world.message(&m);
+                    p.status = m;
+                    cx.rebuild();
+                }));
+            }
+        }
+        tx(b, &format!("所持金  {:.1} クレジット", citylife::credits(w)), -0.7, y - 0.07, 0.85, rgb(1.0, 0.85, 0.3));
+        ub(b, "閉じる", 0.62, -0.39, 0.16, 0.04, rgb(0.3, 0.3, 0.33), 0.65, Act::on(|_: &mut KioskPanel, cx: &mut Cx<'_, PlayCtx>| cx.close()));
+    }
+}
+
+/// 見ているブロックが船・長距離列車の売店なら、その乗り物の ID
+fn kiosk_hit<'a>(w: &crate::core::world::World, h: &'a Hit) -> Option<&'a str> {
+    let cid = h.construct.as_deref().filter(|_| h.kind == "voxel")?;
+    (MegaSystem::kiosk_in(w, cid) == Some(h.index)).then_some(cid)
 }
 
 pub struct MegaClient {
@@ -174,6 +222,28 @@ impl ClientAddon for MegaClient {
         "megalopolis"
     }
     crate::client_any!();
+
+    // ------------------------------------------------------------------ 売店（X-69）
+    fn interact(&mut self, cx: &mut ClientCx<'_>, h: &Hit) -> bool {
+        let Some(cid) = kiosk_hit(&cx.play.world, h).map(String::from) else { return false };
+        if cx.play.world.creative() {
+            cx.message("売店で買い物ができるのはサバイバルだけです");
+        } else {
+            cx.open(Box::new(KioskPanel { cid, status: String::new() }));
+        }
+        true
+    }
+
+    fn nearby(&mut self, cx: &ClientCx<'_>, pos: V3, radius: f64) -> Vec<Nearby> {
+        let w = &cx.play.world;
+        w.constructs.iter().filter_map(|(cid, c)| {
+            let i = MegaSystem::kiosk_in(w, cid)?;
+            let p = c.voxel_center(i);
+            let d = v3::dist(p, pos);
+            let hit = Hit { kind: "voxel".into(), t: d, point: p, construct: Some(cid.clone()), index: i, face: 2, ..Default::default() };
+            (d <= radius + 0.6).then(|| Nearby { label: format!("買い物する（{}）", build::KIOSK), hit, kind: "e".into(), dist: d, icon: "interact".into() })
+        }).collect()
+    }
 
     fn update(&mut self, cx: &mut ClientCx<'_>, _dt: f64, _far: f64) {
         let origin = cx.origin;

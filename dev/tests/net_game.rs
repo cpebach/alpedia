@@ -172,14 +172,17 @@ impl Case {
         std::thread::sleep(Duration::from_millis(3));
     }
 
-    /// 条件が満たされるまで進める（秒まで）
+    /// 条件が満たされるまで進める（秒まで。計算機が混んでいて 1 コマが遅いときも、その秒数ぶんのコマは進める）
     fn until(&mut self, secs: f64, mut f: impl FnMut(&Case) -> bool) -> bool {
         let end = Instant::now() + Duration::from_secs_f64(secs);
-        while Instant::now() < end {
+        let least = (secs / DT) as usize;
+        let mut n = 0;
+        while Instant::now() < end || n < least {
             if f(self) {
                 return true;
             }
             self.frame();
+            n += 1;
         }
         f(self)
     }

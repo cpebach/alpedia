@@ -1,7 +1,7 @@
 //! A-03：街のほかの集落（村・住宅地・港・工業地帯・畑・鉱山）。地形と気候に合わせて自動で置く。
 //!
 //! 集落は街（City）の一種（kind "surface"、stype が種類）。建物はブロック（buildkit::Kit で組み立て、blockify が近くに来たら置く）。
-//! 畑の畝・道・桟橋は軽い箱（街の箱と同じ。描くのは街の画面側）。村・港・鉱山・工業地帯には商人の店（citylife::build_shop）。
+//! 畑の畝・道・桟橋は軽い箱（街の箱と同じ。描くのは街の画面側）。村・港・鉱山・工業地帯には商人の店（shopfront::stand。家と同じ作り）。
 //!
 //! 場所の選び方（惑星の表面の候補地ごとに、高さ・水・傾き・気候・資源を調べる）：
 //!   港：海辺（まわり 150 m に海、1 km の輪の 2 割以上が海。小さな湖・池は海ではない。A-48）の低い所／鉱山：山（高い・急）か硫黄の出る所／
@@ -18,8 +18,10 @@ use crate::util::v3::{M3, V3};
 use super::cities::{base_name, fmax, fmin, name_of, region_of, GenCtx};
 use super::types::*;
 use super::util::*;
-use super::{blockify, cities, citylife, cliffside};
+use super::shopfront::{self, Roof};
+use super::{blockify, cities, cliffside, mine};
 use crate::land::region::chronicle::{self, Origin};
+use crate::land::megalopolis::transit;
 use crate::land::region::potential::At;
 use crate::land::region::{life, Region, Role};
 
@@ -61,11 +63,15 @@ fn f(x: i64) -> f64 {
 /// 建物：(ボクセル, セルの大きさ, 名前, 足もとの半分の大きさ)
 type Built = (Vec<Vox>, f64, &'static str, i64);
 
+/// 村の家の壁と屋根の素材
+const HOUSE_WALLS: [&str; 4] = ["clay", "wood", "concrete", "hull_cream"];
+const HOUSE_ROOFS: [&str; 4] = ["hull_red", "clay", "hull_dark", "hull_navy"];
+
 fn house(rng: &mut Rng) -> Built {
     let mut k = Kit::new();
     let (w, d) = (rng.integers(3, 5), rng.integers(3, 5));
-    let wall = ["clay", "wood", "concrete", "hull_cream"][rng.integers(0, 4) as usize];
-    let rf = ["hull_red", "clay", "hull_dark", "hull_navy"][rng.integers(0, 4) as usize];
+    let wall = HOUSE_WALLS[rng.integers(0, 4) as usize];
+    let rf = HOUSE_ROOFS[rng.integers(0, 4) as usize];
     k.shell(f(-w), 0.0, f(-d), f(w), 3.0, f(d), wall, Side::Mat("wood".into()), Side::Wall);
     k.door(0.0, 1.0, f(d), 0.0, 2.0, f(d));
     for x in [-w + 1, w - 1] {
@@ -188,16 +194,6 @@ fn headframe(_rng: &mut Rng) -> Built {
     (k.voxels(), 1.0, "立て坑", 10)
 }
 
-/// 山肌のトンネルの入り口（岩のアーチ）
-fn mine_entrance(_rng: &mut Rng) -> Built {
-    let mut k = Kit::new();
-    k.fill(-3.0, 0.0, 0.0, 3.0, 5.0, 2.0, "rock");
-    k.clear(-1.0, 0.0, 0.0, 1.0, 3.0, 2.0);
-    k.fill(-1.0, 0.0, 3.0, 1.0, 0.0, 8.0, "steel"); // 線路
-    k.crates(2, 0, 5, 3, "wood");
-    (k.voxels(), 1.0, "坑道の入り口", 6)
-}
-
 /// 崖の鉱山町の、小さな立て坑の櫓
 fn hoist(_rng: &mut Rng) -> Built {
     let mut k = Kit::new();
@@ -215,20 +211,6 @@ fn hoist(_rng: &mut Rng) -> Built {
     k.cylinder(0.0, 12.0, 0.0, 2.0, 1, "hull_red", false);
     k.ellipsoid(5.0, 0.0, 0.0, 2.0, 2.0, 2.0, "rock", 1.2, true);
     (k.voxels(), 1.0, "立て坑の櫓", 5)
-}
-
-/// 洞窟の口を囲う坑口（内のりは洞窟の口より広い）
-fn portal(_rng: &mut Rng) -> Built {
-    let mut k = Kit::new();
-    k.fill(-8.0, 0.0, 0.0, 8.0, 9.0, 1.0, "rock");
-    k.clear(-5.0, 0.0, 0.0, 5.0, 6.0, 1.0);
-    k.fill(-5.0, 7.0, 2.0, 5.0, 7.0, 2.0, "wood");
-    for x in [-1.0, 1.0] {
-        k.fill(x, 0.0, 2.0, x, 0.0, 12.0, "steel"); // 坑内の線路
-    }
-    k.crates(5, 0, 6, 4, "wood");
-    k.light(-6, 6, 2, &LightOpt { name: Some("坑口の明かり".into()), ..Default::default() });
-    (k.voxels(), 1.0, "坑口", 8)
 }
 
 /// 関所の門（通りは z 方向）と、国境の石垣
@@ -276,7 +258,6 @@ fn shrine(_rng: &mut Rng) -> Built {
 
 fn build_of(kind: &str, rng: &mut Rng) -> Built {
     match kind {
-        "portal" => portal(rng),
         "hoist" => hoist(rng),
         "gate" => gate(rng),
         "rampart" => rampart(rng),
@@ -291,7 +272,6 @@ fn build_of(kind: &str, rng: &mut Rng) -> Built {
         "tanks" => tanks(rng),
         "crane" => crane(rng),
         "headframe" => headframe(rng),
-        "mine_entrance" => mine_entrance(rng),
         _ => house(rng),
     }
 }
@@ -320,6 +300,8 @@ pub enum Form {
 
 /// 店の場所 (x, z, 向き)
 type Shop = (f64, f64, f64);
+/// 坑道の入り口の場所 (x, z)（鉱山）
+type Pit = Option<(f64, f64)>;
 
 /// 通りの両側の家（yaw = 0 が +z 向き。-x を向くのは +π/2、+x を向くのは -π/2）
 fn face_x(sign: f64) -> f64 {
@@ -328,10 +310,11 @@ fn face_x(sign: f64) -> f64 {
 
 /// [(建物の種類, x, z, 向き（ラジアン）)] と、畑・道の範囲 [(x, z, 半幅 x, 半幅 z, 種類)] と店の場所。街の中心から m
 /// down：谷の村で、+x が下り坂なら 1・上り坂なら -1
-fn layout(stype: &str, form: Form, down: f64, mouth: Option<(f64, f64)>, rng: &mut Rng) -> (Items, Areas, Shop) {
+fn layout(stype: &str, form: Form, down: f64, mouth: Option<(f64, f64)>, rng: &mut Rng) -> (Items, Areas, Shop, Pit) {
     let mut out: Items = vec![];
     let mut areas: Areas = vec![];
     let mut shop = (-6.0, -30.0, 0.0);
+    let mut pit = None;
     match (stype, form) {
         ("village", Form::Row) => {
             // 間口の狭い家が、街道に向いて並ぶ。ところどころ空き地と納屋
@@ -456,8 +439,7 @@ fn layout(stype: &str, form: Form, down: f64, mouth: Option<(f64, f64)>, rng: &m
         ("mine", Form::Terrace { .. }) => {
             // 鉱山・山の町・洞窟の口は 1 つ：山側に坑口、その前に櫓と積み場、下の段に坑夫の家が等高線に沿って並ぶ
             let m = mouth.unwrap_or((-34.0 * down, 0.0));
-            let yaw = f64::atan2(m.0, -m.1); // 坑口は町の真ん中を向く
-            out.push((if mouth.is_some() { "portal" } else { "mine_entrance" }, m.0, m.1, yaw));
+            pit = Some(m);
             out.push(("headframe", -14.0 * down, 22.0, 0.0));
             out.push(("warehouse", -12.0 * down, -26.0, 0.0));
             for (j, x) in [6.0, 22.0, 38.0].into_iter().enumerate() {
@@ -475,8 +457,8 @@ fn layout(stype: &str, form: Form, down: f64, mouth: Option<(f64, f64)>, rng: &m
         }
         ("mine", _) => {
             out.push(("headframe", 0.0, 0.0, 0.0));
-            let yaw = rng.uniform(0.0, 6.28);
-            out.extend([("mine_entrance", 25.0, -10.0, yaw), ("house", -18.0, 12.0, 0.5), ("warehouse", -25.0, -20.0, 0.0)]);
+            pit = Some((25.0, -10.0));
+            out.extend([("house", -18.0, 12.0, 0.5), ("warehouse", -25.0, -20.0, 0.0)]);
             areas.push((0.0, 0.0, 30.0, 4.0, "road"));
         }
         ("border", _) => {
@@ -542,7 +524,7 @@ fn layout(stype: &str, form: Form, down: f64, mouth: Option<(f64, f64)>, rng: &m
         }
         _ => {}
     }
-    (out, areas, shop)
+    (out, areas, shop, pit)
 }
 
 /// 衰えがここを越えた町には人が住まない
@@ -585,7 +567,7 @@ fn half_of(kind: &str) -> f64 {
         "factory" => 11.0,
         "crane" => 10.0,
         "headframe" => 10.0,
-        "gate" | "portal" | "shrine" => 9.0,
+        "gate" | "shrine" => 9.0,
         "rampart" => 7.0,
         "tanks" | "brick" => 8.0,
         "stone" => 1.5,
@@ -619,7 +601,7 @@ fn paint(city: &City, planet: &Planet, d0: V3, fr: &M3, areas: &Areas) {
 /// 集落を組み立てる：建物（city.blocks）・畑と道と桟橋（箱）・店（村・港・鉱山・工業地帯）。city.x は地表の真ん中
 /// face：前（+Z）の向き（港は海・ほかは街道の向き。無ければ乱数）。through：村を通り抜ける街道の向き（z が街道でない形のとき）
 #[allow(clippy::too_many_arguments)]
-pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &str, face: Option<V3>, form: Form, through: Option<V3>, ferry: bool, mouth: Option<V3>) {
+pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &str, face: Option<V3>, form: Form, through: Option<V3>, ferry: bool, mouth: Option<(V3, usize)>) {
     let pc = planet.center;
     let f0 = frame(d0, None);
     let ang = rng.uniform(0.0, PI);
@@ -648,9 +630,22 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
         _ => 1.0,
     };
     let local = |q: V3| { let p = sub(scl(q, norm(sub(cx, pc))), sub(cx, pc)); (dot(p, fr[0]), dot(p, fr[2])) };
-    let (mut items, areas, shop) = layout(stype, form, down, mouth.map(local), rng);
-    if let Some(m) = mouth.map(local) {
-        items.retain(|i| i.0 == "portal" || (i.1 - m.0).hypot(i.2 - m.1) > half_of(i.0) + 10.0);
+    let (mut items, mut areas, shop, pit) = layout(stype, form, down, mouth.map(|m| local(m.0)), rng);
+    // 坑道の入り口：建物の奥がそのまま洞窟（または掘った坑道）
+    let pit = pit.and_then(|m| {
+        let (d, out) = (unit(sub(at(m.0, m.1).0, pc)), sub(scl(fr[0], -m.0), scl(fr[2], m.1)));
+        match mouth.and_then(|(_, j)| mine::natural(planet, j)) {
+            Some(x) => Some(x),
+            None => mine_spots(d, out, planet.radius).into_iter().find_map(|q| mine::dug(planet, q, sub(cx, madd(pc, q, gr[0])), 1.0, 0.0, &|_, _, _, _| true)),
+        }
+    });
+    if let Some(m) = &pit {
+        let mid = local(unit(madd(m.o, m.f[2], -0.5 * m.len as f64)));
+        let r = (m.half as f64).hypot(0.5 * m.len as f64) + 3.0;
+        items.retain(|i| (i.1 - mid.0).hypot(i.2 - mid.1) > half_of(i.0) + r);
+        let front = local(unit(madd(m.o, m.f[2], 4.0)));
+        areas.push((mid.0, mid.1, r - 2.0, r - 2.0, "yard"));
+        areas.push((front.0, front.1, 3.0, 3.0, "yard"));
     }
     // 通り抜ける街道 (x, z) の向き。その上の家はやめる
     let through = through.map(|t| { let (x, z) = (dot(t, fr[0]), dot(t, fr[2])); let l = x.hypot(z).max(1e-9); (x / l, z / l) });
@@ -671,10 +666,14 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
             radius: half * 1.5 + 12.0,
         });
     }
+    areas.push((shop.0, shop.1, 6.0, 6.0, "yard"));
     paint(city, planet, d0, &fr, &areas);
+    if let Some(m) = pit {
+        mine::place(city, planet, m);
+    }
     // 畑・道・桟橋：4〜6 m の小さな箱を地面に沿って並べる（地面の高さはまとめて調べる）
     let mut tiles: Vec<(f64, f64, f64, &str, V3)> = vec![];
-    for (ax, az, hx, hz, kind) in areas {
+    for (ax, az, hx, hz, kind) in areas.into_iter().filter(|a| a.4 != "yard") {
         let tile = if kind == "field" { 6.0 } else { 4.0 };
         let nx = ((hx * 2.0 / tile).floor() as i64).max(1);
         let nz = ((hz * 2.0 / tile).floor() as i64).max(1);
@@ -720,8 +719,16 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
         if wet <= 0.0 {
             // yaw = 0 が +z。家と同じ向きの決まり
             let (sn, cs) = shop.2.sin_cos();
-            let tf = frame(up, Some(sub(scl(fr[2], cs), scl(fr[0], sn))));
-            citylife::build_shop(city, rng, sub(p, cx), tf, 7.0, 6.0, 0, "trader", true);
+            let front = sub(scl(fr[2], cs), scl(fr[0], sn));
+            let _ = up;
+            // 村の家と同じ作り。工業地帯は倉庫と同じ
+            let look = if stype == "industrial" {
+                shopfront::Look { wall: "hull_dark", floor: "concrete", lintel: "steel", roof: Roof::Flat("steel") }
+            } else {
+                let (w, r) = (HOUSE_WALLS[rng.integers(0, 4) as usize], HOUSE_ROOFS[rng.integers(0, 4) as usize]);
+                shopfront::Look { wall: w, floor: "wood", lintel: w, roof: Roof::Gable(r) }
+            };
+            shopfront::stand(city, planet, rng, p, front, &look, (4, 3), 0.0, 0, "trader");
         }
     }
     if city.parts.is_empty() {
@@ -740,7 +747,7 @@ pub fn realize(city: &City, bl: &BlockEntry, planet: &Planet) -> Option<(Vec<Vox
     let fr = city.f.unwrap_or_else(crate::util::v3::eye);
     let mut rng = Rng::new(*seed);
     let (mut vox, s, name, half) = build_of(kind, &mut rng);
-    if !matches!(kind.as_str(), "stone" | "rampart" | "portal" | "mine_entrance") {
+    if !matches!(kind.as_str(), "stone" | "rampart") {
         crumble(&mut vox, city.decay, &mut rng);
     }
     let half = half as f64;
@@ -926,6 +933,9 @@ fn regional(pl: &Planet, rg: &Region, taken: &HashSet<usize>, g: &GenCtx) -> Vec
     // 集落が 2 つだけの小さな島：港町は 1 つ（もう 1 つは奥の村）
     let lab = rg.field.grid.land_labels();
     let mut isle_port: HashSet<i64> = HashSet::new();
+    // 港町は、島へ渡る船の来られる岸だけ（陸に閉じた湖には作らない。X-68）
+    let good = transit::voyage_sea(&rg.field.grid);
+    let ship = |d: V3| good.iter().any(|x| *x) && sea_dir(pl, d).map_or(false, |o| transit::port_site(pl, &rg.field.grid, &good, d, o));
     for k in order {
         let h = &rg.hamlets[k];
         if taken.contains(&k) || g.in_mega(h.d, pl.radius) {
@@ -949,7 +959,7 @@ fn regional(pl: &Planet, rg: &Region, taken: &HashSet<usize>, g: &GenCtx) -> Vec
             }
             continue;
         }
-        if let Some(&i) = ix.iter().find(|&&i| sea.is_some() && kind(i) == Some("port")) {
+        if let Some(&i) = ix.iter().find(|&&i| sea.is_some() && kind(i) == Some("port") && ship(ds[i])) {
             isle_port.insert(l);
             out.push((k, ds[i], vec!["port", "village"]));
             continue;
@@ -966,6 +976,8 @@ fn regional(pl: &Planet, rg: &Region, taken: &HashSet<usize>, g: &GenCtx) -> Vec
                 // 畑に向く土地：人の行き来で育った所（渡し場・谷口の大きいほう）は村、育たなかった所は農場
                 Some("farm") if matches!(h.role, Role::Ferry | Role::Foot) && nth * 5 <= n_live * 3 => vec!["village", "farm"],
                 Some("farm") => vec!["farm", "village"],
+                // 船の来られない岸：漁村
+                Some("port") => vec!["village"],
                 Some("mine") if pr.relief[i] < 22.0 => vec!["mine", "village"],
                 Some(x) => vec![x],
                 None if pr.relief[i] < 22.0 && pr.t[i] > -0.05 => vec!["village"],
@@ -1017,11 +1029,11 @@ pub fn generate(made: &[City], pl: &Planet, pi: usize, seed: &str, g: &mut GenCt
                         continue;
                     }
                 }
-                if let Some((m, at)) = mouth {
-                    look.mouth = Some(m);
+                if let Some((m, j, at)) = mouth {
+                    look.mouth = Some((m, j));
                     d = at;
                 }
-                let w = look.mouth.map(|m| unit(sub(d, m))).or_else(|| downhill(pl, d));
+                let w = look.mouth.map(|m| unit(sub(d, m.0))).or_else(|| downhill(pl, d));
                 if let Some(w) = w {
                     look = Look { face: Some(cross(d, w)), form: Form::Terrace { down: w }, ..look };
                 }
@@ -1100,6 +1112,14 @@ pub fn generate(made: &[City], pl: &Planet, pi: usize, seed: &str, g: &mut GenCt
         if count[ki] >= limit[ki] {
             continue;
         }
+        if st == "port" {
+            if let Some((rg, _)) = region {
+                let good = transit::voyage_sea(&rg.field.grid);
+                if !good.iter().any(|x| *x) || !sea_dir(pl, d).map_or(false, |o| transit::port_site(pl, &rg.field.grid, &good, d, o)) {
+                    continue; // 島へ渡る船の来られない岸
+                }
+            }
+        }
         // 地域の計画のある惑星では「s番号」は集落の番号なので、街のまわりの集落は「n番号」にする
         let tail = format!("{}{oi}", if region.is_some() { "n" } else { "s" });
         out.push(make(pl, pi, d, st, Look::default(), &tail, &mut rng_of(&format!("settle|{seed}|{tail}")), g));
@@ -1115,8 +1135,8 @@ struct Look {
     form: Form,
     through: Option<V3>,
     origin: Option<Origin>,
-    /// 洞窟の口（鉱山の坑口にする）
-    mouth: Option<V3>,
+    /// 洞窟の口（鉱山の坑口にする）：(向き, 最初のカプセルの番号)
+    mouth: Option<(V3, usize)>,
     decay: f64,
 }
 
@@ -1126,11 +1146,23 @@ impl Default for Look {
     }
 }
 
-/// 近くの洞窟の口：(口の向き, 町の真ん中にする場所)。口の外、坂を下った平らな所を選ぶ
-fn cave_mouth(pl: &Planet, d: V3, placed: &[V3]) -> Option<(V3, V3)> {
+/// 坑道の入り口を探す場所：決めた所 d と、そのまわり
+fn mine_spots(d: V3, out: V3, r: f64) -> Vec<V3> {
+    let f = frame(d, Some(out));
+    let mut v = vec![d];
+    for q in [6.0, 12.0, 20.0, 30.0] {
+        v.extend([(0.0, -1.0), (1.0, 0.0), (-1.0, 0.0), (0.7, -0.7), (-0.7, -0.7)].map(|(x, z)| unit(madd(madd(d, f[0], x * q / r), f[2], z * q / r))));
+    }
+    v
+}
+
+/// 近くの洞窟の口：(口の向き, 最初のカプセルの番号, 町の真ん中にする場所)。口の外、坂を下った平らな所を選ぶ
+fn cave_mouth(pl: &Planet, d: V3, placed: &[V3]) -> Option<(V3, usize, V3)> {
     let e = pl.earth()?;
     let far = |a: V3, b: V3| dot(a, b).clamp(-1.0, 1.0).acos() * pl.radius;
-    let mut c: Vec<(f64, usize)> = (0..e.cave_a.len()).filter(|&j| j == 0 || e.cave_id[j] != e.cave_id[j - 1]).map(|j| (far(unit(e.cave_a[j]), d), j)).filter(|x| x.0 < 1800.0).collect();
+    // 洞窟ごとの最初のカプセルが、地表の口
+    let mut first = HashSet::new();
+    let mut c: Vec<(f64, usize)> = (0..e.cave_a.len()).filter(|&j| first.insert(e.cave_id[j])).map(|j| (far(unit(e.cave_a[j]), d), j)).filter(|x| x.0 < 1800.0).collect();
     c.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     for (_, j) in c {
         let m = unit(e.cave_a[j]);
@@ -1140,10 +1172,12 @@ fn cave_mouth(pl: &Planet, d: V3, placed: &[V3]) -> Option<(V3, V3)> {
         if norm(out) < 1e-6 || (norm(e.cave_a[j]) - gm).abs() > 12.0 {
             continue; // 地表に開いていない
         }
-        let at = unit(madd(m, unit(out), 34.0 / pl.radius));
+        let at = unit(madd(m, unit(out), 46.0 / pl.radius));
         let pr = probe(pl, &[at]);
         if pr.wet_mid[0] == 0.0 && pr.relief[0] < 45.0 && placed.iter().all(|q| far(*q, at) > 400.0) {
-            return Some((m, at));
+            if mine::natural(pl, j).is_some() {
+                return Some((m, j, at));
+            }
         }
     }
     None

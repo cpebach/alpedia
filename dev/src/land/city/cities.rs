@@ -566,9 +566,26 @@ impl CityManager {
             }
         }
         m.reindex();
+        m.dig(world);
         log::info!(target: "cities", "街 {}（地表 {}・軌道 {}）", m.cities.len(), m.cities.iter().filter(|c| c.kind == "surface").count(),
                    m.cities.iter().filter(|c| c.kind != "surface").count());
         m
+    }
+
+    /// 惑星 pi の街の、地面のくり抜き（坑道など。惑星ローカル）
+    pub fn bores(&self, pi: usize) -> Vec<(V3, V3, f64)> {
+        self.cities.iter().filter(|c| c.host == pi && c.kind == "surface").flat_map(|c| c.bores.iter().copied()).collect()
+    }
+
+    /// 街のくり抜きを惑星に入れる（大都市圏は、線路のトンネルと合わせて入れ直す）
+    fn dig(&self, world: &World) {
+        for (pi, pl) in world.planets.iter().enumerate() {
+            let v = self.bores(pi);
+            if !v.is_empty() {
+                let col = |f: fn(&(V3, V3, f64)) -> V3| v.iter().map(f).collect::<Vec<V3>>();
+                let _ = pl.set_bores(&col(|x| x.0), &col(|x| x.1), &v.iter().map(|x| x.2).collect::<Vec<f64>>());
+            }
+        }
     }
 
     pub fn reindex(&mut self) {

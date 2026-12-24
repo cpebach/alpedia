@@ -46,12 +46,12 @@ fn bld_state(c: &City, b: i64) -> i64 {
 }
 
 /// 操作の結果の文（空でなければ知らせに出す）
-fn result_text(v: Option<Val>) -> String {
+pub(crate) fn result_text(v: Option<Val>) -> String {
     v.and_then(|x| x.as_str().map(|s| s.to_string())).unwrap_or_default()
 }
 
 /// 枠（背景・題・説明・知らせ・閉じる）
-fn frame(b: &mut Builder<'_>, title: &str, sub: &str, status: &str) {
+pub(crate) fn frame(b: &mut Builder<'_>, title: &str, sub: &str, status: &str) {
     dim(b, 0.55);
     b.panel(0.0, 0.0, 1.5, 0.9, rgb(0.07, 0.08, 0.11));
     ut(b, title, -0.72, 0.42, 1.25, (-0.5, 0.5), rgb(1.0, 1.0, 1.0));
@@ -59,7 +59,7 @@ fn frame(b: &mut Builder<'_>, title: &str, sub: &str, status: &str) {
     ut(b, status, -0.72, -0.37, 0.75, (-0.5, 0.5), YELLOW);
 }
 
-fn tx(b: &mut Builder<'_>, s: &str, x: f64, y: f64, scale: f64, c: Rgba) {
+pub(crate) fn tx(b: &mut Builder<'_>, s: &str, x: f64, y: f64, scale: f64, c: Rgba) {
     ut(b, s, x, y, scale, (-0.5, 0.0), c);
 }
 
