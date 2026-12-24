@@ -4,6 +4,7 @@
 pub mod hooks;
 pub mod construct;
 pub mod world;
+pub mod landmarks;
 pub mod planet;
 pub mod player;
 pub mod registry;

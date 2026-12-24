@@ -20,7 +20,7 @@ fn world(tag: &str, settings: Val) -> World {
     let mut s = alpedia::core::world::default_settings();
     s.insert("name".into(), json!("t"));
     s.insert("format".into(), json!(3));
-    s.insert("planets".into(), json!([{"def": "terra", "position": [0, 0, 0], "craters": []}]));
+    s.insert("planets".into(), json!([{"def": "earth", "position": [0, 0, 0], "craters": []}]));
     s.insert("full_rigid".into(), json!(false));
     if let Val::Object(o) = settings {
         for (k, v) in o {
@@ -153,7 +153,7 @@ fn place_and_remove_blocks() {
 
 #[test]
 fn moon_orbit_survives_reload() {
-    let mut w = world("orbit", json!({"planets": alpedia::core::world::default_bodies("terra", true, false)}));
+    let mut w = world("orbit", json!({"planets": alpedia::core::world::default_bodies("earth", true, false)}));
     assert!(w.planets[1].orbit.is_some());
     run_for(&mut w, 1.0);
     let c = w.planets[1].center;

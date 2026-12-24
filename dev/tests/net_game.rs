@@ -82,7 +82,9 @@ fn make_host(tag: &str, mods: &[&str], password: &str, mods_root: Option<&Path>,
     let mut s = alpedia::core::world::default_settings();
     s.insert("name".into(), json!("h"));
     s.insert("format".into(), json!(3));
-    s.insert("planets".into(), json!([{"def": "terra", "position": [0, 0, 0], "craters": []}]));
+    s.insert("planets".into(), json!([{"def": "earth", "position": [0, 0, 0], "craters": []}]));
+    // 街は、同じワールドが見えるかを調べるテストだけに作る（ほかは速さのため自然だけ）
+    s.insert("towns".into(), json!(tag == "same"));
     alpedia::util::val::write_json(&wd.join("world.json"), &Val::Object(s)).unwrap();
     alpedia::util::val::write_json(&wd.join("mods.json"), &json!({"enabled": mods})).unwrap();
     std::fs::write(wd.join("scripts").join("a.py"), "def tick(api):\n    pass\n").unwrap();

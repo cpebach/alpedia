@@ -34,7 +34,7 @@ impl Tmp {
         let name = format!("t_story_{tag}_{}", std::process::id());
         let dir = paths::world_dir(&name);
         let _ = std::fs::remove_dir_all(&dir);
-        newworld::create_world(&name, &["story".to_string()], None, "terra").expect("シナリオのワールドを作れる");
+        newworld::create_world(&name, &["story".to_string()], None, "earth").expect("シナリオのワールドを作れる");
         Tmp { name, dir }
     }
     fn load(&self) -> World {
@@ -98,7 +98,7 @@ fn jump_to_every_chapter() {
         run_for(&mut w, 0.3);
         assert_eq!(ch(&w), k, "{}", c.id);
         let pi = w.nearest_planet(w.player().pos).expect("近くの惑星");
-        let want = if c.id == "port" { "luna" } else { "gaia" };
+        let want = if c.id == "port" { "luna" } else { "earth" };
         assert_eq!(w.planets[pi].id, want, "{}", c.id);
     }
 }

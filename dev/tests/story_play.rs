@@ -40,7 +40,7 @@ impl Tmp {
         let name = format!("t_play_{tag}_{}", std::process::id());
         let dir = paths::world_dir(&name);
         let _ = std::fs::remove_dir_all(&dir);
-        newworld::create_world(&name, &["story".to_string()], None, "terra").expect("シナリオのワールドを作れる");
+        newworld::create_world(&name, &["story".to_string()], None, "earth").expect("シナリオのワールドを作れる");
         Tmp { name, dir }
     }
     fn load(&self) -> World {
@@ -489,7 +489,7 @@ fn flight_to_the_moon_and_port() {
     let mv = movies(&w);
     assert!(mv.contains(&"05_declaration".to_string()) && mv.contains(&"06_interlude".to_string()));
     let pp = w.player().pos;
-    assert_eq!(planet_id(&w, pp), "gaia", "迎撃艦（アマツの宙域）へ");
+    assert_eq!(planet_id(&w, pp), "earth", "迎撃艦（アマツの宙域）へ");
 }
 
 #[test]
@@ -605,7 +605,7 @@ fn space_chapters() {
     let mv = movies(&w);
     assert!(mv.contains(&"10_reaccel".to_string()) && mv.contains(&"11_epilogue".to_string()));
     let pp = w.player().pos;
-    assert_eq!(planet_id(&w, pp), "gaia", "エピローグはガイアの発射台へ");
+    assert_eq!(planet_id(&w, pp), "earth", "エピローグはガイアの発射台へ");
     assert!(npcs(&w).len() >= 8, "みんなが発射台の広場にいる");
     assert!(con_id(&w, "rocket").is_some());
     for name in movies(&w) {

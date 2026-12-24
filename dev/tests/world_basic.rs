@@ -209,9 +209,9 @@ fn missing_references_lists_mods_gone() {
 
 #[test]
 fn default_bodies_and_settings() {
-    let b = world::default_bodies("gaia", true, true);
+    let b = world::default_bodies("earth", true, true);
     assert_eq!(b.len(), 5);
-    assert_eq!(b[0]["def"], "gaia");
+    assert_eq!(b[0]["def"], "earth");
     assert_eq!(b[1]["def"], "luna");
     assert_eq!(b[3]["override"]["radius"], 300);
     let s = world::default_settings();

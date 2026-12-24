@@ -23,9 +23,10 @@ pub mod decouple;
 pub mod players;
 
 
-use std::cell::{Ref, RefMut};
+use std::cell::{Ref, RefCell, RefMut};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -35,6 +36,7 @@ use crate::core::hooks::{Addon, AddonRef};
 use crate::core::planet::Planet;
 use crate::core::player::Player;
 use crate::core::registry::Registry;
+use crate::land::{city::CitySystem, megalopolis::MegaSystem};
 use crate::util::{Dict, Val};
 
 /// マルチプレイの役（ホスト・参加者）
@@ -80,6 +82,11 @@ pub struct World {
     pub registry: Arc<Registry>,
     /// world.json（既定値に重ねた物）
     pub settings: Dict,
+    /// 街と集落（world.json の "towns" が false なら無い）
+    pub city: Option<Rc<RefCell<CitySystem>>>,
+    /// 大都市圏と鉄道・港（同じ）
+    pub mega: Option<Rc<RefCell<MegaSystem>>>,
+    /// 口（core::hooks）で動く物：陸の仕組み（crate::land）・サバイバル・レール・MOD
     pub addons: Vec<AddonRef>,
     pub mods: Vec<String>,
     pub substeps: usize,
@@ -136,9 +143,11 @@ pub fn default_settings() -> Dict {
         "gravity_scale": 1.0,
         "cleanup": {"enabled": true, "distance": 1500.0, "seconds": 60.0, "max_vertices": 400, "check_interval": 5.0},
         "player": "default",
-        "planets": [{"def": "terra", "position": [0, 0, 0]}],
+        "planets": [{"def": "earth", "position": [0, 0, 0]}],
         // 完全剛体モード（構築物は丸ごと1つの剛体）が既定：やわらかいブロックの計算は重いので、ローエンドでも遊べるように
         "full_rigid": true,
+        // 街・村・大都市・線路・道路を作る（false なら自然だけの惑星）
+        "towns": true,
     });
     match v {
         Val::Object(d) => d,
@@ -237,6 +246,20 @@ pub fn missing_references(reg: &Registry, settings: &Dict, cons: &[Val]) -> Vec<
 }
 
 impl World {
+    /// 街と集落（無い・使用中なら None）
+    pub fn city(&self) -> Option<Ref<'_, CitySystem>> {
+        self.city.as_ref()?.try_borrow().ok()
+    }
+    pub fn city_mut(&self) -> Option<RefMut<'_, CitySystem>> {
+        self.city.as_ref()?.try_borrow_mut().ok()
+    }
+    /// 大都市圏と鉄道・港（無い・使用中なら None）
+    pub fn mega(&self) -> Option<Ref<'_, MegaSystem>> {
+        self.mega.as_ref()?.try_borrow().ok()
+    }
+    pub fn mega_mut(&self) -> Option<RefMut<'_, MegaSystem>> {
+        self.mega.as_ref()?.try_borrow_mut().ok()
+    }
     /// 名前で MOD の拡張を探して借りる（無い・型が違う・使用中なら None）
     pub fn addon<T: Addon + 'static>(&self, name: &str) -> Option<RefMut<'_, T>> {
         for a in &self.addons {

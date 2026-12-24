@@ -32,8 +32,8 @@ pub const FAR_DETAIL_STEPS: [i64; 8] = [360, 500, 750, 1000, 1500, 2000, 3000, 5
 pub const PAGE_SIZE: usize = 6;
 /// MOD の画面の 1 ページの行数
 pub const MOD_ROWS: usize = 6;
-/// 惑星（ID, 表示）
-pub const PLANETS: [(&str, &str); 2] = [("terra", "球体（テラ）"), ("gaia", "地球型（ガイア）")];
+/// 新しいワールドの主な惑星
+pub const PLANET: &str = "earth";
 /// 遊び方（ID, 表示, 説明）
 pub const MODES: [(&str, &str, &str); 2] = [("creative", "クリエイティブ", "何でも置ける（資源なし）"), ("survival", "サバイバル", "置くのに資源が要る・目標がある")];
 
@@ -164,7 +164,7 @@ enum Page {
 /// 新規作成の入力（MOD の画面へ行って戻っても残す）
 #[derive(Clone, Debug)]
 struct NewOpts {
-    planet: String,
+    towns: bool,
     voxel_size: f64,
     gravity_scale: f64,
     cleanup: bool,
@@ -444,15 +444,15 @@ impl MainMenu {
         self.status.clear();
     }
 
-    /// サバイバル・クリエイティブを、おすすめの設定（惑星ガイア）ですぐ始める
+    /// サバイバル・クリエイティブを、おすすめの設定ですぐ始める
     fn quick_new(&mut self, cx: &mut Cx<'_, MenuCtx>, mode: &str) {
         let name = free_name(mode);
-        // MOD は入れない（街などは「詳しく設定して作る」の MOD の選択で）。完全剛体モード（軽い）
-        let mut patch = json!({"mode": mode, "full_rigid": true});
+        // MOD は入れない。シード値はランダム・完全剛体モード（軽い）
+        let mut patch = json!({"mode": mode, "full_rigid": true, "seed": crate::core::newworld::parse_seed("")});
         if mode == "creative" {
             patch["starter_sample"] = json!(true); // クリエイティブ：見本のロケットを置く
         }
-        match cx.app.host.create_world(&name, &patch, &[], "gaia") {
+        match cx.app.host.create_world(&name, &patch, &[], PLANET) {
             Ok(()) => self.play(cx, &name),
             Err(e) => {
                 self.status = format!("作れません: {e}");
@@ -499,7 +499,7 @@ impl MainMenu {
     /// シナリオを最初から（新しいワールド）
     fn start_scenario(&mut self, cx: &mut Cx<'_, MenuCtx>, mod_id: &str) {
         let name = free_name(mod_id);
-        match cx.app.host.create_world(&name, &json!({}), &[mod_id.to_string()], "gaia") {
+        match cx.app.host.create_world(&name, &json!({}), &[mod_id.to_string()], PLANET) {
             Ok(()) => self.play(cx, &name),
             Err(e) => {
                 self.status = format!("作れません: {e}");
@@ -659,7 +659,7 @@ impl MainMenu {
     // --- 新規作成 -------------------------------------------------------
     fn build_new(&mut self, b: &mut Builder<'_>) {
         let opts = self.new.get_or_insert_with(|| NewOpts {
-            planet: "gaia".into(), voxel_size: 0.5, gravity_scale: 1.0, cleanup: true, full_rigid: true, mode: "creative".into(), mods: BTreeSet::new(),
+            towns: true, voxel_size: 0.5, gravity_scale: 1.0, cleanup: true, full_rigid: true, mode: "creative".into(), mods: BTreeSet::new(),
         }).clone();
         t(b, "新しいワールド", (0.0, 0.42), 1.8, C, W);
         t(b, "名前（半角英数字・- _）", (-0.38, 0.3), 0.85, L, W);
@@ -695,13 +695,12 @@ impl MainMenu {
             rigid_note(b, (0.2, y - 0.055), opts.full_rigid, true, false);
             y -= 0.07;
         } else {
-            let pi = PLANETS.iter().position(|p| p.0 == opts.planet).unwrap_or(1);
-            stepper(b, "惑星", y, PLANETS.iter().map(|p| p.1.to_string()).collect(), pi, |m, i| {
+            toggle(b, "街・線路・道路", y, opts.towns, |m, v| {
                 if let Some(n) = m.new.as_mut() {
-                    n.planet = PLANETS[i].0.into();
+                    n.towns = v;
                 }
             });
-            t(b, "地球型：山・洞窟・海・池がある", (0.2, y - 0.035), 0.6, C, LG);
+            t(b, "なしにすると、自然だけの惑星になります", (0.2, y - 0.035), 0.6, C, LG);
             const VOX: [f64; 4] = [0.25, 0.5, 1.0, 2.0];
             stepper(b, "ボクセルサイズ", y - 0.07, VOX.iter().map(|v| format!("{v} m")).collect(), idx_f(&VOX, opts.voxel_size), |m, i| {
                 if let Some(n) = m.new.as_mut() {
@@ -748,9 +747,9 @@ impl MainMenu {
         let Some(o) = self.new.clone() else { return };
         let seed = crate::core::newworld::parse_seed(&cx.field_text("newseed"));
         let patch = json!({"mode": o.mode, "voxel_size": o.voxel_size, "gravity_scale": o.gravity_scale,
-                           "cleanup": {"enabled": o.cleanup}, "full_rigid": o.full_rigid, "seed": seed});
+                           "cleanup": {"enabled": o.cleanup}, "full_rigid": o.full_rigid, "seed": seed, "towns": o.towns});
         let mods_v: Vec<String> = o.mods.iter().cloned().collect();
-        if let Err(e) = cx.app.host.create_world(&name, &patch, &mods_v, &o.planet) {
+        if let Err(e) = cx.app.host.create_world(&name, &patch, &mods_v, PLANET) {
             log::error!(target: "menu", "ワールド作成失敗: {e}");
             self.status = format!("作成できません: {e}");
             return;
@@ -1119,7 +1118,7 @@ impl Screen<MenuCtx> for MainMenu {
             Page::New => self.build_new(b),
             Page::Mods { for_new, page, note } => {
                 if for_new && self.new.is_none() {
-                    self.new = Some(NewOpts { planet: "gaia".into(), voxel_size: 0.5, gravity_scale: 1.0, cleanup: true, full_rigid: true,
+                    self.new = Some(NewOpts { towns: true, voxel_size: 0.5, gravity_scale: 1.0, cleanup: true, full_rigid: true,
                                               mode: "creative".into(), mods: BTreeSet::new() });
                 }
                 self.build_mods(b, for_new, page, &note)

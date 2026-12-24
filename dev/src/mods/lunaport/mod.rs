@@ -93,7 +93,7 @@ impl Addon for LunaPortAddon {
 
     fn on_load(&mut self, world: &mut World) {
         let luna = world.planets.iter().position(|p| p.id == "luna");
-        let main = world.planets.iter().position(|p| p.id == "gaia" || p.id == "terra")
+        let main = world.planets.iter().position(|p| p.id == "earth")
             .or_else(|| (0..world.planets.len()).find(|&i| Some(i) != luna));
         let (Some(li), Some(mi)) = (luna, main) else {
             log::info!(target: "lunaport", "月ルナと主な惑星が無いので、ルナ・ポートは作りません");

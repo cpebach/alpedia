@@ -38,6 +38,15 @@ pub const K_ALIGN: f64 = (TWO_PI * 2.0) * (TWO_PI * 2.0);
 pub const C_ALIGN: f64 = 6.0;
 /// 車輪の下がレールの上面からこの高さ（m）までならレールに乗る
 pub const RAIL_CATCH_UP: f64 = 0.6;
+/// 車輪がレールから浮いても、この高さ（m）まではフランジが横へ外れるのを止める。
+/// 坂が急に下りへ変わる所では車輪が一瞬浮く。そこが曲線だと、案内が無ければ横へ流れて外れる
+pub const RAIL_HOLD_UP: f64 = 0.4;
+/// レールを選ぶ点（m²。小さい方に乗る）：今までの向きとの角度の sin² × これ。平面交差で、交わる線へ乗り移らない
+const PICK_TURN: f64 = 4.0;
+/// 同じく、高さの差の 2 乗 × これ
+const PICK_H: f64 = 0.1;
+/// 同じく、決められた路線（guide）でないレールに足す
+const PICK_OTHER: f64 = 0.15;
 /// 横のずれ（m）
 pub const RAIL_CATCH_SIDE: f64 = 0.45;
 /// 車止め（端から m・ばね・減衰）
@@ -335,6 +344,10 @@ pub struct RailAddon {
     links: HashMap<(String, usize), Option<(String, f64, bool)>>,
     prev: HashMap<(String, usize), f64>,
     scanned: bool,
+    /// 構築物 ID → 車輪ごとの、前のティックに乗っていたレール（key）と向き（世界）
+    ahead: HashMap<String, Vec<Option<(String, V3)>>>,
+    /// 構築物 ID → 優先して乗るレールの key に入っている文字（MOD が決める。電車の路線）
+    guide: HashMap<String, String>,
     driving: HashSet<(String, usize)>,
     /// 構築物 ID → (前の向き（世界）, 速さ m/s（符号つき）, 時刻)：MOD が決める走り方（電車。A-55）
     cruise: HashMap<String, (V3, f64, f64)>,
@@ -489,12 +502,17 @@ impl RailAddon {
             .collect()
     }
 
-    /// 車輪の真ん中 X ごとの下のレール。当てはまる線分のうち、一番近い物
-    fn on_rails(tracks: &[&Track], planets: &[Planet], xs: &[V3], r: f64) -> Vec<Option<OnRail>> {
+    /// 車輪の真ん中 X ごとの下のレール。当てはまる線分のうち、横に一番近く、今までの向き ahead に沿う物。
+    /// 向きを見ないと、平面交差で交わる線のレールへ乗り移って外れる。guide：優先するレールの key に入っている文字
+    fn on_rails(tracks: &[&Track], planets: &[Planet], xs: &[V3], r: f64, ahead: &[Option<(String, V3)>], guide: Option<&str>) -> Vec<Option<OnRail>> {
         let mut best: Vec<Option<(f64, OnRail)>> = vec![None; xs.len()];
         for (k, x) in xs.iter().enumerate() {
             for (j, tr) in tracks.iter().enumerate() {
                 let c = center_of(planets, tr.planet);
+                let other = if guide.map_or(false, |g| !tr.key.contains(g)) { PICK_OTHER } else { 0.0 };
+                // 同じ線路・自分の路線の中の曲がり角では、向きが変わってよい
+                let own = guide.map_or(false, |g| tr.key.contains(g));
+                let from = ahead.get(k).and_then(|x| x.as_ref()).filter(|x| !own && x.0 != tr.key).map(|x| x.1);
                 for g in 0..tr.p.len() - 1 {
                     let a = tr.p[g];
                     let ab = v3::sub(tr.p[g + 1], a);
@@ -521,7 +539,9 @@ impl RailAddon {
                     if !ok {
                         continue;
                     }
-                    let sc = v3::dot(off, off);
+                    let turn = from.map_or(0.0, |d| 1.0 - v3::dot(d, tj).powi(2));
+                    let along = v3::dot(off, tj);
+                    let sc = side * side + along * along + PICK_H * (h - r).powi(2) + PICK_TURN * turn + other;
                     if best[k].as_ref().map_or(true, |b| sc < b.0) {
                         let rv = unit(v3::cross(u, tj));
                         best[k] = Some((sc, OnRail { track: j, s, h, side: v3::dot(off, rv), tt: tj, n: u, rr: rv }));
@@ -590,6 +610,13 @@ impl RailAddon {
     /// 時刻 t（ワールドの時刻）。1 秒より古い指示は使わない（毎ティック呼ぶ）
     pub fn cruise(&mut self, cid: &str, fwd: V3, v: f64, t: f64) {
         self.cruise.insert(cid.to_string(), (fwd, v, t));
+    }
+
+    /// 構築物 cid の車輪が優先して乗るレール：key に part を含む物（電車の路線）。平面交差・合流で、ほかの路線へ入らない
+    pub fn set_guide(&mut self, cid: &str, part: &str) {
+        if self.guide.get(cid).map_or(true, |g| g != part) {
+            self.guide.insert(cid.to_string(), part.to_string());
+        }
     }
 
     /// cruise の指示：駆動輪のローターを、速さ v で fwd へ進む回り方で回し続ける（0 なら止める）
@@ -808,11 +835,13 @@ impl RailAddon {
         let all_off = info.iter().all(|w| c.devs[w.i].as_ref().map_or(false, |d| d.state.b("off", false)));
         let rails: Vec<Option<(String, f64, OnRail)>> = {
             let tracks = if all_off { vec![] } else { self.near_tracks(&world.planets, cid, &cen) };
-            Self::on_rails(&tracks, &world.planets, &cen, r)
+            let no = vec![];
+            Self::on_rails(&tracks, &world.planets, &cen, r, self.ahead.get(cid).unwrap_or(&no), self.guide.get(cid).map(|s| s.as_str()))
                 .into_iter()
                 .map(|o| o.map(|o| (tracks[o.track].key.clone(), tracks[o.track].length, o)))
                 .collect()
         };
+        self.ahead.insert(cid.to_string(), rails.iter().map(|o| o.as_ref().map(|x| (x.0.clone(), x.2.tt))).collect());
         let groups = self.groups(c);
         // ---- 構築物を変える所 ----
         let World { constructs, planets, .. } = world;
@@ -842,14 +871,16 @@ impl RailAddon {
                     }
                 }
             }
-            if pen <= 0.0 || pen > 2.5 * r {
+            // 浮いている車輪は支えも前後の力も無いが、レールのすぐ上なら横の案内だけは残る
+            let hop = pen <= 0.0 && rail.is_some() && pen > -RAIL_HOLD_UP;
+            if (pen <= 0.0 && !hop) || pen > 2.5 * r {
                 continue;
             }
             let part = groups.as_ref().map_or(0, |g| g.get(w.rot.unwrap_or(w.i)).copied().unwrap_or(0));
             let ld = loads.entry(part).or_insert_with(|| (vec![], [0.0; 3], None));
             let mut f = [0.0; 3];
             let vn = v3::dot(vw[k], n);
-            let fn_ = (m_w * (K_N * pen - C_N * vn)).max(0.0);
+            let fn_ = if hop { 0.0 } else { (m_w * (K_N * pen - C_N * vn)).max(0.0) };
             f = v3::madd(f, n, fn_);
             let fw = v3::cross(ax, n);
             if v3::dot(fw, fw) < 1e-12 {
@@ -984,6 +1015,8 @@ impl Addon for RailAddon {
             self.t = 0.0;
             self.scanned = true;
             self.scan_rails(world);
+            self.ahead.retain(|k, _| world.constructs.contains_key(k));
+            self.guide.retain(|k, _| world.constructs.contains_key(k));
         }
         let mut riding = HashMap::new();
         let ids: Vec<String> = world.constructs.keys().cloned().collect();

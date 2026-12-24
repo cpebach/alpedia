@@ -6,6 +6,30 @@ pub use serde_json::Map as JMap;
 pub use serde_json::json;
 
 /// 辞書（入れた順を保つ）
+/// 決まった言葉（種類の名前など）。読み込むときは [`name`]・[`names`] で同じ言葉を 1 つだけ持つ
+pub type Name = &'static str;
+
+/// 言葉 s を、ずっと残る 1 つの言葉にする（同じ言葉は 1 回だけ覚える）
+fn intern(s: String) -> Name {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    static ALL: Mutex<Option<HashSet<Name>>> = Mutex::new(None);
+    let mut g = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let set = g.get_or_insert_with(HashSet::new);
+    if let Some(x) = set.get(s.as_str()) {
+        return x;
+    }
+    let x: Name = Box::leak(s.into_boxed_str());
+    set.insert(x);
+    x
+}
+pub fn name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Name, D::Error> {
+    <String as serde::Deserialize>::deserialize(d).map(intern)
+}
+pub fn names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Name>, D::Error> {
+    <Vec<String> as serde::Deserialize>::deserialize(d).map(|v| v.into_iter().map(intern).collect())
+}
+
 pub type Dict = serde_json::Map<String, Val>;
 
 /// 値を読み書きする道具。無い・型が違うときは既定値を返す（Python の `d.get(k, 既定値)` に当たる）

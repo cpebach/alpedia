@@ -429,7 +429,7 @@ impl TouchHud {
         let (right, top) = (self.hw, 0.5);
         let player = world.local_player();
         let seated = player.seated.is_some();
-        let has_city = world.has_addon("city");
+        let has_city = world.city.is_some();
         let touch = self.touch;
         let show = |id: &str| match id {
             "menu" | "view" | "camera" => true,

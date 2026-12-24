@@ -124,6 +124,18 @@ impl Rng {
     }
 }
 
+/// 数の並びのハッシュ（splitmix64 で混ぜる。毎回同じ）
+pub fn mix_hash(items: &[u64]) -> u64 {
+    let mut h: u64 = 0x243f_6a88_85a3_08d3;
+    for &x in items {
+        let mut z = (h ^ x).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        h = z ^ (z >> 31);
+    }
+    h
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

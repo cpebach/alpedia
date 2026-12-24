@@ -2356,7 +2356,7 @@ impl Addon for StoryAddon {
 
     fn on_load(&mut self, w: &mut World) {
         let Some(st) = w.settings.get("story").filter(|s| s.is_object()).cloned() else { return }; // シナリオのワールドではない（MOD だけ入れた）
-        let terra = w.planets.iter().position(|p| p.id == "gaia");
+        let terra = w.planets.iter().position(|p| p.id == "earth");
         let luna = w.planets.iter().position(|p| p.id == "luna");
         let (lmap, port_ok) = w.addon_ref::<LunaPortAddon>("lunaport").map_or((None, false), |p| (p.map.clone(), p.active));
         let (Some(ti), Some(li), true) = (terra, luna, port_ok) else {

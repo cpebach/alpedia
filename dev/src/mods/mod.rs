@@ -7,12 +7,8 @@
 //! 新しい MOD のプログラムを足すときは、`src/mods/<id>/mod.rs` を作り、下の [`ENTRIES`] に 1 行足す。
 
 pub mod amatsu;
-pub mod city;
 pub mod cute_motions;
-pub mod earth;
 pub mod lunaport;
-pub mod megalopolis;
-pub mod region;
 pub mod scenario_blocks;
 pub mod scene_view;
 pub mod skinmodel;
@@ -34,15 +30,12 @@ pub struct ModEntry {
 
 /// 組み込みの MOD の一覧（MOD の担当がここに足す）
 pub const ENTRIES: &[ModEntry] = &[
-    ModEntry { id: "city", world: Some(city::world_addon), client: Some(city::client_addon) },
     ModEntry { id: "story", world: Some(story::world_addon), client: Some(story::client_addon) },
     ModEntry { id: "amatsu", world: Some(amatsu::world_addon), client: Some(amatsu::client_addon) },
     ModEntry { id: "lunaport", world: Some(lunaport::world_addon), client: Some(lunaport::client_addon) },
     ModEntry { id: "scenario_blocks", world: Some(scenario_blocks::world_addon), client: Some(scenario_blocks::client::client_addon) },
     ModEntry { id: "soredemo_cast", world: Some(soredemo_cast::world_addon), client: Some(soredemo_cast::client::client_addon) },
     ModEntry { id: "cute_motions", world: Some(cute_motions::world_addon), client: Some(cute_motions::client_addon) },
-    ModEntry { id: "megalopolis", world: Some(megalopolis::world_addon), client: Some(megalopolis::client_addon) },
-    ModEntry { id: "earth", world: Some(earth::world_addon), client: None },
     ModEntry { id: "skinmodel(dummy)", world: Some(skinmodel::world_addon), client: Some(skinmodel::client_addon) },
 ];
 

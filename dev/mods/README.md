@@ -16,7 +16,7 @@ mods/<MOD名>/
 
 ワールドで使うには、メニューの新規作成／ワールド設定の MOD 選択で選びます（`saves/<ワールド>/mods.json` の `"enabled"`）。
 シナリオの MOD（`mod.json` の `"type": "scenario"`）は MOD 選択には出ず、メニューの「シナリオ」で選んで始めます。
-本体に入っている MOD：`city`（サイバーパンクの街）、
+本体に入っている MOD：
 `story`（シナリオ「ストーリー vol.1」。台本は `docs/ストーリー台本.md`）、
 `scenario_blocks`（シナリオ再現ブロック）、`soredemo_cast`（登場人物）、`lunaport`・`amatsu`（場所）、`cute_motions`（かわいいモーション）。
 
@@ -26,7 +26,7 @@ mods/<MOD名>/
 {"id": "story", "name": "シナリオモード（ストーリー vol.1）", "version": "2.0", "type": "scenario",
  "requires": ["scenario_blocks", "soredemo_cast", "lunaport", "amatsu"],
  "description": "…",
- "world": {"note": "…", "main": "terra", "main_override": {"noise_amp": 1.5}, "settings": {"story": {"built": false}}}}
+ "world": {"note": "…", "main": "earth", "main_override": {"relief": 0.0}, "settings": {"story": {"built": false}}}}
 ```
 
 | 項目 | 意味 |
@@ -121,7 +121,7 @@ VRM のモデル（.vrm）を使うときは `skinmodel(dummy)` MOD（VRM の見
 ## プログラムを持つ MOD
 
 MOD のプログラムは本体（Rust）に組み込みます。`src/mods/<MOD名>/mod.rs` を作り、`src/mods/mod.rs` の `ENTRIES` に 1 行足します
-（例は `src/mods/city`。MOD のデータは今までどおり `mods/<MOD名>/` に置きます）。
+（例は `src/mods/lunaport`。MOD のデータは今までどおり `mods/<MOD名>/` に置きます）。
 
 ```rust
 pub fn world_addon() -> Result<AddonRef, String> {      // ワールド側：crate::core::hooks::Addon を実装した物
@@ -159,7 +159,7 @@ pub fn client_addon(cx: &mut ClientCx<'_>) -> Result<Box<dyn ClientAddon>, Strin
   - `net_ref_of(obj)` / `net_ref(world, kind, id)`：下の `addon_call` の引数（街・部屋など）を ID でやり取りする
 - 画面から MOD の状態を変える操作（売り買いなど）は `world.addon_call("MOD の名前", "economy.buy", 引数…)` で呼びます。
   参加者の PC でもすぐに行い（画面にすぐ出すため）、ホストでも行います（ホストの結果が正しく、`net_state` で揃います）。
-  例は `src/mods/city/ui.rs`。
+  例は `src/land/city/ui.rs`（街は本体の一部だが、同じ口を使う）。
 - `mod.json` の `"builtin": true` は本体に入っている MOD の印です（パッケージを作り直すと上書きされます）。
 
 

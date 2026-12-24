@@ -214,6 +214,9 @@ fn is_builtin(mod_dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 前は MOD で、今は本体の一部の物（パッケージに残っている古いフォルダを消す）
+const MOVED: [&str; 3] = ["city", "earth", "megalopolis"];
+
 fn sync_mods(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     let mut have = std::collections::HashSet::new();
@@ -238,7 +241,7 @@ fn sync_mods(src: &Path, dst: &Path) -> Result<(), String> {
     // 前は本体に入っていて今は無い MOD
     for e in fs::read_dir(dst).map_err(|e| e.to_string())?.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if !have.contains(&name) && e.path().is_dir() && is_builtin(&e.path()) {
+        if !have.contains(&name) && e.path().is_dir() && (is_builtin(&e.path()) || MOVED.contains(&name.as_str())) {
             let _ = fs::remove_dir_all(e.path());
             say(&format!("前の本体の MOD を消しました：{name}"));
         }

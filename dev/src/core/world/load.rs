@@ -62,6 +62,8 @@ impl World {
             input_keys: HashSet::new(),
             registry: reg,
             settings: default_settings(),
+            city: None,
+            mega: None,
             addons: vec![],
             mods: vec![],
             substeps,
@@ -77,7 +79,7 @@ impl World {
         World::load_dir(name, crate::util::paths::world_dir(name), cfg, None)
     }
 
-    /// dir のワールドを読み込む。addons を渡すと MOD のプログラムの代わりにそれを使う（テスト用。mods.json も書かない）
+    /// dir のワールドを読み込む。addons を渡すと、街・大都市圏と MOD のプログラムの代わりにそれを使う（テスト用。mods.json も書かない）
     pub fn load_dir(name: &str, dir: PathBuf, cfg: Val, addons: Option<Vec<AddonRef>>) -> Result<World, LoadError> {
         let err = |m: String| LoadError { errors: vec![m] };
         if !dir.exists() {
@@ -116,6 +118,9 @@ impl World {
             },
         }
         let sd = s.as_object().cloned().unwrap_or_default();
+        if !given {
+            crate::land::install(&mut w, crate::land::towns_on(&sd));
+        }
         if crate::core::survival::mode_of(&sd) == "survival" && !w.has_addon("survival") {
             let r: AddonRef = std::rc::Rc::new(std::cell::RefCell::new(crate::core::survival::SurvivalRules::new()));
             w.addons.insert(0, r); // 本体の遊び方（MOD ではない）

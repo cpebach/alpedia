@@ -1,15 +1,11 @@
 //! 地域の計画（X-46。集落 → 街道 → 町の成長）：川を正しく知る・水のそばに集落・町の大きさの差・街道と橋。
 //! `ALPEDIA_REGION_OUT` を付けると、見下ろしの図の元（JSON）をそのファイルの名前の先に書く
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
-use alpedia::core::hooks::AddonRef;
 use alpedia::core::world::{self, World};
-use alpedia::mods::city::cities::hamlet_of;
-use alpedia::mods::city::CityAddon;
-use alpedia::mods::megalopolis::{build, np, plan as P, MegaAddon};
-use alpedia::mods::region::{self, road, Role};
+use alpedia::land::city::cities::hamlet_of;
+use alpedia::land::megalopolis::{build, np, plan as P};
+use alpedia::land::region::{self, road};
 use alpedia::util::{v3, Val};
 use serde_json::json;
 
@@ -27,8 +23,7 @@ fn load(tag: &str, planet: &str, seed: Option<i64>) -> World {
     }
     s.insert("planets".into(), Val::Array(world::default_bodies(planet, false, false)));
     alpedia::util::val::write_json(&d.join("world.json"), &Val::Object(s)).unwrap();
-    let addons: Vec<AddonRef> = vec![Rc::new(RefCell::new(CityAddon::new())), Rc::new(RefCell::new(MegaAddon::new()))];
-    let w = World::load_dir("t", d.clone(), alpedia::util::config::defaults(), Some(addons)).unwrap_or_else(|e| panic!("{:?}", e.errors));
+    let w = World::load_dir("t", d.clone(), alpedia::util::config::defaults(), None).unwrap_or_else(|e| panic!("{:?}", e.errors));
     let _ = std::fs::remove_dir_all(&d);
     w
 }
@@ -80,7 +75,7 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
         assert!(wrong <= hit / 50, "無い川を見つけない（{wrong}）");
     }
     let hs = &rg.hamlets;
-    let lived: Vec<_> = hs.iter().filter(|h| h.role != Role::Mine).collect();
+    let lived: Vec<_> = hs.iter().filter(|h| h.role.plain()).collect();
     let water = lived.iter().filter(|h| f.by_river[h.node] || f.by_sea[h.node]).count();
     let mut sz: Vec<f64> = lived.iter().map(|h| h.size).collect();
     sz.sort_by(f64::total_cmp);
@@ -97,8 +92,8 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
     assert_eq!(again.is_road, rg.is_road);
     assert!(again.hamlets.iter().zip(hs).all(|(a, b)| a.node == b.node && a.size == b.size));
     // 町は集落の場所に、街道は町まで
-    let ca = w.addon_ref::<CityAddon>("city").unwrap();
-    let m = w.addon_ref::<MegaAddon>("megalopolis").unwrap();
+    let ca = w.city().unwrap();
+    let m = w.mega().unwrap();
     let plan = m.plan().unwrap();
     switch_spans(plan);
     let towns: Vec<(V3, usize, String, f64)> = ca.cities.cities.iter().filter(|c| c.host == 0 && c.kind == "surface")
@@ -106,7 +101,9 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
     let mut kinds: BTreeMap<&str, usize> = Default::default();
     for t in &towns {
         *kinds.entry(t.2.as_str()).or_default() += 1;
-        assert!(km(t.0, hs[t.1].d, r) < 310.0, "町は集落の場所にある");
+        // 鉱山の町は、近く（1.8 km まで）の洞窟の口か崖に寄る
+        let far = km(t.0, hs[t.1].d, r);
+        assert!(far < if t.2 == "mine" { 1900.0 } else { 310.0 }, "町は集落の場所にある（{} {far:.0} m）", t.2);
         assert!(plan.sites.iter().all(|s| km(t.0, s.d, r) > s.r + 200.0), "大都市の中に町を作らない");
     }
     let nb: usize = plan.roads.iter().map(|x| x.bridges.len()).sum();
@@ -124,7 +121,13 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
     if let Some(t) = plan.sites.iter().find(|s| s.kind == "tokyo") {
         let k = (0..hs.len()).min_by(|a, b| km(hs[*a].d, t.d, r).total_cmp(&km(hs[*b].d, t.d, r))).unwrap();
         println!("[{tag}] 東京の集落 {:?} 大きさ {:.2}（最大 {top:.2}）", hs[k].role, hs[k].size);
-        assert!(hs[k].size > med, "東京は育った集落の場所");
+        // 街を作れる（平らで、水が少なく、出現地点から近い）集落の中で、大きい方
+        let near: Vec<&region::history::Hamlet> = lived.iter().copied().filter(|h| (P::DIST.0..=P::DIST.1).contains(&km(h.d, [0.0, 1.0, 0.0], r))).collect();
+        let (rel, wet, _) = P::probe(pl, &near.iter().map(|h| h.d).collect::<Vec<_>>(), 900.0);
+        let mut fit: Vec<f64> = (0..near.len()).filter(|&i| rel[i] <= 90.0 && wet[i] <= 0.12).map(|i| near[i].size).collect();
+        fit.sort_by(f64::total_cmp);
+        println!("[{tag}] 街を作れる近くの集落 {fit:.1?}");
+        assert!(fit.is_empty() || hs[k].size >= fit[fit.len() / 2], "東京は育った集落の場所");
     }
     if let Ok(out) = std::env::var("ALPEDIA_REGION_OUT") {
         dump(&format!("{out}{tag}.json"), pl, &rg, plan, &towns);
@@ -179,18 +182,18 @@ fn dump(out: &str, pl: &alpedia::core::planet::Planet, rg: &region::Region, plan
 }
 
 #[test]
-fn gaia_region() {
-    check("gaia", "gaia", None);
+fn earth_seed3_region() {
+    check("earth3", "earth", None);
 }
 
 #[test]
-fn gaia_other_seed_region() {
-    check("gaia7", "gaia", Some(7));
+fn earth_seed7_region() {
+    check("earth7", "earth", Some(7));
 }
 
 #[test]
-fn terra_region() {
-    check("terra", "terra", None);
+fn earth_seed99_region() {
+    check("earth99", "earth", Some(99));
 }
 
 #[test]

@@ -8,8 +8,8 @@
 use std::collections::HashSet;
 
 use alpedia::core::world::{self, World};
-use alpedia::mods::city::blockify::{plan, Streamer};
-use alpedia::mods::city::cities::CityManager;
+use alpedia::land::city::blockify::{plan, Streamer};
+use alpedia::land::city::cities::CityManager;
 use alpedia::util::v3;
 use alpedia::util::Val;
 use serde_json::json;
@@ -19,14 +19,14 @@ fn cfg() -> Val {
 }
 
 /// ガイア（月あり・小惑星なし）のワールド
-fn gaia_world(tag: &str) -> World {
+fn earth_world(tag: &str) -> World {
     let d = std::env::temp_dir().join(format!("alpedia_city_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("scripts")).unwrap();
     let mut s = world::default_settings();
     s.insert("name".into(), json!("t"));
     s.insert("format".into(), json!(3));
-    s.insert("planets".into(), Val::Array(world::default_bodies("gaia", true, false)));
+    s.insert("planets".into(), Val::Array(world::default_bodies("earth", true, false)));
     alpedia::util::val::write_json(&d.join("world.json"), &Val::Object(s)).unwrap();
     World::load_dir("t", d, cfg(), Some(vec![])).unwrap_or_else(|e| panic!("読み込めない: {:?}", e.errors))
 }
@@ -38,7 +38,7 @@ fn blocks_of(w: &World, city_id: &str) -> Vec<String> {
 
 #[test]
 fn settlements_of_every_kind_and_block_buildings_near_players() {
-    let mut w = gaia_world("settle");
+    let mut w = earth_world("settle");
     let m = CityManager::new(&w);
     let kinds: HashSet<&str> = m.cities.iter().filter(|c| c.host == 0).map(|c| c.stype.as_str()).collect();
     for k in ["village", "farm", "port", "mine", "residential"] {
@@ -66,7 +66,7 @@ fn settlements_of_every_kind_and_block_buildings_near_players() {
 
 #[test]
 fn underground_city_in_caverns() {
-    let mut w = gaia_world("under");
+    let mut w = earth_world("under");
     let m = CityManager::new(&w);
     let us: Vec<_> = m.cities.iter().filter(|c| c.stype == "under").cloned().collect();
     assert!(us.len() >= 3, "地下都市 {}", us.len());
@@ -89,7 +89,7 @@ fn underground_city_in_caverns() {
 
 #[test]
 fn cliff_towns_make_house_blocks() {
-    let w = gaia_world("cliff");
+    let w = earth_world("cliff");
     let m = CityManager::new(&w);
     let cl: Vec<_> = m.cities.iter().filter(|c| c.stype == "cliff").collect();
     eprintln!("崖の町 {}：{:?}", cl.len(), cl.iter().map(|c| (&c.name, c.style.as_str(), c.lots, c.scenic.round())).collect::<Vec<_>>());
@@ -105,7 +105,7 @@ fn cliff_towns_make_house_blocks() {
 #[test]
 fn same_seed_same_places() {
     let count = |tag: &str| {
-        let w = gaia_world(tag);
+        let w = earth_world(tag);
         let m = CityManager::new(&w);
         let mut cnt: std::collections::BTreeMap<String, usize> = Default::default();
         for c in &m.cities {

@@ -88,6 +88,8 @@ fn world(dir: &Path, script: &str) -> World {
         input_keys: HashSet::new(),
         registry: reg,
         settings: Dict::new(),
+        city: None,
+        mega: None,
         addons: vec![],
         mods: vec![],
         substeps: 1,

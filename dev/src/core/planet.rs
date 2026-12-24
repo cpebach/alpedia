@@ -133,7 +133,7 @@ pub struct EarthData {
     pub range_dist: f64,
     pub range_w: f64,
     pub range_h: f64,
-    /// 地形の名所（Earth MOD）
+    /// 地形の名所（種から置き場所が決まる。core::landmarks）
     pub features: Vec<Feature>,
     /// 川（定義の "rivers"。0 で無し）
     pub rivers: f64,
@@ -806,6 +806,17 @@ impl Planet {
         let mut bound = radius + amp * 1.5 + 2.0 + vol_top;
         let name = d.s("name", &id).to_string();
         let mut ed: Option<Box<EarthData>> = None;
+        // 火山（A-13）：惑星の定義の "volcanoes" = {"count", "radius": [最小, 最大], "height": [最小, 最大], "crater", "depth"}。
+        // 地形のうちでいちばん先に決め、名所・池・洞窟はその後（火山が名所や川の上に重ならないように）
+        let volcanoes = |s: &PlanetShape| {
+            if let Some(vd) = d.get("volcanoes").filter(|v| !v.is_null()) {
+                let n = vd.i("count", 0);
+                if n > 0 {
+                    s.make_volcanoes(n as usize, pair(vd, "radius", (800.0, 1500.0)), pair(vd, "height", (150.0, 300.0)), vd.f("crater", 0.16),
+                                     vd.f("depth", 0.22));
+                }
+            }
+        };
         let shape = if earth {
             let mut e = EarthData {
                 sea: d.f("sea_level", 0.0),
@@ -828,50 +839,38 @@ impl Planet {
             if sr.len() >= 3 {
                 e.range_h = sr[2];
             }
-            // 地形の名所（Earth MOD）：[{"kind", "at": [x, z]（出現地点から地表に沿って m）, "radius", "height", "yaw"（度）, "seed"}]
-            let mut feat_top = 0.0f64;
-            for f in d.list("features") {
-                let kname = f.s("kind", "");
-                let kind = Kind::from_name(kname).ok_or_else(|| format!("地形の名所の種類 {kname} がありません"))?;
-                let at: Vec<f64> = f.list("at").iter().filter_map(as_f64).collect();
-                let (x, z) = (at.first().copied().unwrap_or(0.0), at.get(1).copied().unwrap_or(0.0));
-                let rf = f.get("radius").and_then(as_f64).ok_or("地形の名所に radius がありません")?;
-                let hf = f.f("height", 100.0);
-                let yaw = f.f("yaw", 0.0);
-                let fseed = f.i("seed", 1);
-                // 出現地点（+Y）から地表に沿って (x, z) m
-                let dist = (x * x + z * z).sqrt();
-                let a = dist / radius;
-                let dir = if dist < 1e-9 { [0.0, 1.0, 0.0] } else { unit([a.sin() * x / dist, a.cos(), a.sin() * z / dist]) };
-                let (t1, t2) = tangent_frame(dir);
-                let (cy, sy) = (yaw.to_radians().cos(), yaw.to_radians().sin());
-                let e1 = v3::add(v3::scl(t1, cy), v3::scl(t2, sy));
-                let e2 = v3::cross(dir, e1);
-                e.features.push(Feature { kind, dir, e1, e2, radius: rf, height: hf, seed: fseed });
-                feat_top = feat_top.max(hf + 500.0);
+            let bare = PlanetShape::new(radius, e.mountain_h, freq, seed, position, Some(e.params(true)))?;
+            volcanoes(&bare);
+            // 地形の名所：定義の "landmarks" を、種ごとに合う所へ置く（core::landmarks）
+            let marks = d.list("landmarks");
+            if !marks.is_empty() {
+                e.features = crate::core::landmarks::place(&bare, &e, marks, radius, seed)?;
+                // 滝のある沢は、名所を置いた後の地形に通す
+                let with = PlanetShape::new(radius, e.mountain_h, freq, seed, position, Some(e.params(true)))?;
+                with.copy_volcanoes(&bare);
+                for f in e.features.iter_mut().filter(|f| f.kind == Kind::Tepui) {
+                    f.streams = crate::core::landmarks::tepui_streams(&with, f, e.sea, radius);
+                }
             }
+            let feat_top = e.features.iter().map(|f| f.height + 60.0).fold(0.0, f64::max);
             // 山・丘のほかに、台地（90 m）・砂丘（8 m）・陸の土台（45 m）の分
             bound = radius + e.mountain_h * 1.4 + e.hill_h * 2.0 + 160.0 + feat_top + vol_top;
             amp = e.mountain_h;
             // 池・洞窟を作る間の高さは、それらの無い地形で計算する
-            let bare = PlanetShape::new(radius, amp, freq, seed, position, Some(e.params(true)))?;
-            e.make_ponds(&bare, radius, seed)?;
-            e.make_caves(&bare, radius, seed)?;
+            let ground = PlanetShape::new(radius, amp, freq, seed, position, Some(e.params(true)))?;
+            ground.copy_volcanoes(&bare);
+            e.make_ponds(&ground, radius, seed)?;
+            e.make_caves(&ground, radius, seed)?;
             let s = PlanetShape::new(radius, amp, freq, seed, position, Some(e.params(false)))?;
+            s.copy_volcanoes(&bare);
             s.set_cave_deco(e.deco.halls.clone(), e.deco.drips.clone(), e.deco.lakes.clone());
             ed = Some(Box::new(e));
             s
         } else {
-            PlanetShape::new(radius, amp, freq, seed, position, None)?
+            let s = PlanetShape::new(radius, amp, freq, seed, position, None)?;
+            volcanoes(&s);
+            s
         };
-        // 火山（A-13）：惑星の定義の "volcanoes" = {"count", "radius": [最小, 最大], "height": [最小, 最大], "crater", "depth"}
-        if let Some(vd) = d.get("volcanoes").filter(|v| !v.is_null()) {
-            let n = vd.i("count", 0);
-            if n > 0 {
-                shape.make_volcanoes(n as usize, pair(vd, "radius", (800.0, 1500.0)), pair(vd, "height", (150.0, 300.0)), vd.f("crater", 0.16),
-                                     vd.f("depth", 0.22));
-            }
-        }
         Ok(Planet {
             defn: d,
             defn_override: overrides.clone(),
@@ -911,6 +910,10 @@ impl Planet {
     /// 地球型の値
     pub fn earth(&self) -> Option<&EarthData> {
         self.terrain.earth.as_deref()
+    }
+    /// 地形の名所
+    pub fn landmarks(&self) -> &[Feature] {
+        self.earth().map_or(&[], |e| &e.features)
     }
     /// 水（海・池）があるか
     pub fn has_water(&self) -> bool {

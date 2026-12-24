@@ -48,7 +48,7 @@ pub fn world_settings(name: &str, mods: &[String], settings_patch: Option<&Dict>
                 s.insert("planets".into(), Val::Array(pp.clone()));
             }
             _ => {
-                let main = preset.get("main").and_then(|m| m.as_str()).unwrap_or("terra");
+                let main = preset.get("main").and_then(|m| m.as_str()).unwrap_or("earth");
                 let moon = preset.get("moon").map_or(true, crate::util::val::truthy);
                 let ast = preset.get("asteroids").map_or(true, crate::util::val::truthy);
                 let mut b = Val::Array(crate::core::world::default_bodies(main, moon, ast));
@@ -69,6 +69,9 @@ pub fn world_settings(name: &str, mods: &[String], settings_patch: Option<&Dict>
         let cl = patch.remove("cleanup");
         let pset = preset.get("settings").and_then(|x| x.as_object()).cloned().unwrap_or_default();
         let pset_cl = pset.get("cleanup").map_or(false, crate::util::val::truthy);
+        if pset.contains_key("towns") {
+            patch.remove("towns"); // 街の有無も舞台が決める
+        }
         for (k, v) in pset {
             s.insert(k, v);
         }
@@ -101,18 +104,18 @@ pub fn parse_seed(text: &str) -> i64 {
     let t = text.trim();
     if t.is_empty() {
         let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-        return (crate::mods::city::util::mix_hash(&[ns, std::process::id() as u64]) >> 1) as i64;
+        return (crate::util::rng::mix_hash(&[ns, std::process::id() as u64]) >> 1) as i64;
     }
     if let Ok(v) = t.parse::<i64>() {
         return v;
     }
     let words: Vec<u64> = t.bytes().map(|b| b as u64).collect();
-    (crate::mods::city::util::mix_hash(&words) >> 1) as i64
+    (crate::util::rng::mix_hash(&words) >> 1) as i64
 }
 
 /// ワールドのシード値と惑星の定義の seed から、その惑星の地形の seed を決める
 pub fn planet_seed(world_seed: i64, def_seed: i64) -> i64 {
-    (crate::mods::city::util::mix_hash(&[world_seed as u64, def_seed as u64]) % 1_000_000_000) as i64
+    (crate::util::rng::mix_hash(&[world_seed as u64, def_seed as u64]) % 1_000_000_000) as i64
 }
 
 /// ワールドを作る。mods：選んだ MOD（依存する MOD はここで足す）。
@@ -144,12 +147,12 @@ pub fn create_world(name: &str, mods: &[String], settings_patch: Option<&Dict>, 
 
 /// シナリオモードのワールドを作る（テスト・初回起動用）
 pub fn create_tutorial(name: Option<&str>) -> Result<PathBuf, String> {
-    create_world(name.unwrap_or(SCENARIO_WORLD), &[STORY_MOD.to_string()], None, "terra")
+    create_world(name.unwrap_or(SCENARIO_WORLD), &[STORY_MOD.to_string()], None, "earth")
 }
 
 /// MOD の無い空のワールドを作る
 pub fn create_empty_world(name: &str) -> Result<PathBuf, String> {
-    create_world(name, &[], None, "terra")
+    create_world(name, &[], None, "earth")
 }
 
 /// シナリオ（物語）のワールドか

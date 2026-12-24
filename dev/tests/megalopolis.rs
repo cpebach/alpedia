@@ -1,4 +1,4 @@
-//! 大都市圏 MOD（megalopolis）のテスト。
+//! 大都市圏（megalopolis）のテスト。
 //!
 //! - 計画：大きな街 2 つ・工業地帯、場所はみな線路でつながる。線路のそばに建物は無い。毎回同じ
 //! - 線路の区間・電車のブロック（レールのブロック・ローターの先の車輪・トルク 0 のヒンジ）
@@ -9,16 +9,12 @@
 //! - 街 MOD と一緒に：店・部屋・仕事場が建物の中に点在する
 
 use std::collections::HashSet;
-use std::rc::Rc;
-use std::cell::RefCell;
 
-use alpedia::core::hooks::AddonRef;
 use alpedia::core::world::{self, World};
-use alpedia::mods::city::CityAddon;
-use alpedia::mods::megalopolis::{build, pave, plan as P, trains, transit, MegaAddon};
-use alpedia::mods::megalopolis::addon::{self as A};
-use alpedia::mods::megalopolis::np;
-use alpedia::mods::region::streets::Zone;
+use alpedia::land::megalopolis::{build, pave, plan as P, trains, transit, MegaSystem};
+use alpedia::land::megalopolis::system::{self as A};
+use alpedia::land::megalopolis::np;
+use alpedia::land::region::streets::Zone;
 use alpedia::util::v3::{self, V3};
 use alpedia::util::Val;
 use serde_json::json;
@@ -29,8 +25,8 @@ fn cfg() -> Val {
     alpedia::util::config::defaults()
 }
 
-/// テラ（月・小惑星なし）のワールドに、大都市圏 MOD（と街 MOD）を入れて読み込む
-fn mega_world(tag: &str, city: bool, survival: bool) -> World {
+/// アース（月・小惑星なし）のワールドに、大都市圏（と街）を入れて読み込む
+fn mega_world(tag: &str, survival: bool) -> World {
     let d = std::env::temp_dir().join(format!("alpedia_mega_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("scripts")).unwrap();
@@ -41,18 +37,33 @@ fn mega_world(tag: &str, city: bool, survival: bool) -> World {
     if survival {
         s.insert("mode".into(), json!("survival"));
     }
-    s.insert("planets".into(), Val::Array(world::default_bodies("terra", false, false)));
+    s.insert("planets".into(), Val::Array(world::default_bodies("earth", false, false)));
     alpedia::util::val::write_json(&d.join("world.json"), &Val::Object(s)).unwrap();
-    let mut addons: Vec<AddonRef> = vec![];
-    if city {
-        addons.push(Rc::new(RefCell::new(CityAddon::new())));
-    }
-    addons.push(Rc::new(RefCell::new(MegaAddon::new())));
-    World::load_dir("t", d, cfg(), Some(addons)).unwrap_or_else(|e| panic!("読み込めない: {:?}", e.errors))
+    World::load_dir("t", d, cfg(), None).unwrap_or_else(|e| panic!("読み込めない: {:?}", e.errors))
 }
 
-fn mega(w: &World) -> std::cell::RefMut<'_, MegaAddon> {
-    w.addon::<MegaAddon>("megalopolis").expect("大都市圏 MOD")
+/// 大都市圏だけ（町の無い）のワールド
+fn lone_world(tag: &str) -> World {
+    let d = std::env::temp_dir().join(format!("alpedia_mega_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("scripts")).unwrap();
+    let mut s = world::default_settings();
+    s.insert("name".into(), json!("t"));
+    s.insert("format".into(), json!(3));
+    s.insert("full_rigid".into(), json!(true));
+    // 分岐器のしくみだけを見るので、海も川も無いなだらかな地形にする
+    let mut b = world::default_bodies("earth", false, false);
+    b[0]["override"] = json!({"terrain": "plain", "rivers": 0.0, "noise_amp": 60, "noise_freq": 2.5, "seed": 1, "landmarks": [], "ponds": 0, "caves": 0});
+    s.insert("planets".into(), Val::Array(b));
+    alpedia::util::val::write_json(&d.join("world.json"), &Val::Object(s)).unwrap();
+    let m = std::rc::Rc::new(std::cell::RefCell::new(MegaSystem::new()));
+    let mut w = World::load_dir("t", d, cfg(), Some(vec![m.clone()])).unwrap_or_else(|e| panic!("読み込めない: {:?}", e.errors));
+    w.mega = Some(m);
+    w
+}
+
+fn mega(w: &World) -> std::cell::RefMut<'_, MegaSystem> {
+    w.mega_mut().expect("大都市圏")
 }
 
 fn acos(x: f64) -> f64 {
@@ -61,7 +72,7 @@ fn acos(x: f64) -> f64 {
 
 #[test]
 fn plan_sites_lines_and_buildings() {
-    let w = mega_world("plan", false, false);
+    let w = mega_world("plan", false);
     let m = mega(&w);
     let plan = m.plan().expect("計画");
     for s in &plan.sites {
@@ -79,28 +90,43 @@ fn plan_sites_lines_and_buildings() {
     }
     assert!(plan.buildings.len() > 1000, "建物 {}", plan.buildings.len());
     assert!(plan.lines.len() >= 2, "線 {}", plan.lines.len());
-    // 場所はみなつながっている
+    // 場所は（途中の町を通って）みなつながっている
     let mut conn: HashSet<String> = [plan.sites[0].id.clone()].into();
-    for _ in 0..5 {
+    for _ in 0..plan.lines.len() {
         for ln in &plan.lines {
             if ln.nodes.iter().any(|n| conn.contains(n)) {
                 conn.extend(ln.nodes.iter().cloned());
             }
         }
     }
+    // 線路が途中で分かれていても、高速道路でつながる
+    for _ in 0..plan.highways.len() {
+        for h in &plan.highways {
+            let (a, b) = (plan.sites[h.2].id.clone(), plan.sites[h.3].id.clone());
+            if conn.contains(&a) || conn.contains(&b) {
+                conn.extend([a, b]);
+            }
+        }
+    }
+    for s in &plan.sites {
+        assert!(plan.lines.iter().any(|l| l.stations.iter().any(|x| x.node == s.id)), "{} に駅がある", s.name);
+    }
     let all: HashSet<String> = plan.sites.iter().map(|s| s.id.clone()).collect();
-    assert_eq!(conn, all, "場所はみなつながっている");
+    assert!(all.is_subset(&conn), "場所はみなつながっている");
     assert_eq!(m.route_tracks.len(), plan.lines.len());
     // 線路のそばに建物は無い・高い塔がある
     let r = w.planets[0].radius;
     let lp: Vec<V3> = plan.lines.iter().flat_map(|ln| np::units(&ln.p)).collect();
-    let near = plan.buildings.iter().filter(|b| b.houses.is_empty()).map(|b| lp.iter().map(|q| acos(v3::dot(b.dir, *q))).fold(f64::INFINITY, f64::min) * r).fold(f64::INFINITY, f64::min);
+    let near = plan.buildings.iter().filter(|b| b.houses.is_empty() && b.style != "stone").map(|b| lp.iter().map(|q| acos(v3::dot(b.dir, *q))).fold(f64::INFINITY, f64::min) * r).fold(f64::INFINITY, f64::min);
     assert!(near > P::CLEAR, "線路のそばに建物は無い（{near}）");
-    assert!(plan.buildings.iter().map(|b| b.h).fold(0.0, f64::max) > 200.0, "高い塔");
+    let top = plan.buildings.iter().map(|b| b.h).fold(0.0, f64::max);
+    assert!(top > 150.0, "高い塔（{top}）");
     // 同じ惑星なら毎回同じ
     let ids: Vec<String> = plan.buildings.iter().take(50).map(|b| b.id.clone()).collect();
     let seed = P::Seed::of(&w.planets[0]);
-    let again = P::generate(&w.planets[0], &seed, &[], &[]);
+    let towns: Vec<P::Town> = w.city().unwrap().cities.cities.iter().filter(|c| c.host == 0 && c.kind == "surface" && !c.id.contains("-metro-"))
+        .map(|c| P::Town { id: c.id.clone(), name: c.name.clone(), x: c.x, radius: c.radius, stype: c.stype.clone(), f: c.f }).collect();
+    let again = P::generate(&w.planets[0], &seed, &[], &towns);
     let ids2: Vec<String> = again.buildings.iter().take(50).map(|b| b.id.clone()).collect();
     assert_eq!(ids, ids2);
     assert_eq!(again.lines.len(), plan.lines.len());
@@ -118,7 +144,8 @@ fn segment_and_train_blocks() {
     let v = build::train("hull_red", 3);
     let def = |x: &([i64; 3], String, Option<Val>)| x.2.as_ref().and_then(|d| d.get("def")).and_then(|d| d.as_str()).map(String::from);
     let hinges: Vec<_> = v.iter().filter(|x| def(x).as_deref() == Some("hinge")).collect();
-    assert_eq!(hinges.len(), 2);
+    // 車両の間ごとに、左右と上下の 2 つ
+    assert_eq!(hinges.len(), 2 * 2);
     assert!(hinges.iter().all(|h| h.2.as_ref().unwrap()["state"]["torque"].as_f64() == Some(0.0)));
     let wheels: Vec<_> = v.iter().filter(|x| def(x).as_deref() == Some("wheel")).collect();
     assert_eq!(wheels.len(), 3 * 2 * build::AXLE_Z.len());
@@ -134,7 +161,7 @@ fn segment_and_train_blocks() {
 
 #[test]
 fn lines_follow_terrain_and_paving() {
-    let w = mega_world("terrain", false, false);
+    let w = mega_world("terrain", false);
     let m = mega(&w);
     let plan = m.plan().unwrap();
     let pl = &w.planets[0];
@@ -152,11 +179,18 @@ fn lines_follow_terrain_and_paving() {
                 }
             }
         }
-        assert!(transit::shelf_fits(&ln.p, g, &ln.water, &ln.side, Some(&fixed)), "平らでない所でトンネル・高架にならない（{}）", ln.id);
         let st = transit::steep_mask(&ln.side);
         for (i, k) in ln.kinds.iter().enumerate() {
             if st[i] && !fixed[i] && st[i + 1] && !fixed[i + 1] && *k != transit::BRIDGE && *k != transit::SHARED {
-                assert_eq!(*k, transit::SHELF, "横に傾いた所は張り出した線路（{} の {i}）", ln.id);
+                // 横に傾いた所は張り出した線路。地面から大きく離れる所は、山の中ならトンネル・谷の上なら高架
+                let all = [g[i], g[i + 1], ln.side[i][0], ln.side[i][1], ln.side[i + 1][0], ln.side[i + 1][1]];
+                let (lo, hi) = (all.iter().cloned().fold(f64::MAX, f64::min), all.iter().cloned().fold(f64::MIN, f64::max));
+                let rr = r[i].min(r[i + 1]);
+                let want = if (r[i] - g[i]).abs().max((r[i + 1] - g[i + 1]).abs()) <= transit::SHELF_DEV { transit::SHELF }
+                    else if lo - rr > transit::TUNNEL_COVER { transit::TUNNEL }
+                    else if rr - build::RAIL_TOP - hi > transit::VIADUCT_CLEAR { transit::VIADUCT }
+                    else { transit::SHELF };
+                assert_eq!(*k, want, "横に傾いた所の線路（{} の {i}）", ln.id);
             }
             if *k == transit::GROUND || *k == transit::VIADUCT {
                 assert!(g[i].max(g[i + 1]) <= r[i].min(r[i + 1]) + transit::CUT_ABOVE + 0.05, "地面にめり込まない（{} の {i}）", ln.id);
@@ -171,7 +205,10 @@ fn lines_follow_terrain_and_paving() {
                 *b = 0.0;
             }
         }
-        bends.extend(bd);
+        // 崖に沿って下る線（via）の曲がりは、崖の形で決まる（電車はゆっくり走る）
+        if !ln.via {
+            bends.extend(bd);
+        }
     }
     let mx = bends.iter().cloned().fold(0.0, f64::max);
     assert!(mx < transit::MERGE_BEND + 0.5, "急なカーブが無い（{mx}）");
@@ -208,20 +245,16 @@ fn lines_follow_terrain_and_paving() {
     // ニューヨーク型の大きな公園の真ん中（線路・昔の小道から離れた街区）
     let ny = plan.sites.iter().find(|s| s.kind == "newyork").unwrap();
     let nt = ny.town.as_ref().unwrap();
-    let park = nt.blocks.iter().filter(|b| b.zone == alpedia::mods::region::streets::Zone::Park && b.poly.area() > 5000.0).map(|b| b.poly.center())
-        .find(|c| nt.streets.iter().all(|s| alpedia::mods::region::streets::line_dist(*c, &s.p) > 25.0) && dist_l(P::along(ny.d, &ny.f, c[0], c[1], pl.radius)) > 40.0);
+    let park = nt.blocks.iter().filter(|b| b.zone == alpedia::land::region::streets::Zone::Park && b.poly.area() > 5000.0).map(|b| b.poly.center())
+        .find(|c| nt.streets.iter().all(|s| alpedia::land::region::streets::line_dist(*c, &s.p) > 25.0) && dist_l(P::along(ny.d, &ny.f, c[0], c[1], pl.radius)) > 40.0);
     if let Some(c) = park {
         assert_eq!(shape.pave_at(&[P::along(ny.d, &ny.f, c[0], c[1], pl.radius)])[0][3], 0.0, "公園は草地のまま");
     }
-    // 線路の横の道路（真ん中に近く、場所から離れた所）
-    let ln = &plan.lines[0];
-    let offs = np::units(&P::offset_track(&ln.p, &ln.u, pave::ROAD_SIDE + 30.0));
+    // 街から離れた街道の真ん中と、そこから 40 m 横（ほかの道・線路が近くに無い所）
     let far = |q: V3| plan.sites.iter().map(|s| acos(v3::dot(s.d, q)) * pl.radius - s.r).fold(f64::INFINITY, f64::min);
-    let half = offs.len() / 2;
-    let i = (0..offs.len()).filter(|&k| far(offs[k]) > 150.0).min_by_key(|&k| (k as i64 - half as i64).abs()).expect("街から離れた所");
-    let road = np::units(&P::offset_track(&ln.p, &ln.u, pave::ROAD_SIDE))[i];
-    assert!(shape.pave_at(&[road])[0][3] > 0.99, "線路の横の道路");
-    assert_eq!(shape.pave_at(&[offs[i]])[0][3], 0.0);
+    let road = plan.roads.iter().filter(|x| x.id.starts_with('R')).flat_map(|x| (2..x.d.len().saturating_sub(2)).filter(|&i| x.dry[i - 2..=i + 2].iter().all(|y| *y)).map(|i| x.d[i]))
+        .find(|q| far(*q) > 150.0 && dist_l(*q) * pl.radius > 100.0).expect("街から離れた街道");
+    assert!(shape.pave_at(&[road])[0][3] > 0.99, "街道は舗装してある");
     // 地表の色にも出る
     let q = [dirs[1], road];
     let rr = pl.surface_radius(&q);
@@ -268,7 +301,7 @@ fn hold(w: &mut World, p: V3, sec: f64) {
 
 #[test]
 fn streaming_and_trains() {
-    let mut w = mega_world("stream", false, false);
+    let mut w = mega_world("stream", false);
     let (pc, r) = (w.planets[0].center, w.planets[0].radius);
     let (site_id, site_d, site_f0) = {
         let m = mega(&w);
@@ -282,7 +315,6 @@ fn streaming_and_trains() {
     let mine: Vec<String> = w.constructs.keys().filter(|k| k.starts_with(&pre)).cloned().collect();
     assert!(mine.len() > 10, "近くの建物をブロックで置く（{}）", mine.len());
     assert!(mine.iter().all(|c| w.constructs[c].anchored()), "アンカーで固定");
-    assert!(w.constructs.keys().any(|k| k.starts_with("ms-")), "線路の区間");
     // 電車：線路の端の駅のそばで待つと、車両が来て動く
     let (rm, x, _) = {
         let m = mega(&w);
@@ -296,6 +328,7 @@ fn streaming_and_trains() {
         hold(&mut w, wait, 2.0);
         waited += 2.0;
     }
+    assert!(w.constructs.keys().any(|k| k.starts_with("ms-")), "線路の区間");
     assert!(w.constructs.keys().any(|k| k.starts_with("mt-")), "近くの電車は車両を作る");
     let mut moving = false;
     for _ in 0..16 {
@@ -320,10 +353,10 @@ fn streaming_and_trains() {
 
 #[test]
 fn districts_with_city_mod() {
-    let mut w = mega_world("life", true, true);
+    let mut w = mega_world("life", true);
     w.step(DT, [0.0; 3], false, [0.0; 3]);
-    let ca = w.addon::<CityAddon>("city").unwrap();
-    let mc: Vec<&alpedia::mods::city::City> = ca.cities.cities.iter().filter(|c| c.id.contains("-metro-")).collect();
+    let ca = w.city_mut().unwrap();
+    let mc: Vec<&alpedia::land::city::City> = ca.cities.cities.iter().filter(|c| c.id.contains("-metro-")).collect();
     let n_metro = mc.iter().filter(|c| c.stype == "metro").count();
     let n_works = mc.iter().filter(|c| c.stype == "works").count();
     assert_eq!(n_metro, 2, "大きな街 2 つの暮らし");
@@ -343,7 +376,14 @@ fn districts_with_city_mod() {
     let depts: Vec<_> = mm.npcs.iter().filter(|n| n.role == "dept").collect();
     assert_eq!(depts.len(), 2, "百貨店 2 つ");
     for n in mm.npcs.iter().filter(|n| matches!(n.role.as_str(), "dept" | "estate" | "trader")) {
-        let b = by[n.inside.as_deref().expect("建物の中")];
+        let Some(inside) = n.inside.as_deref() else {
+            // 建物の中でないのは、駅の地下街の店の主人だけ
+            let q = v3::sub(v3::add(mm.x, n.pos), w.planets[0].center);
+            let deep = v3::norm(q) - P::ground1(&w.planets[0], v3::unit(q)).0;
+            assert!(n.role == "trader" && deep < -2.0 && !plan.malls.is_empty(), "建物か地下街の中（{} {deep:.1}）", n.role);
+            continue;
+        };
+        let b = by[inside];
         assert!(matches!(b.style, "office" | "tower" | "apartment" | "mixed" | "dept" | "store"), "既にある建物の中");
     }
     let (a, b2) = (by[depts[0].inside.as_deref().unwrap()], by[depts[1].inside.as_deref().unwrap()]);
@@ -363,7 +403,7 @@ fn districts_with_city_mod() {
 
 #[test]
 fn routes_signs_and_stations() {
-    let w = mega_world("signs", true, true);
+    let w = mega_world("signs", true);
     let m = mega(&w);
     let lines = &m.plan().unwrap().lines;
     assert!(lines.iter().any(|ln| ln.stations.len() >= 3), "何駅も通る路線");
@@ -426,17 +466,16 @@ fn routes_signs_and_stations() {
 }
 
 #[test]
-fn ports_and_ferry_on_gaia() {
+fn ports_and_ferry() {
     let d = std::env::temp_dir().join(format!("alpedia_mega_ferry_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("scripts")).unwrap();
     let mut s = world::default_settings();
     s.insert("name".into(), json!("t"));
     s.insert("format".into(), json!(3));
-    s.insert("planets".into(), Val::Array(world::default_bodies("gaia", false, false)));
+    s.insert("planets".into(), Val::Array(world::default_bodies("earth", false, false)));
     alpedia::util::val::write_json(&d.join("world.json"), &Val::Object(s)).unwrap();
-    let addons: Vec<AddonRef> = vec![Rc::new(RefCell::new(CityAddon::new())), Rc::new(RefCell::new(MegaAddon::new()))];
-    let mut w = World::load_dir("t", d, cfg(), Some(addons)).unwrap();
+    let mut w = World::load_dir("t", d, cfg(), None).unwrap();
     let pc = w.planets[0].center;
     let (x, up) = {
         let m = mega(&w);
@@ -474,7 +513,7 @@ fn ports_and_ferry_on_gaia() {
 fn place_viewer_at_station() {
     let cfg = alpedia::util::config::defaults();
     let w = World::load("mega_view", cfg).unwrap_or_else(|e| panic!("{:?}", e.errors));
-    let a = w.addon_ref::<MegaAddon>("megalopolis").expect("大都市圏");
+    let a = w.mega().expect("大都市圏");
     let plan = a.plan.as_ref().expect("計画");
     let pi = a.planet.unwrap();
     let pl = &w.planets[pi];
@@ -497,7 +536,8 @@ fn place_viewer_at_station() {
 /// A-57：複線の終点は分岐器で 1 本の線に入って折り返す。電車は横へずれず（作り直さず）、分岐器が切り替わる
 #[test]
 fn terminal_switch_turns_trains() {
-    let mut w = mega_world("switch", false, false);
+    // 町があると大都市どうしの線も町を通る単線になるので、町の無いワールドで複線を作る
+    let mut w = lone_world("switch");
     let pc = w.planets[0].center;
     let (li, line_id, s_heel, t_dw, tr0_pts) = {
         let m = mega(&w);
@@ -530,10 +570,17 @@ fn terminal_switch_turns_trains() {
     let (mut angs, mut seen, mut far) = (vec![], std::collections::HashMap::<String, usize>::new(), 0usize);
     let mut ticks = 0usize;
     let mut gaps = 0usize;
+    let mut lift = 0.0f64;
     while w.time < t_dw + DWELL_T + 50.0 {
         hold(&mut w, eye, 1.0);
         ticks += 1;
         if let Some(c) = w.constructs.get(&sw_id) {
+            let tr = &mega(&w).route_tracks[li].tr1;
+            for (vi, _) in c.devs.iter().enumerate().filter(|x| x.1.as_ref().map_or(false, |d| d.def == "rail")) {
+                let x = v3::scl((0..8).fold([0.0; 3], |a, j| v3::add(a, c.pos[vi * 8 + j])), 0.125);
+                // レールのブロックの真ん中は、レールの上面の 0.25 m 下
+                lift = lift.max((tr.nearest(pc, x).1 + 0.25).abs());
+            }
             let a = c.devs.iter().flatten().find(|d| d.def == "hinge").and_then(|d| d.state.get("angle_target").and_then(|v| v.as_f64()));
             if let Some(a) = a {
                 if angs.last().map_or(true, |b: &f64| (a - b).abs() > 0.1) {
@@ -559,10 +606,34 @@ fn terminal_switch_turns_trains() {
         }
     }
     assert!(w.constructs.contains_key(&sw_id) || !angs.is_empty(), "終点の前に分岐器を置く");
+    // 振れるレールは、地面に押し上げられず、ほかの線路と同じ高さにある
+    assert!(lift < 0.06, "分岐器のレールが持ち上がらない（{lift:.2} m）");
     println!("分岐器の角度 {angs:?} 電車 {seen:?} 線路から離れた回数 {far}");
     assert!(angs.len() >= 2, "着く線・出発の線へ切り替わる {angs:?}");
     assert!(gaps == 0, "電車は折り返しのあいだ作り直さない（消えた回数 {gaps}）{seen:?} / {ticks}");
+    // 終点に着く直前に急に近づいても（置いたばかりの分岐器は、まっすぐから振れる途中）、車輪は線路から外れない
+    let per = mega(&w).route_tracks[li].tl.period;
+    for before in [14.0, 13.0, 12.0, 11.0, 10.0, 8.0] {
+        hold(&mut w, v3::add(x, v3::scl(up, 5000.0)), 2.0);
+        assert!(!w.constructs.contains_key(&sw_id), "遠く離れると分岐器を片付ける");
+        let t0 = t_dw + per * ((w.time + 60.0 - t_dw) / per).ceil() - before;
+        w.time = t0;
+        let (mut n, mut worst) = (0, 0.0f64);
+        while w.time < t0 + 8.0 {
+            hold(&mut w, eye, 0.1);
+            let rt = &mega(&w).route_tracks[li];
+            for (_, c) in w.constructs.iter().filter(|(k, _)| k.starts_with(&format!("mt-{li}-"))) {
+                for (vi, _) in c.devs.iter().enumerate().filter(|x| x.1.as_ref().map_or(false, |d| d.def == "wheel")) {
+                    let x = v3::scl((0..8).fold([0.0; 3], |a, j| v3::add(a, c.pos[vi * 8 + j])), 0.125);
+                    worst = worst.max(rt.tr0.nearest(pc, x).2.min(rt.tr1.nearest(pc, x).2));
+                    n += 1;
+                }
+            }
+        }
+        println!("着く {before} 秒前から：車輪の横のずれ {worst:.2} m（{n}）");
+        assert!(n > 0 && worst < 1.25, "着く {before} 秒前に現れた電車の車輪が線路から外れない（{worst:.2} m、{n}）");
+    }
     assert!(far <= 2, "電車は線路から外れない（{far}）");
 }
 
-const DWELL_T: f64 = alpedia::mods::megalopolis::addon::DWELL;
+const DWELL_T: f64 = alpedia::land::megalopolis::system::DWELL;

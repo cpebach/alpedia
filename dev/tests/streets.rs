@@ -1,22 +1,18 @@
 //! 東京型の通り・街区・敷地（X-48）：どの敷地も道に面する・旧道が端から端まで残る・建物が道にはみ出さない。
 //! `ALPEDIA_STREETS_OUT` を付けると、見下ろしの図の元（JSON）をそのファイルの名前の先に書く
-use std::cell::RefCell;
-use std::rc::Rc;
 
-use alpedia::core::hooks::AddonRef;
 use alpedia::core::planet::Planet;
 use alpedia::core::world::{self, World};
-use alpedia::mods::city::CityAddon;
-use alpedia::mods::megalopolis::addon::near_b;
-use alpedia::mods::megalopolis::{build, np, plan as P, MegaAddon};
-use alpedia::mods::region::streets::{self as T, Zone};
-use alpedia::mods::region::zoning::{self as Z, Use};
+use alpedia::land::megalopolis::system::near_b;
+use alpedia::land::megalopolis::{build, np, plan as P};
+use alpedia::land::region::streets::{self as T, Zone};
+use alpedia::land::region::zoning::{self as Z, Use};
 use alpedia::util::{v3, Val};
 use serde_json::json;
 
 type V3 = [f64; 3];
 
-fn load(tag: &str, planet: &str, seed: Option<i64>, city: bool) -> World {
+fn load(tag: &str, planet: &str, seed: Option<i64>) -> World {
     let d = std::env::temp_dir().join(format!("alpedia_streets_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("scripts")).unwrap();
@@ -28,15 +24,7 @@ fn load(tag: &str, planet: &str, seed: Option<i64>, city: bool) -> World {
     }
     s.insert("planets".into(), Val::Array(world::default_bodies(planet, false, false)));
     alpedia::util::val::write_json(&d.join("world.json"), &Val::Object(s)).unwrap();
-    if planet == "earth" {
-        alpedia::util::val::write_json(&d.join("mods.json"), &json!({"enabled": ["earth"]})).unwrap();
-    }
-    let mut addons: Vec<AddonRef> = vec![];
-    if city {
-        addons.push(Rc::new(RefCell::new(CityAddon::new())));
-    }
-    addons.push(Rc::new(RefCell::new(MegaAddon::new())));
-    let w = World::load_dir("t", d.clone(), alpedia::util::config::defaults(), Some(addons)).unwrap_or_else(|e| panic!("{:?}", e.errors));
+    let w = World::load_dir("t", d.clone(), alpedia::util::config::defaults(), None).unwrap_or_else(|e| panic!("{:?}", e.errors));
     let _ = std::fs::remove_dir_all(&d);
     w
 }
@@ -57,15 +45,16 @@ fn rim(x: f64, z: f64, w: f64, d: f64, yaw: f64) -> Vec<T::P2> {
     v
 }
 
-fn check(tag: &str, planet: &str, seed: Option<i64>, city: bool) {
-    let w = load(tag, planet, seed, city);
+fn check(tag: &str, planet: &str, seed: Option<i64>) {
+    let w = load(tag, planet, seed);
     let pl = &w.planets[0];
-    let m = w.addon_ref::<MegaAddon>("megalopolis").unwrap();
+    let m = w.mega().unwrap();
     let plan = m.plan().unwrap();
     assert!(plan.sites.iter().any(|s| s.kind == "tokyo"), "東京型の街");
     for (k, site) in plan.sites.iter().enumerate() {
         let tag = if site.kind == "tokyo" { tag.to_string() } else { format!("{tag}-{}{k}", site.kind) };
         streets_ok(&tag, pl, plan, site);
+        life_ok(&tag, plan, site);
         heights_ok(&tag, plan, site);
         if site.kind == "industrial" {
             plants_ok(&tag, plan, site, pl.radius);
@@ -122,6 +111,31 @@ fn heights_ok(tag: &str, plan: &P::Plan, site: &P::Site) {
     let full: Vec<f64> = rings.iter().filter(|x| x.1 >= 15).map(mean).collect();
     assert!(full.len() >= 2 && full.windows(2).all(|w| w[0] > w[1]), "駅に近いほど高い {full:?}");
     assert!(mean(&ranks[T::ALLEY as usize]) < mean(&ranks[T::AVENUE as usize]), "路地の奥は大通りより低い");
+}
+
+/// 区画の一生・城壁・計画街区（X-56・X-57）：古い社が残り、城壁は輪になって門があり、廃れた区画がある街には壊れた建物がある
+fn life_ok(tag: &str, plan: &P::Plan, site: &P::Site) {
+    use alpedia::land::region::life::State;
+    let t = site.town.as_ref().unwrap();
+    let mine = |style: &str| plan.buildings.iter().filter(|b| b.site == site.id && b.style == style).count();
+    let of = |s: State| t.lots.iter().filter(|l| l.life.state == s).count();
+    let (ruin, rebuilt, grown) = (of(State::Ruin), of(State::Rebuilt), of(State::Grown));
+    let worn = plan.buildings.iter().filter(|b| b.site == site.id && b.decay > 0.5).count();
+    println!("[{tag}] {}：城壁 {} 計画街区 {} 災い {} 区画 {} 育った {grown} 建て直し {rebuilt} 廃れた {ruin}・社 {} 壊れた建物 {worn}", site.kind,
+             t.wall.is_some(), t.plans.len(), t.shocks.len(), t.lots.len(), mine("shrine"));
+    assert!(t.lots.iter().all(|l| (0.0..=1.0).contains(&l.life.act) && (0.0..=1.0).contains(&l.life.hold)));
+    match &t.wall {
+        Some(w) => {
+            assert!(mine("wall") > 20, "城壁が建つ {}", mine("wall"));
+            assert!(!w.gates.is_empty() && w.ring.len() > 8, "門がある");
+        }
+        None => assert_eq!(mine("wall"), 0),
+    }
+    assert!(ruin < 40 || worn > 0, "廃れた区画の建物は壊れている");
+    if site.kind == "tokyo" {
+        assert!(mine("shrine") > 0, "古い社が残る");
+        assert!(grown > 0, "育った区画がある");
+    }
 }
 
 /// 段階 5：どの工場も岸か線路か国道につながる
@@ -284,13 +298,17 @@ fn streets_ok(tag: &str, pl: &Planet, plan: &P::Plan, site: &P::Site) {
     }
     let mut over = 0;
     let mut worst = 0.0f64;
+    // 城壁は細い通りを行き止まりにしてよいが、大通りと旧道（門）はふさがない
+    let walls: Vec<T::P2> = bs.iter().filter(|b| b.style == "wall").map(|b| [b.x, b.z]).collect();
+    let main = T::HALF[T::AVENUE as usize].min(T::HALF[T::OLD as usize]);
     for f in &feet {
+        let wall = walls.contains(&[f.0, f.1]);
         let mut bad = 0.0f64;
         for q in rim(f.0, f.1, f.2, f.3, f.4) {
             let k = key(q);
             for i in k.0 - 1..=k.0 + 1 {
                 for j in k.1 - 1..=k.1 + 1 {
-                    for (a, b, h) in st.get(&(i, j)).into_iter().flatten() {
+                    for (a, b, h) in st.get(&(i, j)).into_iter().flatten().filter(|x| !wall || x.2 >= main) {
                         bad = bad.max(h - T::seg_dist(q, *a, *b));
                     }
                 }
@@ -376,26 +394,21 @@ fn dump(out: &str, t: &T::Town, feet: &[(f64, f64, f64, f64, f64)], hs: &[f64], 
 }
 
 #[test]
-fn gaia() {
-    check("gaia", "gaia", None, true);
+fn earth_seed3() {
+    check("earth3", "earth", None);
 }
 
 #[test]
-fn gaia7() {
-    check("gaia7", "gaia", Some(7), true);
+fn earth_seed7() {
+    check("earth7", "earth", Some(7));
 }
 
 #[test]
-fn terra() {
-    check("terra", "terra", None, true);
+fn earth_seed99() {
+    check("earth99", "earth", Some(99));
 }
 
 #[test]
-fn earth() {
-    check("earth", "earth", Some(12345), true);
-}
-
-#[test]
-fn without_towns() {
-    check("alone", "terra", None, false);
+fn earth_seed12345() {
+    check("earth12345", "earth", Some(12345));
 }

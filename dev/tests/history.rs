@@ -1,12 +1,9 @@
 //! 段階 6：村の形・バイパス・高速道路・地名・年表（X-49）。
-use std::cell::RefCell;
-use std::rc::Rc;
 
-use alpedia::core::hooks::AddonRef;
 use alpedia::core::world::{self, World};
-use alpedia::mods::city::{settlements, CityAddon};
-use alpedia::mods::megalopolis::{build, np, plan as P, MegaAddon};
-use alpedia::mods::region::{chronicle, cross, streets, trunk, Role};
+use alpedia::land::city::settlements;
+use alpedia::land::megalopolis::{build, np, plan as P};
+use alpedia::land::region::{chronicle, cross, streets, trunk, Role};
 use alpedia::util::{v3, Val};
 use serde_json::json;
 
@@ -24,11 +21,7 @@ fn load(tag: &str, planet: &str, seed: Option<i64>) -> World {
     }
     s.insert("planets".into(), Val::Array(world::default_bodies(planet, true, false)));
     alpedia::util::val::write_json(&d.join("world.json"), &Val::Object(s)).unwrap();
-    if planet == "earth" {
-        alpedia::util::val::write_json(&d.join("mods.json"), &json!({"enabled": ["earth"]})).unwrap();
-    }
-    let addons: Vec<AddonRef> = vec![Rc::new(RefCell::new(CityAddon::new())), Rc::new(RefCell::new(MegaAddon::new()))];
-    let w = World::load_dir("t", d.clone(), alpedia::util::config::defaults(), Some(addons)).unwrap_or_else(|e| panic!("{:?}", e.errors));
+    let w = World::load_dir("t", d.clone(), alpedia::util::config::defaults(), None).unwrap_or_else(|e| panic!("{:?}", e.errors));
     let _ = std::fs::remove_dir_all(&d);
     w
 }
@@ -38,8 +31,8 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
 
     // どの町・大都市にも年表が 3 つ以上あり、地図の説明にも出る
     let places: Vec<(String, String)> = {
-        let c = w.addon_ref::<CityAddon>("city").unwrap();
-        let m = w.addon_ref::<MegaAddon>("megalopolis").unwrap();
+        let c = w.city().unwrap();
+        let m = w.mega().unwrap();
         let mut v = vec![];
         for x in c.cities.cities.iter().filter(|x| x.kind != "wreck") {
             let e = chronicle::of(&x.id, if x.stype.is_empty() { &x.kind } else { &x.stype }, x.origin, &m.links(&format!("t:{}", x.id)));
@@ -49,7 +42,7 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
             v.push((format!("city:{}", x.id), x.name.clone()));
         }
         for s in &m.plan().unwrap().sites {
-            let e = chronicle::of_site(&s.id, s.kind, s.origin, &m.links(&s.id), s.dock.is_some());
+            let e = chronicle::of_site(&s.id, s.kind, s.origin, &m.links(&s.id), s.dock.is_some(), s.town.as_ref());
             assert!(e.len() >= 3 && e.windows(2).all(|p| p[0].ago >= p[1].ago));
             v.push((format!("mega:{}", s.id), s.name.clone()));
         }
@@ -66,8 +59,8 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
         shown += 1;
     }
 
-    let c = w.addon_ref::<CityAddon>("city").unwrap();
-    let m = w.addon_ref::<MegaAddon>("megalopolis").unwrap();
+    let c = w.city().unwrap();
+    let m = w.mega().unwrap();
     let plan = m.plan().unwrap();
     let pl = &w.planets[0];
     let r = pl.radius;
@@ -85,7 +78,7 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
         if x.stype == "village" {
             // 家が重ならない
             let h: Vec<(f64, f64)> = x.blocks.iter().filter_map(|b| match &b.kind {
-                alpedia::mods::city::types::BlockKind::Lazy { kind, x, z, .. } if kind == "house" => Some((*x, *z)),
+                alpedia::land::city::types::BlockKind::Lazy { kind, x, z, .. } if kind == "house" => Some((*x, *z)),
                 _ => None,
             }).collect();
             for i in 0..h.len() {
@@ -134,7 +127,8 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
         let mut worst = 0.0f64;
         for i in 1..n {
             let end = s[i].min(s[n - 1] - s[i - 1]);
-            let g = (y[i] - y[i - 1]).abs() / (s[i] - s[i - 1]).max(1.0);
+            // 地面を塗る所は、地面と路面が DECK まで食い違うので、その分を引く
+            let g = ((y[i] - y[i - 1]).abs() - trunk::DECK).max(0.0) / (s[i] - s[i - 1]).max(1.0);
             if end > trunk::RAMP_END + 60.0 {
                 worst = worst.max(g);
             }
@@ -143,8 +137,7 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
         let up = (0..n).filter(|&i| y[i] > g[i] + 0.4).count();
         println!("[{tag}] {} {:.1} km 高架 {:.0}% いちばん高い所 {:.0} m 坂 {:.1}% 町の中の点 {}", h.1, s[n - 1] / 1000.0, 100.0 * up as f64 / n as f64,
                  (0..n).map(|i| y[i] - g[i]).fold(0.0, f64::max), 100.0 * worst, trunk::touches(x, &towns, r));
-        // 地面を塗る所は、地面と路面が DECK まで食い違う
-        assert!(worst < trunk::GRADE + trunk::DECK / 10.0 + 0.003, "坂がゆるい（{worst:.3}）");
+        assert!(worst < trunk::GRADE + 0.003, "坂がゆるい（{worst:.3}）");
         assert!(y.iter().zip(&g).all(|(y, g)| y >= &(g - 0.01)), "地面にもぐらない");
         for q in [x.d[0], x.d[n - 1]] {
             let d = plan.roads.iter().filter(|o| o.id != x.id && !o.id.starts_with('H')).flat_map(|o| &o.d).map(|p| P::angdist(*p, q, r)).fold(f64::INFINITY, f64::min);
@@ -157,7 +150,7 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
                 let mid = np::unit(np::lerp(ln.u[j as usize], ln.u[j as usize + 1], 0.5));
                 if P::angdist(mid, x.d[i], r) < 6.0 {
                     let top = v3::norm(ln.p[j as usize]);
-                    let tunnel = ln.kinds[j as usize] == alpedia::mods::megalopolis::transit::TUNNEL;
+                    let tunnel = ln.kinds[j as usize] == alpedia::land::megalopolis::transit::TUNNEL;
                     assert!(tunnel || y[i] > top + cross::OVER - 1.2 || y[i] < top - 4.0, "{} が線路に当たる（{:.1} m）", h.1, y[i] - top);
                 }
             }
@@ -187,21 +180,21 @@ fn check(tag: &str, planet: &str, seed: Option<i64>) {
 }
 
 #[test]
-fn gaia() {
-    check("gaia", "gaia", None);
+fn earth_seed3() {
+    check("earth3", "earth", None);
 }
 
 #[test]
-fn gaia7() {
-    check("gaia7", "gaia", Some(7));
+fn earth_seed7() {
+    check("earth7", "earth", Some(7));
 }
 
 #[test]
-fn terra() {
-    check("terra", "terra", None);
+fn earth_seed99() {
+    check("earth99", "earth", Some(99));
 }
 
 #[test]
-fn earth() {
-    check("earth", "earth", Some(12345));
+fn earth_seed12345() {
+    check("earth12345", "earth", Some(12345));
 }

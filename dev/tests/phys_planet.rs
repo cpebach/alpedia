@@ -263,11 +263,3 @@ fn bores_pave_volcanoes_and_ctx() {
     assert_eq!(ctx.center, [1.0, 2.0, 3.0]);
     assert_eq!(ctx.air_h, 1.0);
 }
-
-#[test]
-fn features_from_rows_checks_sizes() {
-    assert!(phys::features_from_rows(&[0], &[0.0; 11]).is_err());
-    assert!(phys::features_from_rows(&[999], &[0.0; 12]).is_err());
-    let f = phys::features_from_rows(&[0], &[0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 300.0, 50.0, 7.0]).unwrap();
-    assert_eq!(f[0].seed, 7);
-}

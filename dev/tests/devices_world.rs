@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use alpedia::core::construct::{DevIn, VoxelIn};
 use alpedia::core::hooks::Hit;
-use alpedia::core::rail::RailAddon;
+use alpedia::core::rail::{RailAddon, Track};
 use alpedia::core::world::World;
 use alpedia::util::v3::{self, V3};
 use alpedia::util::{Dict, Val, ValExt};
@@ -25,7 +25,7 @@ fn world(tag: &str, settings: Val) -> World {
     let mut s = alpedia::core::world::default_settings();
     s.insert("name".into(), json!("t"));
     s.insert("format".into(), json!(3));
-    s.insert("planets".into(), json!([{"def": "terra", "position": [0, 0, 0], "craters": []}]));
+    s.insert("planets".into(), json!([{"def": "earth", "position": [0, 0, 0], "craters": []}]));
     s.insert("full_rigid".into(), json!(false));
     if let Val::Object(o) = settings {
         for (k, v) in o {
@@ -372,6 +372,107 @@ fn rail_drive_with_keys_and_stop_at_the_end() {
     let x2 = w.constructs[&c].center_of_mass();
     run_for(&mut w, 1.0);
     assert!(v3::dist(w.constructs[&c].center_of_mass(), x2) < 0.05);
+}
+
+/// 左右のレール（真ん中から 0.75 m）を足す。lift：高さのずれ
+fn add_rails(w: &mut World, key: &str, tr: &Track, lift: f64) {
+    for (side, off) in [("l", -0.75), ("r", 0.75)] {
+        let q = tr.s.iter().map(|&s| { let (r, x, _) = tr.frame([0.0; 3], s); v3::add(x, v3::mv(&r, [off, lift, 0.0])) }).collect();
+        w.addon::<RailAddon>("rail").unwrap().add_track(&format!("{key}{side}"), 0, q, None, "").unwrap();
+    }
+}
+
+/// 3 両の編成を tr の 40 m の所に置き、速さ v で終わりの近くまで走らせる → (進んだ所, 車輪の浮き, 横のずれ)
+fn run_train(w: &mut World, tr: &Track, v: f64) -> (f64, f64, f64) {
+    use alpedia::land::megalopolis::build;
+    let pc = w.planets[0].center;
+    let (rm, xm, _) = tr.frame(pc, 40.0);
+    let org = v3::add(xm, v3::mv(&rm, build::car_origin_local(1)));
+    let mut c = alpedia::core::buildkit::construct_from_voxels(&w.registry, &build::train("hull_red", 3), org, &rm, build::CAR_S, "電車", Some("mt-t")).unwrap();
+    c.no_contact = true;
+    let cid = w.add_construct(c);
+    let eye = v3::add(xm, [0.0, 30.0, 0.0]);
+    let (mut lift, mut side, mut end) = (0.0f64, 0.0f64, 0.0f64);
+    for n in 0..(40.0 / DT) as usize {
+        let t = w.time;
+        let s = tr.nearest(pc, w.constructs[&cid].center_of_mass()).0;
+        end = end.max(s);
+        if s > tr.length - 45.0 {
+            break;
+        }
+        let (_, _, tv) = tr.frame(pc, s);
+        w.addon::<RailAddon>("rail").unwrap().cruise(&cid, tv, v, t);
+        for d in w.constructs.get_mut(&cid).unwrap().devs.iter_mut().flatten().filter(|d| d.def == "battery") {
+            d.state.insert("charge".into(), json!(1e7));
+        }
+        let p = w.player_mut();
+        p.flying = true;
+        p.pos = eye;
+        p.vel = [0.0; 3];
+        w.step(DT, [0.0; 3], false, [0.0; 3]);
+        if n < 60 {
+            continue; // 置いてから落ち着くまで
+        }
+        let c = &w.constructs[&cid];
+        for (i, _) in c.devs.iter().enumerate().filter(|d| d.1.as_ref().map_or(false, |d| d.def == "wheel")) {
+            let (_, up, sd) = tr.nearest(pc, alpedia::core::devices::vox_center(c, i));
+            lift = lift.max(up - 0.5); // 車輪の半径 0.5 m
+            side = side.max((sd - 0.75).abs()); // 車輪は真ん中から 0.75 m
+        }
+    }
+    println!("編成：{end:.0} / {:.0} m まで・浮き {lift:.2} m・横 {side:.2} m", tr.length);
+    (end, lift, side)
+}
+
+/// 3 両の編成が、坂の変わり目（山・谷）と曲線を続けて通っても、車輪が線路から外れない（X-60）。
+/// 連結器が左右にしか曲がらないと、編成が 1 本の棒になって車輪が浮く。浮いた車輪に横の案内が無いと、曲線で外れる
+#[test]
+fn rail_train_follows_crests_sags_and_curves() {
+    let mut w = world("rail_train", json!({"full_rigid": true}));
+    let (p, _) = ground(&w, 60.0);
+    let r0 = p[1] - w.planets[0].center[1];
+    // 線路：12 m おき。始まりの 96 m は平らでまっすぐ、その先は 48 m ごとに坂が変わり、途中から半径 130 m で曲がる
+    let grades = [0.0, 0.0, -0.08, 0.0, 0.08, -0.08, 0.06, -0.06, 0.0, 0.0];
+    let (mut x, mut z, mut h, mut yaw) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let mut pts: Vec<V3> = vec![];
+    for g in grades {
+        for _ in 0..4 {
+            pts.push(v3::scl(v3::unit([x, r0, z]), r0 + h));
+            if pts.len() > 14 {
+                yaw += 12.0 / 130.0;
+            }
+            x += 12.0 * yaw.cos();
+            z += 12.0 * yaw.sin();
+            h += 12.0 * g;
+        }
+    }
+    let tr = Track::new("mid", 0, pts, None, "").unwrap();
+    add_rails(&mut w, "own", &tr, 0.0);
+    let (end, lift, side) = run_train(&mut w, &tr, 14.0);
+    assert!(end > tr.length - 50.0, "終わりの近くまで走る {end}");
+    // 坂が 16% 折れる所を 14 m/s で通ると、弾道で 0.25 m まで跳ねる。横の案内が効く高さ（RAIL_HOLD_UP）までに収まればよい
+    assert!(lift < 0.3, "車輪が大きく浮かない {lift:.2}");
+    assert!(side < 0.3, "車輪が横へ外れない {side:.2}");
+}
+
+/// 別の線路と平面で交わっても、その線路へ乗り移らない（X-60）。交わる線のレールが 5 cm 高いと、近い方として選ばれて外れた
+#[test]
+fn rail_train_keeps_its_track_at_level_crossings() {
+    let mut w = world("rail_cross", json!({"full_rigid": true}));
+    let (p, _) = ground(&w, 60.0);
+    let r0 = p[1] - w.planets[0].center[1];
+    let line = |at: f64, deg: f64, a: f64, b: f64| -> Track {
+        let (c, s) = (deg.to_radians().cos(), deg.to_radians().sin());
+        let pts = (0..=20).map(|k| a + (b - a) * k as f64 / 20.0).map(|d| v3::scl(v3::unit([at + d * c, r0, d * s]), r0)).collect();
+        Track::new("mid", 0, pts, None, "").unwrap()
+    };
+    let tr = line(0.0, 0.0, 0.0, 300.0);
+    add_rails(&mut w, "own", &tr, 0.0);
+    add_rails(&mut w, "a", &line(110.0, 13.0, -60.0, 60.0), 0.05);
+    add_rails(&mut w, "b", &line(190.0, 33.0, -60.0, 60.0), 0.05);
+    let (end, _, side) = run_train(&mut w, &tr, 12.0);
+    assert!(end > tr.length - 50.0, "終わりの近くまで走る {end}");
+    assert!(side < 0.3, "交わる線へ乗り移らない {side:.2}");
 }
 
 #[test]

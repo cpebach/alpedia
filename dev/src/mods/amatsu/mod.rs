@@ -39,9 +39,9 @@ pub struct AmatsuAddon {
     alert_on: Option<bool>,
 }
 
-/// 主な惑星（gaia か terra、無ければ 0 番）
+/// 主な惑星（アース。無ければ 0 番）
 pub fn main_planet(world: &World) -> Option<usize> {
-    world.planets.iter().position(|p| p.id == "gaia" || p.id == "terra").or(if world.planets.is_empty() { None } else { Some(0) })
+    world.planets.iter().position(|p| p.id == "earth").or(if world.planets.is_empty() { None } else { Some(0) })
 }
 
 impl AmatsuAddon {

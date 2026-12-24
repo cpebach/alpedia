@@ -44,6 +44,8 @@ const WORLD: &[(&str, T)] = &[
     ("starter_sample", T::Bool), ("mode", T::Str),
     // 地形・街を決めるシード値（無ければ惑星の定義の seed のまま）
     ("seed", T::Int),
+    // 街・村・大都市・線路・道路を作るか（crate::land）
+    ("towns", T::Bool),
     // buildkit.ensure が MOD ごとに作った建物の ID（C-05）
     ("blocks", T::Dict),
     // マップ：訪れた場所の id → 初めて訪れた時刻（A-27）

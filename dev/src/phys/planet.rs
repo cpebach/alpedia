@@ -111,7 +111,7 @@ pub struct Earth {
     pub range_w: f64,
     /// その山脈の高さ（m。0 なら mountain_h）
     pub range_h: f64,
-    /// 地形の名所（Earth MOD など。features.rs）
+    /// 地形の名所（features.rs。置き場所は core::landmarks が決める）
     pub features: Vec<crate::phys::features::Feature>,
     /// 川（0 で無し、1 がふつう。川の幅の倍率）
     pub rivers: f64,
@@ -165,8 +165,6 @@ pub struct Shape {
     pub seed: i64,
     pub earth: Option<Earth>,
     n: usize,
-    /// 滝（名所から。最初に使うときに作る）
-    falls: std::sync::OnceLock<Vec<[f64; 7]>>,
     tiles: RwLock<(HashMap<(usize, i64, i64), Arc<Vec<[f64; 2]>>>, VecDeque<(usize, i64, i64)>)>,
     /// 舗装（MOD の街・道。pave.rs）
     pub paving: RwLock<crate::phys::pave::PaveSet>,
@@ -385,7 +383,7 @@ const MAX_TILES: usize = 4000;
 impl Shape {
     pub fn new(radius: f64, amp: f64, freq: f64, seed: i64, earth: Option<Earth>) -> Self {
         let n = ((std::f64::consts::PI / 2.0 * radius / RES / TILE as f64).ceil() as usize) * TILE;
-        Shape { radius, amp, freq, seed, earth, n, falls: std::sync::OnceLock::new(), tiles: RwLock::new((HashMap::new(), VecDeque::new())),
+        Shape { radius, amp, freq, seed, earth, n, tiles: RwLock::new((HashMap::new(), VecDeque::new())),
                 paving: RwLock::new(crate::phys::pave::PaveSet::default()), volcanoes: std::sync::OnceLock::new(),
                 uid: SHAPE_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 bores: RwLock::new(Arc::new(Bores::default())), bores_n: std::sync::atomic::AtomicUsize::new(0),
@@ -417,7 +415,14 @@ impl Shape {
         self.volcanoes.get().map(|v| v.as_slice()).unwrap_or(&[])
     }
 
-    /// 火山を n 個作る（まだ作っていなければ）。陸の上（地球型）・出現地点と名所から離れた所・火山どうしも離す。
+    /// 同じ惑星のほかの作りかけの地形 o と同じ火山にする（まだ作っていなければ）
+    pub fn copy_volcanoes(&self, o: &Shape) {
+        if let Some(v) = o.volcanoes.get() {
+            let _ = self.volcanoes.set(v.clone());
+        }
+    }
+
+    /// 火山を n 個作る（まだ作っていなければ）。陸の上（地球型）・出現地点から離れた所・火山どうしも離す（名所は、火山を避けて後から置く）。
     /// r・h：半径と高さの範囲（m）、crater・depth：火口の半径（半径に対する割合）と深さ（高さに対する割合）。作った数を返す
     pub fn make_volcanoes(&self, n: usize, r: (f64, f64), h: (f64, f64), crater: f64, depth: f64) -> usize {
         if let Some(v) = self.volcanoes.get() {
@@ -451,14 +456,11 @@ impl Shape {
                 continue;
             }
             if let Some(e) = &self.earth {
-                // 陸の上（まわりも）・名所の外
+                // 陸の上（まわりも）
                 let probe = [d, self.step(d, rr * 0.7, 0.0), self.step(d, -rr * 0.7, 0.0), self.step(d, 0.0, rr * 0.7),
                              self.step(d, 0.0, -rr * 0.7)];
                 let tv = self.tile_values(&probe);
                 if tv.iter().any(|v| v[0] - self.radius < e.sea + 2.0 || v[1] > v[0]) {
-                    continue;
-                }
-                if probe.iter().any(|q| e.features.iter().any(|f| f.weight(*q, self.radius) > 0.01)) {
                     continue;
                 }
             }
@@ -574,17 +576,17 @@ impl Shape {
         (temp, moist)
     }
 
-    /// 滝：[上 xyz, 下 xyz, 幅]（惑星ローカル）
-    pub fn waterfalls(&self) -> &Vec<[f64; 7]> {
-        self.falls.get_or_init(|| match &self.earth {
-            Some(e) => crate::phys::features::waterfalls(&e.features, self.radius, &|d| self.height0(e, d)),
+    /// 滝：[上 xyz, 下 xyz, 幅]（惑星ローカル。名所の流れの段から）
+    pub fn waterfalls(&self) -> Vec<[f64; 7]> {
+        match &self.earth {
+            Some(e) => e.features.iter().flat_map(|f| f.streams.iter()).flat_map(|s| s.falls(self.radius)).collect(),
             None => vec![],
-        })
+        }
     }
 
-    /// 名所の水面（m。無ければ -1e9）
-    pub fn feature_water(&self, e: &Earth, d: [f64; 3]) -> f64 {
-        e.features.iter().map(|f| f.water(d, self.radius)).fold(-1e9, f64::max)
+    /// 川の線からの遠さ（川の線のノイズの値の大きさ。川の上で 0、川の無い惑星では 1）
+    fn off_river(&self, e: &Earth, d: [f64; 3]) -> f64 {
+        if e.rivers > 0.0 { self.river_side(d).abs() } else { 1.0 }
     }
 
     /// 舗装の (色, 重み)。重み 0 は舗装していない所
@@ -614,8 +616,14 @@ impl Shape {
     pub fn feature_paint(&self, d: [f64; 3], h: f64, slope: f64) -> crate::phys::features::Paint {
         let mut best = crate::phys::features::Paint { tree: -1, ..Default::default() };
         if let Some(e) = &self.earth {
+            // 川の線は、名所の中の点でだけ調べる（重いので）
+            let mut a = None;
             for f in &e.features {
-                let p = f.paint(d, self.radius, h, slope);
+                if f.local(d, self.radius).is_none() {
+                    continue;
+                }
+                let a = *a.get_or_insert_with(|| self.off_river(e, d));
+                let p = f.paint(d, self.radius, h, slope, a);
                 let lush = if p.lush.abs() > best.lush.abs() { p.lush } else { best.lush };
                 if p.w > best.w || (p.w == best.w && p.bare > best.bare) {
                     let tree = if p.tree >= 0 { p.tree } else { best.tree };
@@ -644,7 +652,7 @@ impl Shape {
     }
 
     /// 川の線のどちら側か：川は、ゆがめたノイズのこの値が 0 になる線に沿う。2 点で符号が違えば、間を川の線が通る
-    /// （その所に水があるとは限らない。海の近く・高い山・名所の中には川を作らない）
+    /// （その所に水があるとは限らない。海の近く・高い山には川を作らない）
     pub fn river_side(&self, d: [f64; 3]) -> f64 {
         let sd = self.seed;
         let q = self.pm(d, 9000.0, 31.0);
@@ -654,7 +662,7 @@ impl Shape {
     }
 
     /// 川：曲がりくねった線（ゆがめたノイズの等高線）に沿って、地形を削って水を入れる。(削る深さ, 川の水面) 。
-    /// 水面は削る前の地面の 1 m 下なので、川は土地の低い方へ下っていく。海の近く・高い山・名所の中には作らない
+    /// 水面は削る前の地面の 1 m 下なので、川は土地の低い方へ下っていく。海の近く・高い山には作らない
     fn river(&self, e: &Earth, d: [f64; 3], h: f64) -> (f64, f64) {
         if e.rivers <= 0.0 {
             return (0.0, -1e9);
@@ -663,8 +671,7 @@ impl Shape {
         if mask <= 0.0 {
             return (0.0, -1e9);
         }
-        let fw = e.features.iter().map(|f| f.weight(d, self.radius)).fold(0.0, f64::max);
-        let fw = fw.max(self.volcano_h(d, 0.0).1);
+        let fw = self.volcano_h(d, 0.0).1;
         let mask = mask * (1.0 - fw);
         if mask <= 0.0 {
             return (0.0, -1e9);
@@ -745,7 +752,7 @@ impl Shape {
         h
     }
 
-    /// 地表の高さと、川の水面（無ければ -1e9）
+    /// 地表の高さと、川・名所の湖の水面（無ければ -1e9）
     pub fn height_full(&self, e: &Earth, d: [f64; 3]) -> (f64, f64) {
         let sd = self.seed;
         // 大陸（波長 30 km）。出現地点（+Y）のまわり 3 km は陸
@@ -783,13 +790,27 @@ impl Shape {
             h = self.relief_h(e, d, cont, h);
             h = self.coast_h(e, d, cont, h);
         }
+        let mut fw = -1e9f64;
+        let mut a = None;
         for f in &e.features {
-            h = f.height(d, self.radius, h);
+            if f.local(d, self.radius).is_some() {
+                let a = *a.get_or_insert_with(|| self.off_river(e, d));
+                let (h2, w2) = f.height(d, self.radius, h, a);
+                h = h2;
+                fw = fw.max(w2);
+            }
         }
         let h = self.volcano_h(d, h).0;
         let w = 1.0 - smoothstep(e.flat_r, e.flat_r * 1.9, a_sp);
         let (carve, rw) = self.river(e, d, h);
-        let h = h - carve * (1.0 - w);
+        let mut h = h - carve * (1.0 - w);
+        let mut rw = rw.max(fw);
+        for s in e.features.iter().flat_map(|f| f.streams.iter()) {
+            if let Some((h2, w2)) = s.apply(d, self.radius, h, rw) {
+                h = h2;
+                rw = w2;
+            }
+        }
         let rw = if w > 0.01 { -1e9 } else { rw };
         (h * (1.0 - w) + (e.spawn_h + hills * 0.15) * w, rw)
     }
@@ -851,16 +872,10 @@ impl Shape {
                 let mut h: Vec<f64> = hf.iter().map(|x| x.0).collect();
                 let water = self.apply_ponds(e, dirs, &mut h);
                 let water: Vec<f64> = water.iter().zip(hf.iter()).map(|(w, x)| w.max(x.1)).collect();
-                let fw: Vec<f64> = if dirs.len() >= PAR_MIN {
-                    dirs.par_iter().map(|&d| self.feature_water(e, d)).collect()
-                } else {
-                    dirs.iter().map(|&d| self.feature_water(e, d)).collect()
-                };
                 h.iter()
                     .zip(water.iter())
-                    .zip(fw.iter())
-                    .map(|((&hh, &w0), &fwd)| {
-                        let w = w0.max(e.sea).max(fwd);
+                    .map(|(&hh, &w0)| {
+                        let w = w0.max(e.sea);
                         let mut wr = if w > hh { self.radius + w } else { 0.0 };
                         if wr == 0.0 {
                             wr = self.radius + w.min(hh - 0.05);

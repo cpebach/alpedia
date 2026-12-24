@@ -40,7 +40,7 @@ pub use geom_api::{
 };
 pub use kern_api::{art_contact_vel, art_solve, art_write, box_sdf, contact_cores, gravity, shape_match, skin, solve_joints, vertex_normals};
 pub use render_api::{decal_quads, lod_vertices, mesh_pack, MeshGroup};
-pub use shape_api::{features_from_rows, EarthParams, PlanetParams, PlanetShape};
+pub use shape_api::{EarthParams, PlanetParams, PlanetShape};
 pub use tickjob::{step_tick, BoxGroupIn, SleeperIn, TickJobIn, TickOut, TickPartIn};
 
 /// この物理コアの版（クレートの版）

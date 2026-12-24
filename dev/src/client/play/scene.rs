@@ -306,7 +306,9 @@ impl PlayScene {
         let mods = s.play.world.mods.clone();
         let mut addons = {
             let mut cx = cx!(s, gfx);
-            crate::mods::client_addons(&mods, &mut cx)
+            let mut v = crate::land::client_parts(&mut cx);
+            v.extend(crate::mods::client_addons(&mods, &mut cx));
+            v
         };
         if s.play.world.has_addon("survival") && !addons.iter().any(|a| a.name() == "survival") {
             addons.insert(0, Box::new(SurvivalClient::new(gfx, &mut s.mod_hud)));

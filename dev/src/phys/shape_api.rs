@@ -53,7 +53,7 @@ pub struct EarthParams {
     pub range_dist: f64,
     pub range_w: f64,
     pub range_h: f64,
-    /// 地形の名所（features_from_rows で平らな並びからも作れる）
+    /// 地形の名所
     pub features: Vec<features::Feature>,
     /// 川（0 で無し、1 がふつう。川の幅の倍率）
     pub rivers: f64,
@@ -61,20 +61,6 @@ pub struct EarthParams {
     pub relief: f64,
 }
 
-/// 地形の名所を平らな並びから作る：kinds（種類の番号 (N,)）と vals（(N, 12)：中心・e1・e2・半径・高さ・乱数の種）
-pub fn features_from_rows(kinds: &[i64], vals: &[f64]) -> Result<Vec<features::Feature>, String> {
-    if vals.len() != kinds.len() * 12 {
-        return Err("feat の大きさが合いません".into());
-    }
-    let mut out = Vec::with_capacity(kinds.len());
-    for (i, &kk) in kinds.iter().enumerate() {
-        let v = &vals[i * 12..i * 12 + 12];
-        let kind = features::Kind::from_index(kk).ok_or_else(|| format!("名所の種類 {kk} がありません"))?;
-        out.push(features::Feature { kind, dir: [v[0], v[1], v[2]], e1: [v[3], v[4], v[5]], e2: [v[6], v[7], v[8]],
-                                     radius: v[9], height: v[10], seed: v[11] as i64 });
-    }
-    Ok(out)
-}
 
 impl EarthParams {
     fn into_earth(self) -> Result<planet::Earth, String> {
@@ -309,6 +295,11 @@ impl PlanetShape {
         self.shape.make_volcanoes(n, r, h, crater, depth)
     }
 
+    /// 同じ惑星のほかの作りかけの地形と同じ火山にする
+    pub fn copy_volcanoes(&self, o: &PlanetShape) {
+        self.shape.copy_volcanoes(&o.shape);
+    }
+
     /// 火山の一覧 [(向き, 半径, 高さ, 火口の半径)]
     pub fn volcanoes(&self) -> Vec<([f64; 3], f64, f64, f64)> {
         self.shape.volcano_list()
@@ -392,7 +383,7 @@ impl PlanetShape {
 
     /// 滝 [上の点 xyz, 下の点 xyz（惑星ローカル）, 幅]
     pub fn waterfalls(&self) -> Vec<[f64; 7]> {
-        self.shape.waterfalls().clone()
+        self.shape.waterfalls()
     }
 
     /// 地形の名所 [r, g, b, 色の重み, 草木を生やさない度合い, 木の種類（-1 は気候のまま）, 名所の水面（m、無ければ -1e9）, 名所の中か(1/0)]。
@@ -411,7 +402,7 @@ impl PlanetShape {
             let p = self.shape.feature_paint(dd, h[i], slope[i]);
             let inside = e.features.iter().any(|f| f.local(dd, self.shape.radius).is_some());
             let rw = match river { Some(r) => r[i], None => self.shape.height_full(e, dd).1 };
-            [p.rgb[0], p.rgb[1], p.rgb[2], p.w, p.bare, p.tree as f64, self.shape.feature_water(e, dd).max(rw), if inside { 1.0 } else { 0.0 }]
+            [p.rgb[0], p.rgb[1], p.rgb[2], p.w, p.bare, p.tree as f64, rw, if inside { 1.0 } else { 0.0 }]
         }).collect())
     }
 
