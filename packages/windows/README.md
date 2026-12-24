@@ -48,7 +48,7 @@ MOD は次のように入れ替えます。
 配るときは zip にして、GitHub の「Releases」に添付します（1 ファイル 2GB まで）。
 
 1. **`配布用zipを作る.bat` をダブルクリック** → `dist\Alpedia-win64.zip` ができる
-   （パッケージを `dev` から作り直してから zip にします。セーブ・ログ・cache は入りません）
+   （パッケージを `dev` から作り直してから zip にします。セーブ・ログ・cache・`config/settings.json` は入りません）
 2. GitHub のリポジトリのページ → 右側の「Releases」→「Draft a new release」
 3. 「Choose a tag」に `v1.1` などの版を入れて「Create new tag」、タイトルと説明を書く
 4. `Alpedia-win64.zip` をページ下の枠にドラッグして、「Publish release」

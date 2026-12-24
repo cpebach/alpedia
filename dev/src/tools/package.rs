@@ -99,6 +99,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let st = Command::new("tar")
             .arg("-a").arg("-c").arg("--options").arg("hdrcharset=UTF-8").arg("-f").arg(&z)
             .arg(format!("--exclude={name}/saves/*")).arg(format!("--exclude={name}/logs/*")).arg(format!("--exclude={name}/cache"))
+            // 遊んでいる人の設定（前に接続した相手のアドレスなど）は配らない。無ければ起動したときに既定値で作られる
+            .arg(format!("--exclude={name}/config/settings.json"))
             .arg("-C").arg(parent).arg(name)
             .status().map_err(|e| format!("tar を動かせません：{e}"))?;
         if !st.success() {
