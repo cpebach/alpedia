@@ -2246,9 +2246,9 @@ impl StoryAddon {
                 }
                 self.set_flag("terminal", json!(true));
                 if cid == "power" {
-                    self.say(w, sc::MIKAGA, "……聞こえる？ ふふ、端末からも話せるの。この基地の機械、少し知ってるから。");
+                    self.say(w, sc::MIKAGA, "聞こえる？端末からも話せるんだよ。この基地の機械とは昔からの知り合いみたいなものでどう知り合ったのかは聞かれたら困るんだけど。");
                 } else {
-                    self.say(w, sc::MIKAGA, "その端末、まだ動くんだね。……懐かしいな。");
+                    self.say(w, sc::MIKAGA, "その端末まだ動くんだね。懐かしいなって言いたいけど懐かしいって言うと来たことがあるみたいになるからやめておくね。");
                 }
                 Some("古い端末が光った".into())
             }
@@ -2286,7 +2286,7 @@ impl StoryAddon {
             return format!("発射台の乗り口：{}", if self.done() { "次の旅を待っている" } else { "まだ使えない" });
         }
         if !(self.goal("talk3") && self.goal("photo")) {
-            return "サクラ「まだだよ！ みんなと話して、記念写真を撮ってから！」".into();
+            return "サクラ「まだやで！みんなと話して記念写真撮ってからや！うちまだ目ぇつぶらん準備できてへん！」".into();
         }
         let Some((c, i)) = self.dev(w, "rocket", Some("seat"), None) else { return "ロケットが見つからない".into() };
         let seat = (c.id.clone(), c.cells[i]);
@@ -2584,7 +2584,7 @@ impl Addon for StoryAddon {
         if !self.active || place != "lunaport" || tag != "desk" {
             return None;
         }
-        (self.cid() == "port" && !self.flagb("met")).then(|| "受付「管制官のミカガなら、そこにいますよ」".to_string())
+        (self.cid() == "port" && !self.flagb("met")).then(|| "受付「管制官のミカガならそこにいますよ。朝から何を言って迎えるか三回も相談されました」".to_string())
     }
 
     fn on_npc_talk(&mut self, w: &mut World, key: &str) -> Option<String> {
@@ -2609,60 +2609,59 @@ impl Addon for StoryAddon {
             "sakura" => {
                 if cid == "valley" && !self.flagb("sakura_named") {
                     self.set_flag("sakura_named", json!(true));
-                    self.say(w, sc::SAKURA, "生きてる！？ ……ねえ、あなた名前は？");
-                    self.say(w, sc::TOWA, "……三号。");
-                    self.say(w, sc::SAKURA, "サンゴウ？ それ、番号じゃん。……じゃあ、トワ！ 今日からトワね！");
-                    self.say(w, sc::TOWA, "……トワ。");
-                    self.say(w, sc::SAKURA, "谷の向こうに古い基地があるの。落石でふさがってるけど……がんばって！");
-                    return Some("サクラ「よろしくね、トワ！」".into());
+                    // 名付けの場面はムービー（event_movies の sakura）。セリフはそのあとの話
+                    self.event("sakura");
+                    self.say(w, sc::SAKURA, "ほんでなトワ！この谷の向こうに古い基地があんねんけど落石でふさがってて通られへんねん！うち？うちは見る係！");
+                    self.say(w, sc::TOWA, "見てるだけなんだ。");
+                    return Some("サクラ「よろしくなトワ！ええ名前やろ！つけたんうちやで！」".into());
                 }
                 if matches!(cid, "repair" | "launch") {
-                    return Some("サクラ「ルミナス号、かっこいいじゃん！ 特ダネ写真、撮っとくね！」".into());
+                    return Some("サクラ「ルミナス号めっちゃかっこええやん！特ダネ写真撮っといたるわ！あっ指写ってもうた！」".into());
                 }
                 if done {
-                    return Some("サクラ「トワ！ 次の特ダネ、待ってるからね！」".into());
+                    return Some("サクラ「トワ！次の特ダネ待ってるからな！前のはもう三回売ってもうたわ！」".into());
                 }
-                return Some("サクラ「特ダネ、まだかなあ……。あ、トワ！ がんばってね！」".into());
+                return Some("サクラ「特ダネってどこに落ちてるんやろなあ。あっトワ！がんばりや！うちも探すんがんばる！」".into());
             }
             "mikaga" => {
                 if cid == "port" && !self.flagb("met") {
                     self.set_flag("met", json!(true));
-                    self.say(w, sc::MIKAGA, "やっと会えたね。……ようこそ、ルナ・ポートへ。");
-                    return Some("ミカガ「……あなたの目、わたしと同じ色だね」".into());
+                    self.say(w, sc::MIKAGA, "お茶を淹れたんだけど何杯目かは聞かないでね。待ってる間ってほかにすることがないんだよ。");
+                    return Some("ミカガ「わたしの目の色のことは今は置いておいて座って。あなたと同じだって言いたいのはわかるから」".into());
                 }
                 if done {
-                    return Some("ミカガ「行っておいで。……今度は、見届けるから」".into());
+                    return Some("ミカガ「行っておいで。今度は見届けるから振り返らなくていいよ。振り返ってもいるけど」".into());
                 }
                 return None;
             }
             "kensu" if cid == "fleet" => {
                 if !self.flagb("kensu") {
                     self.set_flag("kensu", json!(true));
-                    self.say(w, sc::KENSU, "迎撃の制御は艦橋の前のコンピューターだ。P で開いて、砲塔の向きを決めてくれ。");
-                    self.say(w, sc::KENSU, "撃ち方は任せる。……昔、似たような戦場を、似たような止め方で止めたことがあってね。");
-                    return Some("ケンス「頼りにしてるよ、トワ」".into());
+                    self.say(w, sc::KENSU, "迎撃の制御は艦橋の前のコンピューターだ。P で開いて砲塔の向きを決めてくんな。俺に触らせると艦が沈むって評判でね。");
+                    self.say(w, sc::KENSU, "撃ち方は任せるぜ。なあに昔も似たような戦場があって似たような止め方をしたもんだ。四十隻ばかり足りなくなったがね。");
+                    return Some("ケンス「頼りにしてるぜトワ。艦王さまがこう言うのは生涯で二百回目くれえだ」".into());
                 }
-                return Some("ケンス「矢印を見ろ。ミサイルの方を向けば、当たる」".into());
+                return Some("ケンス「矢印を見な。ミサイルの方を向けば当たる。人生と違って話が早えだろ」".into());
             }
             "kingi" if cid == "reaccel" => {
                 if self.events_has("collapse") {
-                    return Some("キンギ「……悪ぃ。少し、休む……」".into());
+                    return Some("キンギ「悪いのう。ちいと休ませてもらうわ。煙草は持っとくだけじゃけえ見逃せ」".into());
                 }
-                return Some("キンギ「解体はおれの仕事だ。……壊すのにも、救うのにも、使えるらしい」".into());
+                return Some("キンギ「解体はわしの仕事じゃ。壊すんにも救うんにも使えるとは知らんかったわ。教えといてくれや」".into());
             }
-            "donachi" if cid == "reaccel" => return Some("ドナチ「……無謀だね。……だから、面白い」".into()),
+            "donachi" if cid == "reaccel" => return Some("ドナチ「無謀だね。楽譜のない連弾だ。だからぼくの指が熱くなる」".into()),
             _ => {}
         }
         if done {
             let line = match key {
-                "kingi" => "キンギ「……火、つけらんねえんだよな。医者がうるさくてよ」",
-                "kensu" => "ケンス「艦王さまの新しい伝説ができちまったな。……主役は君だけど」",
-                "sirotsu" => "シロツ「あの時と同じだった。……攻撃が止まった瞬間、全部わかったよ」",
-                "nekosa" => "先生「あの計算、合ってて本当によかった……！ ……もう一回確かめてもいいですか？」",
-                "dabai" => "ダバイ「あのポッド……設計の癖に見覚えがあるんです。……いえ、なんでもないです」",
-                "rutero" => "ルテロ「あたしの都市、取り戻してくれてありがと。……次は、もっとすごいのを作るわよ！」",
-                "siyama" => "シヤマ「家と向き合うよ。……逃げるのは、もうやめた」",
-                "donachi" => "ドナチ「……守るために飛ぶのも、悪くない」",
+                "kingi" => "キンギ「火ぃつけられんのよ。医者がやかましゅうてのう。くわえるだけなら肺も文句は言わんけえ」",
+                "kensu" => "ケンス「艦王さまの新しい伝説ができちまったな。主役はおまえさんだが語るのは俺だ」",
+                "sirotsu" => "シロツ「あん時とおんなじやった。撃ち方の止まった瞬間に全部わかったばい。わかったけん泣いたとは内緒やけんね」",
+                "nekosa" => "先生「あの計算は合っていました！欣喜雀躍です！ですが半信半疑なのでもう一回確かめてもいいですか？」",
+                "dabai" => "ダバイ「あのポッドの設計の癖に見覚えがあるんです。いえなんでもないです。僕の見覚えはだいたい悪い知らせなので」",
+                "rutero" => "ルテロ「ありがとうねあたしの都市を取り戻してくれて！作るわよもっとすごいのを次は！泣いてないわよこれは設計に使う水よ！」",
+                "siyama" => "シヤマ「家と向き合うよ。「呑気と見える人々も心の底を叩いて見ると、どこか悲しい音がする」というからわたしの家も一度叩いてみる」",
+                "donachi" => "ドナチ「守るために飛ぶのも悪くないね。弱い音ほど指に力がいる。火の番に似ているよ」",
                 _ => return None,
             };
             return Some(line.into());
@@ -2770,7 +2769,7 @@ impl Addon for StoryAddon {
         if fix && d.dir != 2 {
             d.dir = 2;
             c.rebuild();
-            w.message("ミカガ「向きを合わせておいたよ」");
+            w.message("ミカガ「向きは合わせておいたよ。置いてくれただけで満点だからね」");
         }
     }
 

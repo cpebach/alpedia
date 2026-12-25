@@ -1,114 +1,81 @@
 # ムービー（プリレンダリング）
 
-ストーリーの章の区切りに入れるムービー（ドラマ・艦隊戦など）を、**ゲームと同じ描画**（ブロックの構築物・惑星・VRM のキャラクター）で
-1 コマずつ描いて mp4 にする道具です。カメラのアングル・パン・ピント（被写界深度）・ピント送り・揺れ・動きのぶれ・
-光のにじみ・色の調整・黒帯（シネスコ）・字幕・効果音と音楽まで、すべてプログラムで作ります。
+ストーリーの章の区切りに入れるムービーを、**ゲームと同じ描画**（ブロックの構築物・惑星・VRM のキャラクター）で 1 コマずつ描いて mp4 にする道具です。
+カット割り・文字カット・写真風のインサート・絵画風の静止画・黒帯・字幕・効果音まで、すべてプログラムで作ります。
 
 ## 使い方
 
 ```
-cd movies
-python render.py pilot_drama              # → output/pilot_drama.mp4（1920×1080、30 コマ/秒、音つき）
-python render.py pilot_fleet
-python render.py pilot_fleet --scale 0.5  # 半分の大きさで早く確かめる
-python render.py pilot_drama --still 3,8.5   # その時刻のコマを output/stills/ に PNG で
-python render.py pilot_fleet --from 9 --to 13  # その間だけ
-python render.py pilot_drama --no-audio
+cd dev
+cargo build --profile ci --example movie_host   # 描く係（窓は出ない）。はじめと、ゲームの描画を変えたときだけ
+cd ../movies
+python render.py all --check                     # 演出の決まり（下）に外れたカットがないか
+python render.py 08_duel --sheet                 # 全カットの一覧の絵 → output/stills/08_duel_0.jpg（20〜40 秒）
+python render.py 08_duel --cuts 11,13 --per 6    # そのカットだけ、6 コマずつ
+python render.py 08_duel --install               # 本番。output/ に作り、ゲーム（dev/mods/story/movies/）へ入れる（2〜3 分）
+python render.py all --audio --install           # 描き直さず、音だけ作り直す
 ```
 
-画面は出ません（オフスクリーンで描く）。本編は 1 本 15〜40 分ほど（CPU 2 つのとき。GPU があればもっと速い）。
+要る物：Rust、Python 3 と `pip install -r requirements.txt`、PATH の通った ffmpeg、登場人物の VRM（`dev/mods/skinmodel(dummy)/*.vrm`。git には入っていません）。
 
-### 必要なもの
-
-ゲーム（`dev/`）と同じ Python 環境で動きます。
-
-- ゲームの requirements（`dev/requirements.txt`：numpy・pillow・av）と、ビルドした Rust（`dev/lib/`。`dev\native\build_windows.bat`）
-- mp4 への書き出しに ffmpeg：`pip install -r movies/requirements.txt`（ffmpeg の入った imageio-ffmpeg）か、PATH の通った `ffmpeg`
-  （`--still` でコマを PNG にするだけなら要りません）
-- 登場人物の VRM（`dev/mods/skinmodel(dummy)/*.vrm`。git には入っていません）
-
-描くのはゲームと同じ Rust の画面（`alpedia_view`）です。窓は出さずに、窓の外の画に描いて読み出します。
-前の画面（Panda3D・ursina）はもう使いません（2026-11-14 に移しました。前の描き方との違いは下の「仕組み」）。
-
-## 本編のムービー（章の区切りに入れるもの）
-
-`docs/キャラクター・勢力設定 ブラッシュアップ版.pdf` の章立てどおり、全 11 本。ゲームで流すものは
-**`dev/mods/story/movies/`** に置いてあります（シナリオモードが章の区切りで再生。描き直したら `output/` から移し、`ffmpeg -i x.mp4 -c:v libx264 -crf 25 -preset slow -vf hqdn3d=1.5:1.5:4:4 -c:a copy` で小さくしてから置き換える）。役者は `dev/mods/skinmodel(dummy)/` の登場人物の VRM
-（towa・mikaga・nemuri・sakura・siyama・sirotsu・kensu・kingi・donachi・nekosa・dabai・rutero・omiku）です。
+## 本編（全 11 本、1 本 40〜55 秒）
 
 | ファイル | 章 | 中身 |
 |---|---|---|
-| `01_prologue.mp4` | 序章 | 脱出ポッドが荒れ地へ落ちる。ミカガの無線、ポッドの中で目を開けるトワ（紫の目）、題名 |
-| `02_naming.mp4` | 1章 | 墜落現場に来たサクラが、識別名「三号」の少女に「トワ」と名付ける |
-| `03_watch.mp4` | 5章 | キンギのドローンが基地を見張る。月の総統府でネムリが「目を離すな」と命じる |
-| `04_launch.mp4` | 8章 | 直したルミナス号で発進。サクラが手を振って見送り、ミカガの無線 |
-| `05_declaration.mp4` | 10章の始め | ルナ・ポートでミカガと出会う（紫の目）。ネムリの宣戦の立体映像に、トワの頭を記憶のかけらがよぎる（すっかり戻るのはゲームの中でポッドの記録を見たとき） |
-| `06_interlude.mp4` | 10章の終わり | シヤマの誘い。旧資料室でサクラがアマツの落下の証拠をつかむ |
-| `07_fleet.mp4` | 11章 | 艦隊戦。ケンスとシロツ、キンギのミサイルの雨をルミナス号がすり抜ける |
-| `08_duel.mp4` | 12章 | アマツの外壁でロボットどうしの決闘。キンギのミサイルをかわして組み合う |
-| `09_dialogue.mp4` | 終章A | 落ちていくアマツの中心でネムリと対話。撃たない・落とさない、三つ目を探す |
-| `10_reaccel.mp4` | 終章B | 撃ち合いが止まり、両艦隊とモジュール 24 基でアマツを押し上げる。キンギが倒れドナチが引き継ぐ |
-| `11_epilogue.mp4` | エピローグ | 法廷のネムリ、N財団の残党、みんなでトワのロケットを見送る。ALPEDIA ／ それでも |
+| `01_prologue` | 序章 | 落ちてくるポッド。無線のミカガだけが喋り、乗客は寝ている。「わたしは三号。たぶん」 |
+| `02_naming` | 1章（サクラと話したとき） | 落下跡の輪が十個。十と輪で「トワ」 |
+| `03_watch` | 5章 | 誰もいない総統府。「目を離すな。殺す必要はない」 |
+| `04_launch` | 9章 | 発進。聞こえていないと思って好きなことを言うサクラと、つながったままの無線 |
+| `05_declaration` | 10章の始め | ミカガとの対面。宣戦布告の巨大な立体映像と、白い部屋の記憶 |
+| `06_interlude` | 10章の終わり | シヤマの頼みを断るトワ。資料室でアマツの落下に気づくサクラ |
+| `07_fleet` | 11章 | 二百四十発の雨の真ん中を、一隻だけまっすぐ通る |
+| `08_duel` | 12章 | アマツの外壁の決闘。「三号じゃない。トワ」 |
+| `09_dialogue` | 終章A | 撃たない・落とさない・三つ目を探す |
+| `10_reaccel` | 終章B | 撃ち合いが止まり、両軍の艦が都市を押し上げる |
+| `11_epilogue` | エピローグ | 法廷のネムリ、まだ残っている者たち、見送り |
 
-**音楽**：ゲームに入れるムービーの音は効果音と環境音だけです（`python remix_audio.py` で、描き直さずに音だけ作り直せる）。
-曲はゲームが BGM の MOD（`dev/mods/bgm`）から重ねて流します（どの曲を何秒から流すかは `dev/mods/story/code/script.py` の `BGM`）。
-BGM と効果音の音量は、ゲーム設定でそれぞれ 0〜100 % に変えられます。`render.py` でそのまま作ると、今までどおり数式の和音の音楽も入ります。
+ムービーの音は効果音と環境音だけです。曲はゲームが重ねて流します（`dev/src/mods/story/script.json` の `BGM`）。
 
-場面のファイルは `scenes/m01_prologue.py` 〜 `scenes/m11_epilogue.py`。共通の配役・ポーズ・部屋・船・ロボット・ロケットは
-`scenes/lib.py`、セリフ（字幕と口の動き）は `scenes/base.py` の `Movie.say()` です。
+## 演出の決まり
 
-## パイロット版
+1. 話す人が替わるたびにカットを切る。アップに入れるのは 1 人だけ。2 人以上は遠景で。
+2. 文字カット（黒・赤・白の地に大きな明朝体）、写真、絵画風の静止画を数コマ〜十数コマで差しこむ。
+3. 画面の比率（黒帯・正方形）と構図（極端なあおり・傾き・首をかしげるポーズ）を、カットの瞬間に変える。
+4. 舞台は現実の大きさを無視する。輪・格子・階段・手すりのくり返しだけで作り、色は 3 色くらいにしぼる。
+5. 人は豆粒のように置く。巨大な物はローアングルで、人の後ろに。
+6. 明るさの点滅は 1 秒に 3 回まで（描いたあとに `render.py` が数えて、超えたら知らせる）。
 
-| ファイル | 中身 |
-|---|---|
-| `output/pilot_drama.mp4` | ドラマ「通信」約 17 秒（ためしの VRM で） |
-| `output/pilot_fleet.mp4` | 艦隊戦「黒鉄の艦隊」約 16 秒 |
+1 と、カットの長さ・字幕の読める長さは `--check` が確かめます。
+
+## 写真を差し替える
+
+`photo("sea")` などの写真風のカットは、実写の素材が手もとにないので数式で作った絵です。
+`movies/photos/<名前>.jpg`（`cloud_a` `cloud_b` `sea` `moon` `wire` `fire` `eye`）を置くと、その写真に替わります（使ってよい写真だけを入れること）。
 
 ## 仕組み
 
 | ファイル | 中身 |
 |---|---|
-| `render.py` | 描いて mp4 にする入口 |
-| `cinema/stage.py` | 撮影所：ゲームの描画（Rust の画面 `alpedia_view`）を窓なしで使う（`set_target` で窓の外の画に描き、`read_target` で読む）。ブロックの構築物を完全な剛体として、決めた位置・向きに置く（形は 1 回だけ作る） |
-| `cinema/actor.py` | VRM の役者：表情（まばたき・口・喜怒哀驚）、セリフの間の口の動き、ポーズのキーフレーム、見る先、照明、立体映像の描き方。動き・揺れものは VRM の見た目 MOD のものを使う。骨で頂点を曲げるのと陰影（トゥーン調・縁の光）は numpy で頂点ごとに計算して、頂点の色として渡す |
-| `cinema/fx.py` | 光の玉・煙・ビーム・爆発・破片・遠景の惑星（海・雲・大気の縁）・星空。どれも「時刻 → 見え方」だけで計算（何度描いても同じ） |
-| `cinema/shapes.py` | ブロックで作る船（ルナ艦隊の巡洋艦・旗艦アルテミス・黒鉄艦隊の巡洋艦と旗艦・ミサイル・遠くの張りぼて） |
-| `cinema/post.py` | 仕上げ（ブルーム・色・周辺減光・粒・閃光・色ずれ・フェード・黒帯・字幕）、ffmpeg への書き出し。ピントのぼかしは描くときに `alpedia_view`（`set_dof`）がかける |
-| `cinema/film.py` | 1 本のムービー（カットの並び・字幕・仕上げ）と、描く手順（動きのぶれは 1 コマに数枚重ねる） |
-| `cinema/sound.py` | 効果音と音楽を数式で作る（爆発・光線・警報・発射・和音・太鼓など。録音素材は使わない） |
-| `scenes/*.py` | 場面。`build`（物と役者を置く）、`shots`（カットとカメラ）、`lines`（字幕）、`grade`（色）、`audio`（音） |
-
-### 前の描き方（Panda3D）との違い
-
-場面のファイル（`scenes/*.py`）は変えていません。描く下まわりだけ Rust の画面に移しました。見え方の違いは次のとおりです。
-
-- **役者の陰影**：前は画素ごと、今は頂点ごとに計算します（ゲームの VRM の体と同じ）。明るい面と影の面の境目が少しやわらかくなります。
-  縁の光は頂点の色に足すので、テクスチャの色がかかります（暗い髪では弱め。`actor.py` の `RIM_GAIN` で強さを調整）。
-- **惑星の大気の縁の光**：これも頂点ごと（惑星の球の網は細かいので、見た目はほぼ同じ）。
-- **星**：前は 2 画素の点、今は 2 画素の四角（同じ大きさ）。
-- **立体映像の走査線・ピントのぼかし**：`alpedia_view` のシェーダーに同じ式で移しました（画素ごと）。
-- **ブロックの形・輪郭の線**：今のゲームの描き方になります。
-
-前に描いた `pilot_drama` と同じコマを同じ大きさで描いて比べると、肌・髪・服の色の差は 255 段階で 1〜3 でした。
-
-### 場面の書き方（例）
+| `render.py` | 入口。カットを何本かのプロセスに分けて描き、つなぐ |
+| `../dev/examples/movie_host.rs` | 描く係。ゲームの描画（wgpu）を窓なしで動かし、標準入出力で命令と画をやりとりする |
+| `cinema/host.py` | 描く係との通信 |
+| `cinema/show.py` | ムービー 1 本の書き方（`Movie`・`cut`・`card`・`photo`）、カメラ（`C`＝決めた所から、`near`＝役者のアップ）、決まりの検査 |
+| `cinema/stage.py` | 舞台の部品：箱・輪・階段などの形（`Geo`。陰影と床の影を頂点の色に焼きこむ）、ブロックの物（`Ship`）、板絵（`Picture`） |
+| `cinema/actor.py` | 役者：ポーズ・表情・口の動き・視線・首の傾き |
+| `cinema/look.py` | 仕上げ：文字カット・字幕・写真・絵画風（油絵・ペン画・水彩）・色・黒帯 |
+| `cinema/fx.py`・`shapes.py` | 煙・光・惑星・星／ブロックの軍艦 |
+| `cinema/mix.py`・`sound.py` | 効果音と環境音を数式で作り、カットに合わせて並べる |
+| `scenes/sets.py` | 全部の舞台 |
+| `scenes/cast.py` | 配役（名前・字幕の色・VRM）とポーズ |
+| `scenes/m01_prologue.py` 〜 | 各ムービー。1 行が 1 カット |
 
 ```python
-class FILM(Film):
-    name, duration = "my_scene", 8.0
-    lines = [(1.0, 3.0, "ミオ", "こちらルナ・ポート")]
-
-    def __init__(self):
-        super().__init__()
-        self.shots = [Shot(0, 4, self.cam_a), Shot(4, 8, self.cam_b)]
-
-    def build(self, st):
-        ship = st.ship(shapes.luna_cruiser().voxels(), size=1.0)
-        ship.motion = lambda t: (np.array([0, 0, 10.0 * t]), np.eye(3))     # 時刻 → (位置, 回転)
-        mio = Actor(st, sets.vrm(), "mio")
-        mio.place = lambda t: ((0, 0, 0), 180)                              # 足元と向き
-        mio.talk = [(1.0, 3.0)]
-
-    def cam_a(self, t, u):     # u はカットの中の 0〜1
-        return Cam(pos=(0, 1.5, -3), target=(0, 1.4, 0), fov=30, aperture=10)   # aperture でぼかす
+M = m = Movie("08_duel")
+sets.use(m, "hull", "cockpit")
+m.card("解体", 0.45)                                        # 文字カット
+m.cut("hull", C((-150, 3, -230), (10, 40, 60), 24), dur=2)  # 遠景
+m.cut("cockpit", near("towa", 0.3, yaw=-20, x=-0.16),       # アップ：顔の縦 0.3 m が画面いっぱい
+      dict(towa=dict(pose="helm", expr="glare")), ("towa", "トワ"))
 ```
+
+`travel/` は別の企画（旅番組）の道具です。

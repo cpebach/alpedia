@@ -6,7 +6,7 @@ use crate::client::addon::PlayCtx;
 use crate::client::panels::w::{dim, rgb, ub, ut, GREY, WHITE};
 use crate::client::ui::{Act, Builder, Cx, Screen};
 
-use super::client::Playing;
+use super::client::{wrap, Playing};
 use super::script::script;
 
 pub struct ChoicePanel {
@@ -28,9 +28,9 @@ impl Screen<PlayCtx> for ChoicePanel {
     fn build(&mut self, b: &mut Builder<'_>, _app: &mut PlayCtx) {
         let c = &script().choice;
         dim(b, 0.7);
-        b.panel(0.0, 0.0, 1.1, 0.42, rgb(0.06, 0.07, 0.1));
-        ut(b, &c.title, 0.0, 0.13, 1.05, (0.0, 0.0), WHITE);
-        ut(b, "どうする？", 0.0, 0.07, 0.75, (0.0, 0.0), GREY);
+        b.panel(0.0, 0.02, 1.1, 0.46, rgb(0.06, 0.07, 0.1));
+        ut(b, &wrap(&c.title, 26), 0.0, 0.16, 1.05, (0.0, 0.0), WHITE);
+        ut(b, "どうする？", 0.0, 0.065, 0.75, (0.0, 0.0), GREY);
         for (k, (key, label, _)) in c.options.iter().enumerate() {
             let col = if key == "shoot" { rgb(0.45, 0.22, 0.22) } else { rgb(0.22, 0.38, 0.55) };
             let key = key.clone();

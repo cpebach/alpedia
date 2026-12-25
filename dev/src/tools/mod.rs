@@ -4,6 +4,7 @@
 //!     alpedia-tools make-sounds            効果音 sauce/sounds/*.wav
 //!     alpedia-tools make-plant-textures    草・木の絵 sauce/textures/plants.png
 //!     alpedia-tools make-water-textures    滝の絵 sauce/textures/waterfall.png
+//!     alpedia-tools make-story-doc         ストーリーの台本の文書 docs/ストーリー台本.md
 //!     alpedia-tools package [--zip] [--test]  配布用のパッケージ packages/windows/Alpedia（package.rs）
 //! ```
 //!
@@ -14,6 +15,7 @@ pub mod package;
 pub mod pilimg;
 pub mod plant_textures;
 pub mod sounds;
+pub mod story_doc;
 pub mod water_textures;
 
 use std::path::PathBuf;
@@ -21,10 +23,11 @@ use std::path::PathBuf;
 /// 道具の名前・説明・入り口
 pub type ToolFn = fn(&[String]) -> Result<(), String>;
 
-pub const TOOLS: [(&str, &str, ToolFn); 4] = [
+pub const TOOLS: [(&str, &str, ToolFn); 5] = [
     ("make-sounds", "効果音（sauce/sounds/*.wav）を作る", sounds::run),
     ("make-plant-textures", "草・木の絵（sauce/textures/plants.png）を作る", plant_textures::run),
     ("make-water-textures", "滝の絵（sauce/textures/waterfall.png）を作る", water_textures::run),
+    ("make-story-doc", "ストーリーの台本の文書（docs/ストーリー台本.md）を作る", story_doc::run),
     ("package", "配布用の zip（packages/windows/dist）を作る。--zip・--test", package::run),
 ];
 

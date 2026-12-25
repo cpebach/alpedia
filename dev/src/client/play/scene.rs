@@ -1420,7 +1420,7 @@ impl PlayScene {
         self.addons = addons;
         sound::set_bgm(bgm);
         if !self.ui.is_empty() && self.play.world.net.is_none() && !self.play.is_client {
-            sound::stop_loops();
+            sound::fade_loops();
         } else {
             self.snd_t += dt;
             if self.snd_t >= 0.1 {

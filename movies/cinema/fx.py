@@ -388,23 +388,18 @@ STYLES = {
 
 
 class Planet:
-    """遠景の惑星（映画用の張りぼて）。ゲームの惑星の形（高さ）を使い、海・陸・氷・雲・大気の縁の光を付ける。
-    実際の大きさの scale 倍にして center に置く。光は場面の太陽の向き（作るときに焼き付け）。"""
+    """遠景の惑星（映画用の張りぼて）。雑音で作った大陸に、海・陸・氷・雲・大気の縁の光を付ける。
+    半径 radius × scale で center に置く。光は場面の太陽の向き（作るときに焼き付け）。"""
 
-    def __init__(self, stage, defn_id, center, scale=1.0, style="terra", spin=0.0, n=128, seed=3, tilt=None,
+    def __init__(self, stage, center, radius=1000.0, scale=1.0, style="terra", spin=0.0, n=128, seed=3, tilt=None,
                  atmo=1.0):
-        from main.planet import make_planet
         st = STYLES[style]
-        base = stage.reg.get("planets", defn_id)
-        pl = make_planet(base, [0, 0, 0], None)
         self.stage, self.center, self.scale, self.spin = stage, np.asarray(center, float), scale, spin
         self.tilt = np.eye(3) if tilt is None else tilt
         dirs, tris = _cube_sphere(n)
-        r = pl.surface_radius_exact(dirs)
-        h = r - pl.radius
-        # 大陸の形：ゲームの高さに大きなノイズを足す（遠くから見て海と陸がはっきり分かれるように）
         cont = wave_noise(dirs, seed, 5, 1.3, warp=0.35)
-        hh = (h - h.mean()) / (h.std() + 1e-9) * 0.35 + cont * 1.0
+        hh = cont + wave_noise(dirs, seed + 1, 4, 5.0) * 0.35
+        h = hh * radius * 0.012
         sea = np.quantile(hh, st["sea"]) if st["sea"] > 0 else -1e9
         col = np.zeros((len(dirs), 3))
         land = hh > sea
@@ -421,9 +416,9 @@ class Planet:
         if st["ice"]:
             ice = np.clip((np.abs(dirs[:, 1]) - 0.9 + 0.05 * cont) / 0.05, 0, 1)[:, None]
             col = col * (1 - ice) + np.array([0.92, 0.95, 1.0]) * ice
-        rr = pl.radius + np.where(land, np.maximum(h, 0) * 0.6, 0.0)
+        rr = radius + np.where(land, np.maximum(h, 0) * 0.6, 0.0)
         pos = dirs * rr[:, None]
-        self.radius = pl.radius
+        self.radius = radius
         self.mesh = self._mesh(pos, dirs, col, tris, "globe")
         self.clouds = None
         if st["clouds"] > 0:
@@ -431,7 +426,7 @@ class Planet:
             band = 0.15 * np.cos(dirs[:, 1] * 9.0)              # 緯度の帯（赤道付近と中緯度で多い）
             a = np.clip((cn + band - (1 - st["clouds"])) / 0.22, 0, 1) ** 1.3 * 0.9
             ccol = np.ones((len(dirs), 3)) * 0.97
-            self.clouds = self._mesh(dirs * pl.radius * 1.012, dirs, ccol, tris, "clouds", alpha=a)
+            self.clouds = self._mesh(dirs * radius * 1.012, dirs, ccol, tris, "clouds", alpha=a)
             self.clouds.np.setTransparency(True)
             self.clouds.np.setDepthWrite(False)
             self.clouds.np.setBin("fixed", 1)

@@ -1,6 +1,6 @@
 """効果音と音楽を数式で作る（録音した素材は使わない）。48kHz ステレオの wav に書き出す。
 
-場面の audio(path) が Mixer に音を置いていく：
+mix.py が Mixer に音を置いていく：
     mx = Mixer(秒数)
     mx.add(boom(2.0), 3.5, gain=0.8, pan=-0.3)
     mx.save(path)
@@ -12,7 +12,7 @@ from scipy import signal
 
 SR = 48000
 # 音楽（和音のパッド）を入れるか。ゲームでは BGM の MOD（mods/bgm）の曲を重ねて流すので、
-# ゲームに入れるムービーは MUSIC = False で作る（効果音と環境音だけ。remix_audio.py）
+# ゲームに入れるムービーの音（mix.py）では使わない
 MUSIC = True
 
 

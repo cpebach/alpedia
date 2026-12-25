@@ -210,6 +210,12 @@
 | X-83 | 2026-12-25 | 起動 | X-79 などを直した後も、`start.bat` で起動すると直っていなかった。`start.bat` は実行ファイルがあれば作り直さず、古いまま起動していた | 起動のたびに `cargo build --release` を通し、ソースが変わっていれば作り直す（変わっていなければ 1 秒ほど） | `start.bat` |
 | X-84 | 2026-12-25 | 配布 | 遊べるゲームが `dev` と `packages/windows/Alpedia` の 2 か所にあり、セーブ・設定が分かれ、片方が古いままになった。また、ビルド版に手元で足した VRM（リポジトリに無い 2 つ）が、配布用の zip にも入っていた | 遊ぶ場所を `dev` だけにした。zip の中身は、作るたびに `dev/target/package/` に作る。`sauce`・`mods` は git に登録した物だけを入れ、入れなかった物は名前を出す。`パッケージを作る.bat` はなくし、`配布用zipを作る.bat` だけにした | `src/tools/package.rs`, `packages/windows/*`, `docs/開発の進め方.md` |
 | X-85 | 2026-12-25 | 管理 | クローンしただけでは、公開している物と同じゲームを作れなかった（エンドロールのロゴがリポジトリに無い、Rust・Python の版が決まっていない、PC の設定によって改行が変わる） | ロゴをリポジトリに入れた。Rust は `rust-toolchain.toml`、Python は `.python-version` で版を決め、CI もそろえた。`.gitattributes` で改行の変換を止めた。手順を `packages/windows/README.md` の「同じ物を作る」に書いた | `.gitignore`, `.gitattributes`, `dev/rust-toolchain.toml`, `dev/.python-version`, `src/tools/package.rs`, `.github/workflows/ci.yml` |
+| X-86 | 2026-12-25 | 音 | ジェットパックの音が大きすぎ、急に鳴って急に止まった | 音量を 0.6 から 0.25 に下げ、鳴り始めは 0.35 秒、鳴り終わりは 0.6 秒でフェードする。画面を開いて止まるときも同じ | `src/client/sound.rs`, `src/client/play/scene.rs` |
+| X-87 | 2026-12-26 | ストーリー | 台本を新しい台本（改稿）に替えた | `dev/src/mods/story/script.json` の全セリフを改稿のとおりにし、プログラムの中に書いてあったセリフ（`addon.rs`・`soredemo_cast`）も新しい口調に合わせた。名付けのムービーは、章の始めではなくサクラと話したときに流す（会う前に名付けの場面が流れていた） | `dev/src/mods/story/script.json`, `addon.rs`, `dev/src/mods/soredemo_cast/mod.rs` |
+| X-88 | 2026-12-26 | ムービー | 全 11 本を新しい演出で作り直した（アップは 1 人ずつの速いカット割り・文字カット・写真風と絵画風のインサート・画面の比率の変化・巨大な幾何学の舞台と豆粒の人） | 前の場面は消えた Python 版の画面に頼っていて、もう描けなかった。描く係を Rust（`dev/examples/movie_host.rs`）で作り、`movies/` の道具を作り直した（使い方と演出の決まりは `movies/README.md`）。写真は数式の絵で、`movies/photos/` に置けば差し替わる。1 本 40〜55 秒、1280×720 | `movies/`, `dev/examples/movie_host.rs`, `dev/mods/story/movies/` |
+| X-89 | 2026-12-26 | ストーリー | 句読点の少ない長いセリフが、欄からはみ出したり変な所で折れたりする | 助詞の後ろや漢字・かなの変わり目で折り返し、欄の高さを行の数に合わせた。ムービーの間はセリフを待たせる。章の題は画面いっぱいの文字カットにした。章の記録・選ぶ画面も長い文に合わせた。見た目は `cargo run --example story_shot` で撮れる | `dev/src/mods/story/client.rs`, `panel.rs`, `choice.rs`, `dev/examples/story_shot.rs` |
+| X-90 | 2026-12-26 | 道具 | `alpedia-tools make-story-doc` が動かない（道具の一覧に入っていなかった） | 一覧に入れ、`docs/ストーリー台本.md` を作り直した | `dev/src/tools/mod.rs`, `story_doc.rs` |
+| X-91 | 2026-12-26 | テスト | `layered_towns` の `seed_3` がときどき落ちる | 同じ種を使う 2 つのテストが同じ一時フォルダを同時に消し合っていた。呼ぶたびに別のフォルダにした | `dev/tests/layered_towns.rs` |
 ## 更新の記録
 
 | 日付 | 内容 |
@@ -317,3 +323,5 @@
 | 2026-12-25 | `start.bat` が古い実行ファイルのまま起動するのを直した（X-83） |
 | 2026-12-25 | 遊ぶ場所を `dev` にまとめ、配布用の zip には git に登録した物だけを入れるようにした（X-84） |
 | 2026-12-25 | クローンした人が、公開している物と同じゲームを作れるようにした（X-85）。済んだ作業の物を片付けた（G-07） |
+| 2026-12-25 | ジェットパックの音を小さくし、フェードイン・フェードアウトするようにした（X-86） |
+| 2026-12-26 | ストーリーを新しい台本に替え（X-87）、ムービー 11 本を新しい演出で作り直した（X-88）。セリフの欄と章の題の見せ方を直した（X-89）。台本の文書を作る道具を直した（X-90）。`layered_towns` のテストがときどき落ちるのを直した（X-91） |

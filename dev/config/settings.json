@@ -44,7 +44,12 @@
     "story_menu": "j",
     "debug_hud": "f3",
     "touch": false,
+    "paint_menu": "b",
     "city_map": "k"
+  },
+  "paint": {
+    "color": "d92e26",
+    "recent": []
   },
   "physics": {
     "tick_rate": 60,
@@ -67,7 +72,7 @@
   },
   "audio": {
     "bgm": 90,
-    "sfx": 0
+    "sfx": 10
   },
   "multiplayer": {
     "name": "player1",

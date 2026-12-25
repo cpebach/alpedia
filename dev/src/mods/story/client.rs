@@ -21,25 +21,71 @@ use super::addon::{cell_world, StoryAddon};
 use super::script::{self as sc, script};
 use super::{sites, space};
 
-/// 日本語の文を n 文字くらいで折り返す（句読点の後ろで切りやすく）
+/// 行の切れ目のよさ（a と b の間で切るとき。大きいほどよい。None は切ってはいけない所）
+fn break_score(a: char, b: char) -> Option<f64> {
+    let hira = |c: char| ('ぁ'..='ん').contains(&c);
+    let kata = |c: char| ('ァ'..='ヶ').contains(&c) || c == 'ー';
+    let kanji = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);
+    if "、。，．！？」』）】…ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヶ々 　".contains(b) || "「『（【".contains(a) || (a.is_ascii_graphic() && b.is_ascii_graphic()) {
+        return None;
+    }
+    Some(if "。！？」』）".contains(a) {
+        8.0
+    } else if a == ' ' && hira(b) {
+        -1.0 // 「WASD で」の助詞を前の語から離さない
+    } else if a == '、' || a == ' ' || "「『（".contains(b) {
+        5.0
+    } else if (kata(a) && kata(b)) || (kanji(a) && kanji(b)) {
+        -6.0
+    } else if hira(a) && !hira(b) {
+        if "はがをにでともへてばのなよねやらけ".contains(a) { 4.0 } else { 2.0 }
+    } else if hira(a) && hira(b) {
+        if "をはがて".contains(a) { 0.0 } else { -2.5 }
+    } else {
+        -4.0
+    })
+}
+
+/// 日本語の文を 1 行 n 文字までに折り返す。句読点の少ない文でも、助詞の後ろや漢字・かなの変わり目を選んで切る
 pub fn wrap(text: &str, n: usize) -> String {
     let mut out: Vec<String> = vec![];
     for para in text.split('\n') {
-        let mut line = String::new();
-        let mut len = 0;
-        for ch in para.chars() {
-            line.push(ch);
-            len += 1;
-            if (len >= n && "、。！？」）".contains(ch)) || len >= n + 6 {
-                out.push(std::mem::take(&mut line));
-                len = 0;
-            }
+        let mut c: Vec<char> = para.chars().collect();
+        while c.len() > n {
+            let at = (n.saturating_sub(9).max(1)..=n)
+                .filter_map(|i| break_score(c[i - 1], c[i]).map(|s| (i, s - (n - i) as f64 * 0.7)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map_or(n, |x| x.0);
+            let rest = c.split_off(at);
+            out.push(c.iter().collect::<String>().trim_end().to_string());
+            c = rest;
         }
-        if !line.is_empty() || out.is_empty() {
-            out.push(line);
-        }
+        out.push(c.into_iter().collect());
     }
     out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrap_breaks_at_natural_places() {
+        let s = script();
+        let all = s.chapters.iter().flat_map(|c| c.intro.iter().chain(&c.outro).chain(c.hints.values()).chain(c.events.values()));
+        for (_, t) in all {
+            let w = wrap(t, SAY_WRAP);
+            assert_eq!(w.replace(['\n', ' '], ""), t.replace(' ', ""));
+            let ls: Vec<&str> = w.split('\n').collect();
+            assert!(ls.len() <= 6, "{w}");
+            for (k, l) in ls.into_iter().enumerate() {
+                assert!(l.chars().count() <= SAY_WRAP);
+                assert!(k == 0 || !l.starts_with(|c| "、。！？」ーっょゃゅ".contains(c)), "{w}");
+            }
+        }
+        let w = wrap("手足は WASD で動くよ", 7);
+        assert_eq!(w, "手足は\nWASD で\n動くよ");
+    }
 }
 
 /// 景色の触れる物：(目印の名前, 視線の先の説明, 近くのボタン)
@@ -52,6 +98,13 @@ const PRIMARY: [(&str, &str); 5] = [("beacon", "computer"), ("console", "seat"),
 /// 目標 → 目印を付ける機器 (役, 機器の種類)
 const MARK_DEVICE: [(&str, (&str, &str)); 7] = [("beacon", ("beacon", "computer")), ("door", ("crane", "computer")), ("trips", ("crane", "computer")),
     ("rod", ("task", "computer")), ("console", ("console", "seat")), ("ride", ("bike", "seat")), ("seat", ("ship", "seat"))];
+
+/// セリフの欄：1 行の文字数・1 行の高さ・欄の下の端
+const SAY_WRAP: usize = 40;
+const SAY_LINE: f64 = 0.0256;
+const SAY_Y0: f64 = -0.2925;
+/// 章の始めの文字カット（画面いっぱいの 1 枚）を出す秒数
+const CARD_T: f64 = 1.1;
 
 /// ムービー・エンドロールを流しているか（画面が閉じたら None に戻す）
 pub type Playing = Rc<RefCell<Option<String>>>;
@@ -68,6 +121,9 @@ pub struct StoryClient {
     say_name: Option<OvId>,
     say_text: Option<OvId>,
     say_on: bool,
+    say_h: f64,
+    card: Vec<OvId>,
+    card_on: bool,
     /// いま出しているセリフ（番号, 話す人, 文）と出した時刻
     line: Option<(i64, String, String)>,
     line_t: Instant,
@@ -84,7 +140,7 @@ pub struct StoryClient {
 
 pub fn client_addon(cx: &mut ClientCx<'_>) -> Result<Box<dyn ClientAddon>, String> {
     let mut s = StoryClient { active: false, views: vec![], goal_bg: None, goal_title: None, goal_text: None, goal_txt: String::new(), goal_t: 1.0,
-                              say: vec![], say_name: None, say_text: None, say_on: true, line: None, line_t: Instant::now(), marker: vec![],
+                              say: vec![], say_name: None, say_text: None, say_on: true, say_h: 0.0, card: vec![], card_on: true, line: None, line_t: Instant::now(), marker: vec![],
                               marker_text: None, marker_on: true, ghost: None, ghost_n: -1, t0: Instant::now(), movie: Rc::new(RefCell::new(None)),
                               credits: Rc::new(RefCell::new(None)), choice: Rc::new(RefCell::new(None)) };
     let scenes = cx.play.world.addon_ref::<StoryAddon>("story").filter(|a| a.active).map(|a| a.scenes.clone());
@@ -124,15 +180,19 @@ impl StoryClient {
         self.goal_title = Some(hud.label(gfx, "", x0 + 0.012, y0 - 0.012, Txt::scale(0.78).origin(-0.5, 0.5).color(rgb(0.5, 0.95, 1.0))));
         self.goal_text = Some(hud.label(gfx, "", x0 + 0.012, y0 - 0.045, Txt::scale(0.68).origin(-0.5, 0.5)));
         // 無線のセリフ（画面の下の真ん中）
-        let y = -0.235;
-        self.say.push(hud.panel(gfx, [-0.5, y - 0.0575, 0.5, y + 0.0575], [0.02, 0.04, 0.08, 0.78]));
-        self.say.push(hud.panel(gfx, [-0.5, y - 0.05, -0.494, y + 0.05], rgb(0.3, 0.9, 1.0)));
-        let n = hud.label(gfx, "", -0.48, y + 0.045, Txt::scale(0.72).origin(-0.5, 0.5).color(rgb(0.45, 0.95, 1.0)));
-        let t = hud.label(gfx, "", -0.48, y + 0.012, Txt::scale(0.78).origin(-0.5, 0.5));
+        self.say.push(hud.panel(gfx, [-0.5, SAY_Y0, 0.5, SAY_Y0 + 0.1], [0.02, 0.04, 0.08, 0.82]));
+        self.say.push(hud.panel(gfx, [-0.5, SAY_Y0, -0.494, SAY_Y0 + 0.1], rgb(0.3, 0.9, 1.0)));
+        let n = hud.label(gfx, "", -0.48, -0.011, Txt::scale(0.72).origin(-0.5, 0.5).color(rgb(0.45, 0.95, 1.0)));
+        let t = hud.label(gfx, "", -0.48, -0.043, Txt::scale(0.78).origin(-0.5, 0.5));
         self.say.push(n);
         self.say.push(t);
         self.say_name = Some(n);
         self.say_text = Some(t);
+        // 章の始めの文字カット：背景の色だけに大きな文字（黒と赤を章ごとに交代）
+        self.card.push(hud.panel(gfx, [-hw - 0.1, -0.6, hw + 0.1, 0.6], rgb(0.0, 0.0, 0.0)));
+        self.card.push(hud.label(gfx, "", 0.0, 0.03, Txt::scale(6.0).origin(0.0, 0.0)));
+        self.card.push(hud.label(gfx, "", 0.0, -0.2, Txt::scale(1.1).origin(0.0, 0.0)));
+        self.show_card(gfx, hud, false);
         // 目標の目印（ひし形）
         let d = |r: f64| vec![[0.0, r], [r, 0.0], [0.0, -r], [-r, 0.0], [0.0, r], [r, 0.0]];
         let dia = |r: f64| -> Vec<[f64; 2]> {
@@ -152,6 +212,15 @@ impl StoryClient {
         if self.say_on != on {
             self.say_on = on;
             for id in &self.say {
+                hud.show(gfx, *id, on);
+            }
+        }
+    }
+
+    fn show_card(&mut self, gfx: &mut Gfx, hud: &mut Overlay, on: bool) {
+        if self.card_on != on {
+            self.card_on = on;
+            for id in &self.card {
                 hud.show(gfx, *id, on);
             }
         }
@@ -270,6 +339,12 @@ impl StoryClient {
     }
 
     fn update_say(&mut self, cx: &mut ClientCx<'_>) {
+        // ムービーの間は次のセリフへ進まない（終わってから出す）
+        if self.movie.borrow().is_some() {
+            self.show_say(cx.gfx, cx.hud, false);
+            self.show_card(cx.gfx, cx.hud, false);
+            return;
+        }
         let last = {
             let w = &cx.play.world;
             let Some(a) = w.addon_ref::<StoryAddon>("story") else { return };
@@ -287,6 +362,24 @@ impl StoryClient {
         }
         let Some((_, who, text)) = self.line.clone() else { return };
         let age = self.line_t.elapsed().as_secs_f64();
+        // 章の題名は、画面いっぱいの文字カットで
+        if let Some(title) = text.strip_prefix("―― ").and_then(|t| t.strip_suffix(" ――")).filter(|_| who == sc::SYS) {
+            self.show_say(cx.gfx, cx.hud, false);
+            let on = age < CARD_T && !cx.play.camera_mode;
+            if on && !self.card_on {
+                let (num, name) = title.split_once('　').unwrap_or(("", title));
+                let k = script().chapters.iter().position(|c| c.title == title).unwrap_or(0);
+                let (bg, fg) = if k % 2 == 0 { (rgb(0.01, 0.01, 0.015), rgb(0.95, 0.94, 0.9)) } else { (rgb(0.72, 0.03, 0.05), rgb(0.02, 0.02, 0.02)) };
+                cx.hud.set_text(cx.gfx, self.card[1], name);
+                cx.hud.set_text(cx.gfx, self.card[2], num);
+                cx.hud.set_color(cx.gfx, self.card[0], bg);
+                cx.hud.set_color(cx.gfx, self.card[1], fg);
+                cx.hud.set_color(cx.gfx, self.card[2], fg);
+            }
+            self.show_card(cx.gfx, cx.hud, on);
+            return;
+        }
+        self.show_card(cx.gfx, cx.hud, false);
         let show_for = 3.5 + text.chars().count() as f64 * 0.09;
         if age > show_for {
             self.show_say(cx.gfx, cx.hud, false);
@@ -294,11 +387,21 @@ impl StoryClient {
         }
         self.show_say(cx.gfx, cx.hud, true);
         let k = (age * 40.0) as usize + 1; // 1 文字ずつ出す
-        let shown: String = text.chars().take(k).collect();
+        let full = wrap(&text, SAY_WRAP);
+        let shown: String = full.chars().take(k).collect();
+        // 欄の高さは文の行数に合わせる（下の端はそのままで、上へ伸びる）
+        let h = 0.058 + (full.matches('\n').count() + 1) as f64 * SAY_LINE;
+        if h != self.say_h {
+            self.say_h = h;
+            cx.hud.set_rect(cx.gfx, self.say[0], [-0.5, SAY_Y0, 0.5, SAY_Y0 + h]);
+            cx.hud.set_rect(cx.gfx, self.say[1], [-0.5, SAY_Y0, -0.494, SAY_Y0 + h]);
+            cx.hud.set_pos(cx.gfx, self.say[2], 0.0, SAY_Y0 + h);
+            cx.hud.set_pos(cx.gfx, self.say[3], 0.0, SAY_Y0 + h);
+        }
         let name = if sc::is_radio(&who) { format!("【無線】{who}") } else { who };
         if let (Some(nm), Some(tx)) = (self.say_name, self.say_text) {
             cx.hud.set_text(cx.gfx, nm, &name);
-            cx.hud.set_text(cx.gfx, tx, &wrap(&shown, 34));
+            cx.hud.set_text(cx.gfx, tx, &shown);
         }
     }
 

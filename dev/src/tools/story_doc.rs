@@ -54,8 +54,8 @@ pub fn render() -> String {
     let mut out: Vec<String> = [
         "# シナリオ台本：ストーリー vol.1", "",
         "シナリオモード（MOD「story」）の物語と、章ごとの目標・判定・セリフ・ムービーの一覧。",
-        "ゲームの中身は `dev/mods/story`（台本は `code/script.py`、判定は `code/addon.py`）にあり、この文書は",
-        "`python tools/make_story_doc.py` で script.py から作っている。**移植・更新のときは `dev/tests/test_story.py` と見比べる。**",
+        "ゲームの中身は `dev/mods/story`（ムービーと曲）と `dev/src/mods/story`（台本は `script.json`、判定は `addon.rs`）にあり、この文書は",
+        "`alpedia-tools make-story-doc` で script.json から作っている。台本を直したら作り直し、`dev/tests/story_play.rs` で最後まで進めるか確かめる。",
         "", "## 始め方", "",
         "メニューの「ストーリー」で始める（「詳しく設定して作る…」→「MOD を選ぶ…」で「シナリオモード（ストーリー vol.1）」を入れて作ってもよい。必要な MOD は一緒に入る）。初めて起動したときは `scenario` ができる。",
         "", "## あらすじ", "",
@@ -133,7 +133,7 @@ pub fn render() -> String {
 pub fn run(args: &[String]) -> Result<(), String> {
     let dir = match super::out_dir(args)? {
         Some(d) => d,
-        None => crate::util::paths::ROOT.parent().map(|p| p.join("docs")).ok_or("docs のフォルダがわかりません")?,
+        None => crate::util::paths::root().parent().map(|p| p.join("docs")).ok_or("docs のフォルダがわかりません")?,
     };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let p = dir.join("ストーリー台本.md");

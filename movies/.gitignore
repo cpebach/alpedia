@@ -2,4 +2,8 @@ output/stills/
 output/preview_*
 output/*.wav
 output/*_video.mp4
+output/parts/
+output/[01][0-9]_*.mp4
 __pycache__/
+travel/work/
+output/travel_*.mp4

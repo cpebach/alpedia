@@ -20,6 +20,41 @@ use crate::view::Audio;
 /// 曲を替えるときのフェード（秒）
 pub const FADE: f64 = 1.6;
 
+/// ジェットパックの音の大きさ（0〜1）
+pub const JET_VOLUME: f64 = 0.25;
+
+/// 繰り返す効果音のフェード（鳴り始め・鳴り終わりの秒）。書いていない音はすぐに鳴る・止まる
+fn loop_fade(name: &str) -> (f64, f64) {
+    match name {
+        "jetpack_loop" => (0.35, 0.6),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// 繰り返す効果音 1 つ
+#[derive(Default)]
+struct Loop {
+    /// 音の番号（ファイルが無ければ None）
+    id: Option<usize>,
+    /// 鳴らしたいか
+    on: bool,
+    /// 鳴らすときの大きさ
+    vol: f64,
+    /// フェードの進み具合（0〜1）
+    level: f64,
+}
+
+impl Loop {
+    /// フェードを dt 秒進めて、今の大きさを返す
+    fn step(&mut self, (fin, fout): (f64, f64), dt: f64) -> f64 {
+        let (goal, sec) = if self.on { (1.0, fin) } else { (0.0, fout) };
+        let d = if sec > 0.0 { dt / sec } else { 1.0 };
+        self.level = if goal > self.level { (self.level + d).min(goal) } else { (self.level - d).max(goal) };
+        // 2 乗：小さい所をゆっくり変えると、耳にはなめらかに聞こえる
+        self.vol * self.level * self.level
+    }
+}
+
 /// 曲 1 つ：ファイル・音量の倍率・題名
 #[derive(Clone, Debug)]
 pub struct Track {
@@ -44,7 +79,7 @@ pub struct SoundSystem {
     /// 効果音の名前 → 音（重ねて鳴らせるように 3 つ）
     cache: HashMap<String, Vec<usize>>,
     /// 繰り返す効果音の名前 → 音
-    loops: HashMap<String, Option<usize>>,
+    loops: HashMap<String, Loop>,
     music: Option<Playing>,
     fading: Vec<Playing>,
     want: Option<(String, f64)>,
@@ -148,38 +183,55 @@ impl SoundSystem {
         self.au.play(pick, 0.0);
     }
 
-    /// 繰り返す効果音の大きさ（0 で止める）。毎フレーム呼ぶ
+    /// 繰り返す効果音の大きさ（0 で止める）。実際に鳴らす・止めるのは [`Self::update`]（フェードがあるため）
     pub fn loop_sound(&mut self, name: &str, volume: f64) {
-        let cur = self.loops.get(name).copied();
-        if volume <= 0.01 {
-            if let Some(Some(id)) = cur {
-                if self.au.playing(id) {
-                    self.au.stop(id);
-                }
+        let on = volume > 0.01;
+        if !self.loops.contains_key(name) {
+            if !on {
+                return;
             }
-            return;
-        }
-        let id = match cur {
-            Some(Some(id)) => id,
-            Some(None) => return,
-            None => {
-                let id = self.load(name);
-                self.loops.insert(name.to_string(), id);
-                let Some(id) = id else { return };
+            let id = self.load(name);
+            if let Some(id) = id {
                 self.au.set_loop(id, true);
-                id
             }
-        };
-        self.set_vol(id, volume.clamp(0.0, 1.0), false);
-        if !self.au.playing(id) {
-            self.au.play(id, 0.0);
+            self.loops.insert(name.to_string(), Loop { id, ..Default::default() });
+        }
+        if let Some(l) = self.loops.get_mut(name) {
+            l.on = on;
+            if on {
+                l.vol = volume.min(1.0);
+            }
         }
     }
 
-    /// 繰り返す効果音を全部止める
+    /// 繰り返す効果音を全部、フェードして止める（画面を開いたときなど）
+    pub fn fade_loops(&mut self) {
+        for l in self.loops.values_mut() {
+            l.on = false;
+        }
+    }
+
+    /// 繰り返す効果音を全部すぐに止める
     pub fn stop_loops(&mut self) {
-        for id in self.loops.values().flatten() {
-            self.au.stop(*id);
+        for l in self.loops.values_mut() {
+            (l.on, l.level) = (false, 0.0);
+            if let Some(id) = l.id {
+                self.au.stop(id);
+            }
+        }
+    }
+
+    fn update_loops(&mut self, dt: f64) {
+        let now: Vec<(usize, f64)> = self.loops.iter_mut().filter_map(|(n, l)| Some((l.id?, l.step(loop_fade(n), dt)))).collect();
+        for (id, v) in now {
+            if v > 0.0 {
+                self.set_vol(id, v, false);
+                if !self.au.playing(id) {
+                    self.au.play(id, 0.0);
+                }
+            } else if self.au.playing(id) {
+                self.au.stop(id);
+            }
         }
     }
 
@@ -252,8 +304,9 @@ impl SoundSystem {
         self.vols.remove(&p.id);
     }
 
-    /// 毎フレーム（曲の切り替えとフェード）
+    /// 毎フレーム（曲の切り替え、曲と繰り返す効果音のフェード）
     pub fn update(&mut self, dt: f64) {
+        self.update_loops(dt);
         let key = self.override_.clone().or_else(|| self.want.clone());
         let ck = self.music.as_ref().map(|m| m.key.clone());
         if ck != key {
@@ -317,7 +370,11 @@ pub fn set_override(want: Option<(String, f64)>) {
 pub fn loop_sound(name: &str, volume: f64) {
     with(|s| s.loop_sound(name, volume));
 }
-/// 繰り返す効果音を全部止める
+/// 繰り返す効果音を全部、フェードして止める
+pub fn fade_loops() {
+    with(|s| s.fade_loops());
+}
+/// 繰り返す効果音を全部すぐに止める
 pub fn stop_loops() {
     with(|s| s.stop_loops());
 }
@@ -364,7 +421,7 @@ pub fn sound_sources<'a>(eye: [f64; 3], devices: impl IntoIterator<Item = Emitte
     }
     if let Some(t) = jet_thrust {
         if (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt() > 0.05 {
-            jet = 0.6;
+            jet = JET_VOLUME;
         }
     }
     let mut out = IndexMap::new();
@@ -378,6 +435,28 @@ pub fn sound_sources<'a>(eye: [f64; 3], devices: impl IntoIterator<Item = Emitte
 mod tests {
     use super::*;
     use serde_json::json;
+    /// ジェットパックの音は少しずつ大きく・小さくなる。ほかの繰り返す音はすぐに変わる
+    #[test]
+    fn jetpack_fades() {
+        let fade = loop_fade("jetpack_loop");
+        let mut l = Loop { on: true, vol: JET_VOLUME, ..Default::default() };
+        let mut last = 0.0;
+        for _ in 0..60 {
+            let v = l.step(fade, 1.0 / 60.0);
+            assert!(v >= last && v - last < JET_VOLUME * 0.12, "急に大きくなった：{last} → {v}");
+            last = v;
+        }
+        assert!((last - JET_VOLUME).abs() < 1e-9);
+        l.on = false;
+        for _ in 0..60 {
+            let v = l.step(fade, 1.0 / 60.0);
+            assert!(v <= last && last - v < JET_VOLUME * 0.12, "急に小さくなった：{last} → {v}");
+            last = v;
+        }
+        assert_eq!(last, 0.0);
+        let mut t = Loop { on: true, vol: 0.5, ..Default::default() };
+        assert_eq!(t.step(loop_fade("thruster_loop"), 1.0 / 60.0), 0.5);
+    }
     #[test]
     fn volumes_and_sources() {
         assert!((volume_of(&json!({"audio": {"bgm": 50}}), "bgm", 60.0) - 0.5).abs() < 1e-9);

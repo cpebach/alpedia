@@ -84,8 +84,15 @@ impl Screen<PlayCtx> for StoryPanel {
         let t = w.time;
         let lines: Vec<String> = st["log"].as_array().map(|l| {
             let shown: Vec<_> = l.iter().filter(|x| x[3].as_f64().unwrap_or(0.0) <= t).collect();
-            let k = shown.len().saturating_sub(12);
-            shown[k..].iter().map(|x| wrap(&format!("{}：{}", x[1].as_str().unwrap_or(""), x[2].as_str().unwrap_or("")), 24)).collect()
+            // 新しい方から、欄に入る 36 行ぶん
+            let mut left = 36;
+            let mut v: Vec<String> = shown.iter().rev().map(|x| wrap(&format!("{}：{}", x[1].as_str().unwrap_or(""), x[2].as_str().unwrap_or("")), 27))
+                .take_while(|s| {
+                    left -= s.matches('\n').count() as i64 + 1;
+                    left >= 0
+                }).collect();
+            v.reverse();
+            v
         }).unwrap_or_default();
         let body = if lines.is_empty() { "（まだありません）".to_string() } else { lines.join("\n") };
         ut(b, &body, 0.33, 0.30, 0.55, (-0.5, 0.5), rgb(1.0, 1.0, 1.0));

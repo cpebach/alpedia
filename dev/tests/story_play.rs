@@ -296,10 +296,11 @@ fn playthrough_on_terra() {
     use_(&mut w, "beacon", "computer", None);
     run(&mut w, 0.4);
     assert_eq!(ch(&w), "valley");
-    assert!(movies(&w).contains(&"02_naming".to_string()));
     // 第1章：サクラと話す（トワと名付けられる）・掘る・落石に通り道をあける・段差を越える
     assert!(npcs(&w).contains(&"sakura".to_string()));
+    assert!(!movies(&w).contains(&"02_naming".to_string()));
     assert!(cast_talk(&mut w, "sakura").contains("トワ"));
+    assert!(movies(&w).contains(&"02_naming".to_string())); // 名付けのムービーは、話しかけたとき
     let (p, up) = ground(&w, 0.0, 12.0, 0.0);
     let tr = terra(&w);
     for _ in 0..3 {
