@@ -413,9 +413,10 @@ pub fn item_image(reg: &Registry, kind: &str, id: &str, size: usize) -> Rc<Canva
     let d = def(reg, kind, id).unwrap_or(&empty);
     let tex = texture_array(d.s("texture", ""));
     let img = if kind == "material" {
-        let alpha = if id == "glass" || id == "water" { 0.72 } else { 1.0 };
-        let shiny = if ["steel", "aluminum", "glass", "titanium"].contains(&id) { 0.5 } else { 0.18 };
-        sphere(size, rgb_of(d.get("color"), [0.7, 0.7, 0.7]), tex.as_ref(), alpha, shiny)
+        let base = crate::core::paint::base(id);
+        let alpha = if base == "glass" || base == "water" { 0.72 } else { 1.0 };
+        let shiny = if ["steel", "aluminum", "glass", "titanium"].contains(&base) { 0.5 } else { 0.18 };
+        sphere(size, crate::core::paint::color(id).unwrap_or_else(|| rgb_of(d.get("color"), [0.7, 0.7, 0.7])), tex.as_ref(), alpha, shiny)
     } else {
         let mut img = sphere(size, rgb_of(d.get("color"), [0.6, 0.6, 0.6]), tex.as_ref(), 1.0, 0.3);
         let k = match d.s("mark", "") {
@@ -589,6 +590,11 @@ pub fn ui_image(name: &str, size: usize, font: Option<&fontdue::Font>) -> Canvas
             for (a, b) in [((0.0, 0.3), (0.0, 0.2)), ((0.0, -0.2), (0.0, -0.3)), ((-0.3, 0.0), (-0.2, 0.0)), ((0.2, 0.0), (0.3, 0.0))] {
                 line(&mut dr, &[a, b], w);
             }
+        }
+        "paint" => {
+            // はけ
+            line(&mut dr, &[(0.24, 0.26), (0.06, 0.04)], w + 3);
+            dr.polygon(&[(0.1, 0.02), (0.02, 0.1), (-0.2, 0.0), (-0.24, -0.24), (0.0, -0.18)], [255, 170, 60, 255]);
         }
         "interact" => {
             dr.ellipse((-0.2, 0.2), (0.2, -0.2), None, Some(fg), w);

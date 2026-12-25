@@ -14,6 +14,7 @@
 //! | F8（読み込み） | [`import_panel`]`(play)` |
 //! | F1（操作とキー設定） | [`keys_panel_play`]`(extra_help)`、メニューからは [`keys_panel_menu`]`()` |
 //! | C（カメラモード） | [`camera_mode`]`(play, emotes)` |
+//! | B（塗る色） | [`paint_panel`]`(play, aimed)` |
 //! | K（マップ） | [`map_screen`]`(play, select, openable)` |
 //!
 //! # 遊ぶ画面への頼みごと
@@ -34,6 +35,7 @@ pub mod import;
 pub mod inventory;
 pub mod keys;
 pub mod map;
+pub mod paint;
 pub mod script;
 pub mod seat;
 pub mod w;
@@ -165,6 +167,11 @@ pub fn keys_panel_menu() -> Box<dyn Screen<crate::client::menu::MenuCtx>> {
 /// カメラモード（C）。emotes：MOD のモーションの (id, 名前)。開く前に遊ぶ画面が `play.camera_mode = true` にする
 pub fn camera_mode(play: &mut PlayCtx, emotes: Vec<(String, String)>) -> Box<dyn Screen<PlayCtx>> {
     Box::new(camera::CameraMode::new(play, emotes))
+}
+
+/// 塗る色（B）。aimed：見ているブロックの色（"rrggbb"）
+pub fn paint_panel(play: &mut PlayCtx, aimed: Option<String>) -> Box<dyn Screen<PlayCtx>> {
+    Box::new(paint::PaintPanel::new(play, aimed))
 }
 
 /// マップ（K）。select：最初に選ぶ場所。openable：MOD の「くわしい画面」がある場所の id（遊ぶ画面が map_can_open で調べる）

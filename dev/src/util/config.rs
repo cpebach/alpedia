@@ -27,8 +27,10 @@ pub fn defaults() -> Val {
             "save": "f5", "export": "f9", "import": "f8", "toggle_help": "f1", "inventory": "i", "city_marker": "m", "map": "k",
             "third_person": "v", "camera_mode": "c", "story_menu": "j", "debug_hud": "f3",
             // タッチ操作：画面左下の仮想ジョイスティックで移動・画面をなぞって視点
-            "touch": false
+            "touch": false, "paint_menu": "b"
         },
+        // ホイールクリックで塗る色（"rrggbb"。空なら塗装をはがす）と、最近の色
+        "paint": {"color": "d92e26", "recent": []},
         "physics": {"tick_rate": 60, "substeps": 3, "iterations": 2,
                     "rigid_enabled": true, "rails_enabled": true, "rails_distance": 400.0,
                     // 機能処理の距離（m）：どのプレイヤーからもこれより遠い構築物は、機器・プログラム・物理を止める。0 = 全部処理する

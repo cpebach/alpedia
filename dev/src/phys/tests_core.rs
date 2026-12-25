@@ -316,7 +316,10 @@ fn air_thins_with_height_and_is_absent_without_atmosphere() {
     let pl = planet(600.0, 9.81 * 600.0 * 600.0, 1.225);
     let at = |h: f64| pl.air_density([0.0, 600.0 + h, 0.0]);
     assert!((at(0.0) - 1.225).abs() < EPS);
-    assert!((at(pl.air_h) - 1.225 / std::f64::consts::E).abs() < 1e-9);
+    // 低い所は 1/e の高さごとの式どおり、その上は早く薄くなり、上の端（AIR_TOP）で 0（X-75）
+    assert!((at(pl.air_h * 0.4) - 1.225 * (-0.4f64).exp()).abs() < 1e-9);
+    assert!(at(pl.air_h) < 1.225 / std::f64::consts::E && at(pl.air_h) > 0.1);
+    assert!(at(pl.air_h * body::AIR_TOP * 0.99) > 0.0 && at(pl.air_h * body::AIR_TOP) == 0.0);
     assert!(at(100.0) > at(200.0));
     assert_eq!(planet(160.0, 1.0, 0.0).air_density([0.0, 160.0, 0.0]), 0.0);
 }

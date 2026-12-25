@@ -209,7 +209,7 @@ fn ignition_needs_power() {
 
 fn plant(open_tank: f64, open_thr: f64) -> Construct {
     mk(vec![
-        ([0, 0, 0], "steel", dev("refiner", 2, json!({"store": {"water": 200.0}}))),
+        ([0, 0, 0], "steel", dev("refiner", 2, json!({"recipe": 8, "store": {"water": 200.0}}))),
         ([-1, 0, 0], "steel", dev("valve", 2, json!({"open": open_tank}))),
         ([-2, 0, 0], "steel", dev("tank", 2, json!({}))),
         ([1, 0, 0], "steel", dev("valve", 2, json!({"open": open_thr}))),

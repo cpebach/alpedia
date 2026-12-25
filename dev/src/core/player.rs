@@ -229,7 +229,7 @@ impl Player {
                 let p = &world.planets[pi];
                 let kpa = p.defn.get("atmosphere_pressure").and_then(as_f64).unwrap_or(101.3);
                 let alt = (v3::dist(pos, p.center) - p.radius).max(0.0);
-                let rho = 1.225 * (kpa / 101.3).max(0.0) * (-alt / (p.radius * 0.25).max(30.0)).exp();
+                let rho = 1.225 * (kpa / 101.3).max(0.0) * crate::phys::body::air_frac(alt, (p.radius * 0.25).max(30.0));
                 let f = (0.5 * rho * 0.7 * v3::norm(vel) / mass * dt).min(0.9);
                 vel = v3::scl(vel, 1.0 - f);
             }

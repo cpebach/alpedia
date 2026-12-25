@@ -5,6 +5,7 @@
 //! - 区画は 5 m。地下の通りを引き（Stack::lay）、残りは通りに面した店
 //! - 階段は 5 m 角の塔の中のらせん階段（1 段 0.5 m・1 m 進む）。地下の通りの側から入り、歩道の側へ出る
 
+use crate::core::paint::mats;
 use crate::core::buildkit::{anchored, Kit, LightOpt, Vox};
 use crate::core::planet::Planet;
 use crate::land::region::decks::{Deck, Stack, Use};
@@ -284,7 +285,7 @@ fn lamp(color: V3, name: &str) -> LightOpt {
 
 /// 5×5 区画の (ボクセル, 原点（惑星ローカル）, 回転（行が軸）)。セルは 1 m。床の板はセル y = 0（上の面が床）
 pub fn hall(m: &Mall, k: (usize, usize), r: f64) -> (Vec<Vox>, V3, M3) {
-    const SIGNS: [&str; 5] = ["hull_red", "hull_blue", "hull_yellow", "hull_green", "hull_white"];
+    const SIGNS: [&str; 5] = [mats::ALU_RED, mats::ALU_BLUE, mats::ALU_YELLOW, mats::ALU_GREEN, mats::ALU_WHITE];
     let e = LOT as i64 - 1;
     let mut kit = Kit::new();
     let mut rng = Rng::new(m.seed + (k.0 * 100 + k.1) as i64);
@@ -297,7 +298,7 @@ pub fn hall(m: &Mall, k: (usize, usize), r: f64) -> (Vec<Vox>, V3, M3) {
         let mut fill = |a: [i64; 3], b: [i64; 3], mat: &str| {
             kit.fill((x0 + a[0]) as f64, a[1] as f64, (z0 + a[2]) as f64, (x0 + b[0]) as f64, b[1] as f64, (z0 + b[2]) as f64, mat);
         };
-        fill([0, 0, 0], [e, 0, e], if u == Use::House { "wood" } else { "hull_cream" });
+        fill([0, 0, 0], [e, 0, e], if u == Use::House { "wood" } else { mats::ALU_CREAM });
         fill([0, 4, 0], [e, 4, e], "concrete");
         // 側 d の、端から t の列
         let edge = |d: usize, t: i64| match d { 0 => [e, t], 1 => [t, e], 2 => [0, t], _ => [t, 0] };
@@ -308,7 +309,7 @@ pub fn hall(m: &Mall, k: (usize, usize), r: f64) -> (Vec<Vox>, V3, M3) {
                 continue;
             }
             let (a, b) = (edge(d, 0), edge(d, e));
-            fill([a[0], 1, a[1]], [b[0], 3, b[1]], if u == Use::Street { "hull_white" } else { "concrete" });
+            fill([a[0], 1, a[1]], [b[0], 3, b[1]], if u == Use::Street { mats::ALU_WHITE } else { "concrete" });
         }
         if u == Use::House {
             // 店先：ガラスと入口・色の看板。奥に棚と台
@@ -327,7 +328,7 @@ pub fn hall(m: &Mall, k: (usize, usize), r: f64) -> (Vec<Vox>, V3, M3) {
                 for y in 1..=2 {
                     if (t + y) % 2 == 0 || rng.random() < 0.5 {
                         let q = back(t, y);
-                        let goods = ["wood", "hull_red", "hull_blue", "cloth_white", "hull_yellow"][rng.integers(0, 5) as usize];
+                        let goods = ["wood", mats::ALU_RED, mats::ALU_BLUE, "cloth", mats::ALU_YELLOW][rng.integers(0, 5) as usize];
                         kit.put(q[0], q[1], q[2], goods, None);
                     }
                 }
@@ -362,9 +363,9 @@ pub fn shaft(m: &Mall, s: &Shaft, r: f64) -> (Vec<Vox>, V3, M3) {
             if wall {
                 k.fill(x, 0.0, z, x, top as f64, z, "concrete");
             } else {
-                k.fill(x, 0.0, z, x, 0.0, z, "hull_cream");
+                k.fill(x, 0.0, z, x, 0.0, z, mats::ALU_CREAM);
             }
-            k.fill(x, top as f64, z, x, top as f64, z, "hull_blue");
+            k.fill(x, top as f64, z, x, top as f64, z, mats::ALU_BLUE);
         }
     }
     // 地上の部分は、角のほかをガラスに
@@ -377,7 +378,7 @@ pub fn shaft(m: &Mall, s: &Shaft, r: f64) -> (Vec<Vox>, V3, M3) {
         }
     }
     // 真ん中の柱と明かり
-    k.fill(4.0, 1.0, 4.0, 5.0, (top - 1) as f64, 5.0, "hull_white");
+    k.fill(4.0, 1.0, 4.0, 5.0, (top - 1) as f64, 5.0, mats::ALU_WHITE);
     for y in (4..top - 1).step_by(5) {
         k.light(4, y, 4, &lamp([1.0, 0.95, 0.8], "階段の明かり"));
         k.light(5, y, 5, &lamp([1.0, 0.95, 0.8], "階段の明かり"));
@@ -385,7 +386,7 @@ pub fn shaft(m: &Mall, s: &Shaft, r: f64) -> (Vec<Vox>, V3, M3) {
     for (i, h) in tread(s) {
         let (x, z) = RING[i as usize];
         let (x, z) = ((2 + 2 * x) as f64, (2 + 2 * z) as f64);
-        k.fill(x, h as f64, z, x + 1.0, h as f64, z + 1.0, if h == 0 { "hull_cream" } else { "concrete" });
+        k.fill(x, h as f64, z, x + 1.0, h as f64, z + 1.0, if h == 0 { mats::ALU_CREAM } else { "concrete" });
     }
     // 出入口（幅 1 m・高さ 2.5 m）
     let mut open = |d: usize, y: i64| {

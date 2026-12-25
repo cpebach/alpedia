@@ -322,11 +322,11 @@ impl Construct {
         let mut cols = vec![];
         let mut mid: Vec<(String, String)> = vec![];
         for (m, d) in self.mats.iter().zip(&self.devs) {
-            let src = match d {
-                Some(d) => self.reg.get("devices", &d.def),
-                None => Some(self.reg.material_val(m)),
-            };
-            cols.push(src.and_then(|s| s.get("color")).and_then(as_v3).unwrap_or(grey));
+            cols.push(match (crate::core::paint::color(m), d) {
+                (Some(c), _) => c,
+                (None, Some(d)) => self.reg.get("devices", &d.def).and_then(|s| s.get("color")).and_then(as_v3).unwrap_or(grey),
+                (None, None) => self.reg.material_color(m),
+            });
             mid.push((m.clone(), d.as_ref().map(|d| d.def.clone()).unwrap_or_default()));
         }
         let key_of = |c: &Cell| [c[0].div_euclid(lc), c[1].div_euclid(lc), c[2].div_euclid(lc)];

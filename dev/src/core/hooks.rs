@@ -222,6 +222,8 @@ pub trait Addon: Any {
     fn on_npc_talk(&mut self, world: &mut World, key: &str) -> Option<String> {
         None
     }
+    /// 木を切った・草の茂った地面を掘った（items：採れた物。X-82）
+    fn on_harvest(&mut self, world: &mut World, items: &[(&str, f64)]) {}
     /// 機器を E で触った（コアの処理より先）。メッセージを返したら処理済み
     fn interact_device(&mut self, world: &mut World, cid: &str, i: usize) -> Option<String> {
         None

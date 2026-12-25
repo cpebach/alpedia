@@ -242,7 +242,7 @@ impl World {
             let name = c.name.clone();
             let n = parts.len();
             for p in parts {
-                self.add_construct(p);
+                self.add_part(&cid, p);
             }
             if n > 0 {
                 log::info!(target: "world", "構築物 {name} が {} 個に分離", n + 1);
@@ -440,7 +440,8 @@ impl World {
                 let mut list: Vec<PushItem> = vec![];
                 for (cid, c) in borrow_in_order(&mut map, &order) {
                     let active = order.iter().position(|x| *x == cid).map_or(false, |k| k < nc);
-                    if let Some(it) = c.push_item() {
+                    if let Some(mut it) = c.push_item() {
+                        it.fixed = anchored.contains(&cid);
                         if active {
                             na += 1;
                         }
@@ -450,9 +451,12 @@ impl World {
                 }
                 crate::phys::push_apart(&mut list, na)
             };
-            if let Ok((woke, touch, want)) = r {
+            if let Ok(crate::phys::PushOut { woke, touch, want_soft: want, push, with }) = r {
                 for (k, id) in ids.iter().enumerate() {
                     if let Some(c) = map.get_mut(id) {
+                        if k < na {
+                            c.pushed(&push[k], with[k], h);
+                        }
                         if touch.get(k) == Some(&true) {
                             c.phys.touch_moving = true;
                         }

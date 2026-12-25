@@ -7,7 +7,7 @@ use crate::util::rng::Rng;
 use crate::util::v3::{self, M3, V3};
 
 use super::citylife;
-use super::types::City;
+use super::types::{City, Part};
 
 /// ビルの壁の窓の模様（暗い壁にところどころ明かりの付いた窓）。4m × 4m で 1 枚。(幅, 高さ, RGBA)
 pub fn window_pixels() -> (u32, u32, Vec<u8>) {
@@ -71,6 +71,50 @@ pub fn box_quads(c: V3, a: &M3, e: V3) -> ([[V3; 4]; 6], [V3; 6], [[f64; 2]; 6])
         wh[f] = [2.0 * e[a1], 2.0 * e[a2]];
     }
     (v, nn, wh)
+}
+
+/// 段の縁取りの幅（m）と、段とみなす箱の広さの上限（半分の幅の積）
+const TRIM: f64 = 0.07;
+const STEP_AREA: f64 = 6.8;
+
+/// 歩いて上る段か（X-73）：畑・道の薄い板と、街の区画の大きな台は除く
+fn is_step(p: &Part) -> bool {
+    p.collide && p.e[1] >= 0.1 && match p.kind.as_str() {
+        "stair" => true,
+        "ground" => p.e[0] * p.e[2] <= STEP_AREA,
+        _ => false,
+    }
+}
+
+/// 縁取りの色：明るい段には暗い線、暗い段には明るい線
+fn trim_color(c: V3) -> V3 {
+    if c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 > 0.3 { v3::scl(c, 0.42) } else { v3::add(v3::scl(c, 1.2), [0.32; 3]) }
+}
+
+/// 段の上の面・横の面の縁の帯：(4 頂点, 法線)。もとの面より 4 mm 浮かせる。q, n は box_quads の結果
+fn trim_quads(p: &Part, q: &[[V3; 4]; 6], n: &[V3; 6]) -> Vec<([V3; 4], V3)> {
+    const OUT: f64 = 0.004;
+    let mut out = vec![];
+    let up = n[2];
+    let c = v3::scl(v3::add(q[2][0], q[2][2]), 0.5); // 上の面の真ん中
+    let (ex, ez) = (p.e[0], p.e[2]);
+    let mut quad = |v: [V3; 4], nn: V3| {
+        let w = v3::cross(v3::sub(v[1], v[0]), v3::sub(v[2], v[0]));
+        out.push((if v3::dot(w, nn) >= 0.0 { [v[3], v[2], v[1], v[0]] } else { v }, nn));
+    };
+    for (d, along, e, l) in [(0, 2, ex, ez), (2, 0, ez, ex)] {
+        let t = TRIM.min(e * 0.4);
+        for s in [-1.0, 1.0] {
+            let nn = v3::scl(p.a[d], s);
+            let a = p.a[along];
+            let top = |x: f64, y: f64| v3::madd(v3::madd(v3::madd(c, nn, x), a, y), up, OUT);
+            quad([top(e - t, -l), top(e + OUT, -l), top(e + OUT, l), top(e - t, l)], up);
+            let side = |y: f64, z: f64| v3::madd(v3::madd(v3::madd(c, nn, e + OUT), a, y), up, z);
+            let h = TRIM.min(p.e[1]);
+            quad([side(-l, -h), side(-l, OUT), side(l, OUT), side(l, -h)], nn);
+        }
+    }
+    out
 }
 
 /// 描く物 1 まとまり（メッシュ 1 つ分）。頂点は街ローカル
@@ -231,6 +275,21 @@ impl CityView {
                                 uv.push([(wh[f][0] / 4.0 * quv[0]) as f32, (wh[f][1] / 4.0 * quv[1]) as f32]);
                             }
                         } else {
+                            uv.push([0.0, 0.0]);
+                        }
+                    }
+                }
+            }
+            if gi == 1 {
+                for &k in idx.iter().filter(|&&k| is_step(&c.parts[k])) {
+                    let p = &c.parts[k];
+                    let (q, n, _) = box_quads(g.c[k], &p.a, g.e[k]);
+                    let col = trim_color(p.color);
+                    for (v, nn) in trim_quads(p, &q, &n) {
+                        for x in v {
+                            vv.push(x);
+                            nv.push(nn);
+                            cv.push(col);
                             uv.push([0.0, 0.0]);
                         }
                     }

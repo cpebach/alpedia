@@ -158,6 +158,25 @@ impl World {
         res
     }
 
+    /// 遊ぶ人が狙う物：[`World::raycast`] に、生えている木（kind "tree"、extra の sp が種類）も加える（X-82）
+    pub fn raycast_aim(&mut self, origin: V3, direction: V3, max_dist: f64) -> Option<Hit> {
+        let hit = self.raycast(origin, direction, max_dist);
+        let pi = self.nearest_planet(origin)?;
+        let pl = &self.planets[pi];
+        if !pl.is_earth() || !pl.defn.b("vegetation", false) {
+            return hit;
+        }
+        let (o, d) = (v3::sub(origin, pl.center), v3::unit(direction));
+        let lim = hit.as_ref().map_or(max_dist, |h| h.t);
+        match crate::core::flora::Flora::new(pl).ray(o, d, lim) {
+            Some((t, p)) if t < lim => Some(Hit {
+                kind: "tree".into(), t, point: v3::add(pl.center, p.base()), normal: p.dir, planet: Some(pi),
+                extra: serde_json::json!({"sp": p.sp}), ..Default::default()
+            }),
+            _ => hit,
+        }
+    }
+
     /// 拡張の物体（街の建物など）から球を押し出す
     pub fn push_sphere(&mut self, center: V3, r: f64) -> Vec<Push> {
         let mut out = vec![];

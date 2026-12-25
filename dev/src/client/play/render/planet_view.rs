@@ -235,9 +235,15 @@ impl TerrainPatch {
         gfx.set_blend(water.node, true);
         gfx.set_depth_write(water.node, false);
         gfx.set_bin(water.node, 10);
+        let _ = gfx.view.mesh_water(water.mesh, false);
         TerrainPatch { root, mesh, water, water_shown: true, cells, step, anchor: None, planet: None, version: u64::MAX,
                        center: [0.0; 3], frame: None, shown: false, job: None, last: None, vdir: [0.0; 3], vstep: 0.0, tex_for: None,
                        carve_version: u64::MAX, built: None }
+    }
+
+    /// 目が水の中かどうか（水面を下から見る描き方）
+    pub fn set_below(&self, gfx: &mut Gfx, below: bool) {
+        let _ = gfx.view.mesh_water(self.water.mesh, below);
     }
 
     /// この惑星の上に詳細な地表を出しているなら (上, 接線1, 接線2, 半径, 半幅)
@@ -431,6 +437,10 @@ impl TerrainPatch {
                     r[i] -= 0.08;
                 }
             }
+            // まだ細かく作っていないくり抜き（駅・切り通し）の中に浮く地面も描かない（X-71）
+            for (x, cut) in inside.iter_mut().zip(pl.in_bores(&lp)) {
+                *x |= cut;
+            }
         }
         self.anchor = Some(pos);
         let cen = [up[0] * r0, up[1] * r0, up[2] * r0];
@@ -477,6 +487,7 @@ impl TerrainPatch {
                 quads.push([i, i + mm, i + mm + 1, i + 1]);
             }
         }
+        let all = quads.clone();
         if inside.iter().any(|x| *x) {
             quads.retain(|q| !q.iter().all(|&k| inside[k as usize]));
         }
@@ -511,20 +522,28 @@ impl TerrainPatch {
                     wr[i] = wr[i].max(r_nat[i] - 1.0);
                 }
             }
-            let wq: Vec<&[u32; 4]> = quads.iter().filter(|q| q.iter().any(|&k| wet[k as usize])).collect();
+            // 海底に洞窟やくり抜きがあっても、水面に穴は開かない（X-72）
+            let wq: Vec<&[u32; 4]> = all.iter().filter(|q| q.iter().any(|&k| wet[k as usize])).collect();
             if !wq.is_empty() {
-                let sh_c = [0.2, 0.42, 0.75];
+                let shallow = [0.2, 0.42, 0.75];
+                let sea = pl.earth().map(|e| pl.radius + e.sea);
                 let mut wv = vec![0f32; nv * 12];
+                let last = (m - 1) as f64;
                 for i in 0..nv {
                     let dv = d[i];
-                    let sh = shade_rs(s_, amb, dv, sh_c);
+                    // 水の深さ。格子の縁の 6 マスは、外の遠景の水面（不透明）へなめらかにつなぐ
+                    let edge = [i / m, i % m].map(|x| (x as f64).min(last - x as f64)).into_iter().fold(f64::MAX, f64::min);
+                    let depth = (wr[i] - r[i]).max(0.0) + 40.0 * (1.0 - edge / 6.0).max(0.0);
+                    // 海は深いほど遠景の海の色に（色の境目が見えないように）
+                    let k = if sea.is_some_and(|x| (wr[i] - x).abs() < 0.5) { (depth / 20.0).min(1.0) } else { 0.0 };
+                    let sh = shade_rs(s_, amb, dv, [0, 1, 2].map(|c| shallow[c] + (crate::core::planet::SEA_FAR[c] - shallow[c]) * k));
                     let rr = &mut wv[i * 12..i * 12 + 12];
                     for k in 0..3 {
                         rr[k] = (dv[k] * wr[i] - cen[k]) as f32;
                         rr[3 + k] = dv[k] as f32;
                         rr[6 + k] = sh[k] as f32;
                     }
-                    rr[9] = 0.72;
+                    rr[9] = depth as f32;
                 }
                 let wt: Vec<u32> = wq.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]).collect();
                 set_mesh(gfx, &mut self.water, &wv, &wt);

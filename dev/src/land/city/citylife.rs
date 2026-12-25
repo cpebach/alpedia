@@ -18,8 +18,9 @@ use super::types::*;
 use super::util::*;
 
 pub const CURRENCY: &str = "credits";
-pub const BASE: [(&str, f64); 9] = [("ore", 1.0), ("sulfur", 1.2), ("rich_ore", 3.0), ("water", 0.2), ("fuel", 0.8), ("iron", 2.4), ("silica", 1.5),
-    ("parts", 16.0), ("electronics", 40.0)];
+pub const BASE: [(&str, f64); 24] = [("ore", 1.0), ("sulfur", 1.2), ("rich_ore", 3.0), ("water", 0.2), ("fuel", 0.8), ("iron", 2.4), ("silica", 1.5),
+    ("parts", 16.0), ("electronics", 40.0), ("bauxite", 1.1), ("aluminum", 3.2), ("copper_ore", 1.3), ("copper", 3.0), ("limestone", 0.7),
+    ("cement", 1.1), ("stone", 0.4), ("soil", 0.3), ("clay", 0.6), ("wood", 1.2), ("plant", 0.5), ("cloth", 2.0), ("latex", 1.5), ("rubber", 3.0), ("glass", 2.2)];
 pub const BUY_SPREAD: f64 = 1.10;
 pub const SELL_SPREAD: f64 = 0.90;
 
@@ -71,6 +72,27 @@ pub fn round2(x: f64) -> f64 {
 
 pub fn region_info(city: &City) -> &'static Region {
     REGIONS.iter().find(|r| r.id == city.region).unwrap_or(&REGIONS[0])
+}
+
+/// 鉱山で採れる鉱石（街ごとに決まっている。火山のそばは硫黄、月・小惑星・辺境は星鉱石。X-82）
+pub fn mine_ore(city: &City) -> &'static str {
+    match city.region.as_str() {
+        "volcano" => "sulfur",
+        "frontier" | "orbit" => "rich_ore",
+        _ => ["ore", "bauxite", "copper_ore", "limestone"][rng_of(&format!("ore|{}", city.id)).integers(0, 4) as usize],
+    }
+}
+
+/// 鉱石の名前（住民の話・地図で使う）
+pub fn ore_name(ore: &str) -> &'static str {
+    match ore {
+        "sulfur" => "硫黄鉱石",
+        "rich_ore" => "星鉱石",
+        "bauxite" => "ボーキサイト",
+        "copper_ore" => "銅鉱石",
+        "limestone" => "石灰石",
+        _ => "鉄鉱石",
+    }
 }
 
 fn mult_of(r: &Region, res: &str) -> f64 {
@@ -351,6 +373,10 @@ pub fn npc_box(city: &City, npc: &Npc, t: f64) -> (V3, M3, V3) {
 /// 話す言葉。tip：情報通のうわさ（metro::tip の結果）
 pub fn talk_line(city: &City, npc: &mut Npc, tip: Option<Option<String>>) -> String {
     let info = region_info(city);
+    if city.stype == "mine" && npc.talk % 2 == 0 {
+        npc.talk += 1;
+        return format!("この山では{}が採れるんだ。坑道の壁を掘ってみな。", ore_name(mine_ore(city)));
+    }
     if npc.gossip {
         if let Some(tip) = tip {
             if let Some(t) = tip {

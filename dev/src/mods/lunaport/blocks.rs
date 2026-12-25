@@ -4,14 +4,15 @@
 //! 大きな殻（ドーム）は 1 m のブロック、中の家具は 0.5 m のブロック（別の構築物）。
 //! 受付（触れる物）・発着場の台は景色の箱のまま（port::build）。明かりはライトのブロック（バッテリーで光る）。
 
+use crate::core::paint::mats;
 use crate::core::buildkit::{anchored, Kit, Side, Vox};
 use crate::mods::amatsu::blocks::{blink, light};
 use crate::util::v3::V3;
 use crate::util::val::json;
 
 pub const TOWER: (f64, f64) = (-15.0, 2.0);
-pub const DOMES: [(f64, f64, f64, &str, &str); 3] = [(14.0, 8.0, 7.0, "hull_teal", "hab"), (4.0, 22.0, 9.0, "hull_green", "green"),
-                                                     (-14.0, 20.0, 5.5, "hull_pink", "lab")];
+pub const DOMES: [(f64, f64, f64, &str, &str); 3] = [(14.0, 8.0, 7.0, mats::ALU_TEAL, "hab"), (4.0, 22.0, 9.0, mats::ALU_GREEN, "green"),
+                                                     (-14.0, 20.0, 5.5, mats::ALU_PINK, "lab")];
 pub const HOUSES: [(f64, f64); 3] = [(20.0, -6.0), (26.0, 2.0), (22.0, 16.0)];
 pub const HOUSE_LIGHTS: [V3; 3] = [[1.0, 0.86, 0.55], [0.5, 0.95, 1.0], [1.0, 0.55, 0.8]];
 pub const CYAN: V3 = [0.5, 0.95, 1.0];
@@ -20,7 +21,7 @@ pub const PINK: V3 = [1.0, 0.45, 0.75];
 pub const WARM: V3 = [1.0, 0.86, 0.55];
 pub const TUBES: [((f64, f64), (f64, f64)); 6] = [((14.0, 1.0), (20.0, -4.0)), ((21.0, 8.0), (26.0, 4.0)), ((18.0, 12.0), (21.0, 14.0)),
                                                   ((8.0, 14.0), (8.5, 10.0)), ((-9.0, 18.0), (-3.0, 18.0)), ((-12.0, 5.0), (-13.0, 15.0))];
-pub const ROVERS: [(f64, f64, f64, &str); 2] = [(6.0, -10.0, 30.0, "hull_orange"), (-6.0, -11.0, -20.0, "hull_white")];
+pub const ROVERS: [(f64, f64, f64, &str); 2] = [(6.0, -10.0, 30.0, mats::ALU_ORANGE), (-6.0, -11.0, -20.0, mats::ALU_WHITE)];
 
 const DC: V3 = [0.6, 1.0, 0.8];
 const CHARGE: f64 = 2.0e7;
@@ -32,36 +33,36 @@ fn m(s: &str) -> Side {
 /// 管制塔（0.5 m のブロック）：受付の階・筒・管制室・屋根・柱
 pub fn tower() -> Result<Vec<Vox>, String> {
     let mut k = Kit::new();
-    k.shell(0.0, 0.0, 0.0, 11.0, 7.0, 11.0, "hull_white", m("carpet_blue"), m("hull_white"));
-    k.paint("hull_navy", 0.0, 1.0, 0.0, 11.0, 1.0, 11.0, Some("hull_white"));
+    k.shell(0.0, 0.0, 0.0, 11.0, 7.0, 11.0, mats::ALU_WHITE, m(mats::CLOTH_BLUE), m(mats::ALU_WHITE));
+    k.paint(mats::ALU_NAVY, 0.0, 1.0, 0.0, 11.0, 1.0, 11.0, Some(mats::ALU_WHITE));
     k.door(11.0, 1.0, 5.0, 11.0, 4.0, 6.0); // 入口（+X）
     k.windows(11.0, 3.0, 1.0, 11.0, 5.0, 3.0, None);
     k.windows(11.0, 3.0, 8.0, 11.0, 5.0, 10.0, None);
     k.windows(0.0, 4.0, 3.0, 0.0, 5.0, 8.0, None);
     // 受付の階の中
     k.fill(8.0, 1.0, 2.0, 8.0, 2.0, 9.0, "wood"); // 受付の台
-    k.console(7, 1, 3, "+x", "出発・到着\nルナ・ポート", "hull_dark", 0.9, DC)?;
-    k.sofa(2, 1, 9, "+z", 4, "carpet_red")?;
+    k.console(7, 1, 3, "+x", "出発・到着\nルナ・ポート", mats::ALU_DARK, 0.9, DC)?;
+    k.sofa(2, 1, 9, "+z", 4, mats::CLOTH_RED)?;
     k.table(3, 1, 6, 2, 1, "wood");
     k.planter(1, 1, 1, 1, 1, 3);
     k.planter(10, 1, 10, 1, 1, 3);
     k.shelf(1, 1, 3, "+x", 2, 3, "wood", None)?;
     // 筒
-    k.shell(3.0, 8.0, 3.0, 8.0, 31.0, 8.0, "hull_white", Side::Skip, Side::Skip);
+    k.shell(3.0, 8.0, 3.0, 8.0, 31.0, 8.0, mats::ALU_WHITE, Side::Skip, Side::Skip);
     for y in (10..31).step_by(4) {
         let y = y as f64;
         k.windows(8.0, y, 5.0, 8.0, y + 1.0, 6.0, None);
         k.windows(3.0, y, 5.0, 3.0, y + 1.0, 6.0, None);
     }
     // 管制室
-    k.shell(-1.0, 32.0, -1.0, 12.0, 37.0, 12.0, "hull_dark", m("hull_white"), m("hull_white"));
+    k.shell(-1.0, 32.0, -1.0, 12.0, 37.0, 12.0, mats::ALU_DARK, m(mats::ALU_WHITE), m(mats::ALU_WHITE));
     k.windows(-1.0, 33.0, 0.0, 12.0, 35.0, 11.0, None);
-    k.fill(-2.0, 38.0, -2.0, 13.0, 38.0, 13.0, "hull_white");
+    k.fill(-2.0, 38.0, -2.0, 13.0, 38.0, 13.0, mats::ALU_WHITE);
     for (x, z, f) in [(2, 1, "-z"), (5, 1, "-z"), (8, 1, "-z"), (10, 5, "+x"), (1, 8, "-x")] {
-        k.console(x, 33, z, f, "", "hull_navy", 1.2, DC)?;
+        k.console(x, 33, z, f, "", mats::ALU_NAVY, 1.2, DC)?;
     }
-    k.desk(4, 33, 6, "+z", "hull_navy", 4)?;
-    k.chair(5, 33, 8, "-z", "carpet_blue")?;
+    k.desk(4, 33, 6, "+z", mats::ALU_NAVY, 4)?;
+    k.chair(5, 33, 8, "-z", mats::CLOTH_BLUE)?;
     k.fill(5.0, 39.0, 5.0, 5.0, 44.0, 5.0, "steel"); // 柱
     // 明かり（電源は受付の隅のバッテリー）
     k.battery(10, 1, 1, CHARGE);
@@ -105,16 +106,16 @@ pub fn dome_inside(r: f64, kind: &str) -> Result<Vec<Vox>, String> {
     match kind {
         "hab" => {
             for (j, x) in [-n + 1, n - 3].into_iter().enumerate() {
-                k.bed(x, 0, -2, "+z", "cloth_white", "wood")?;
-                k.bed(x, 0, 3, "+z", if j > 0 { "carpet_blue" } else { "cloth_white" }, "wood")?;
+                k.bed(x, 0, -2, "+z", "cloth", "wood")?;
+                k.bed(x, 0, 3, "+z", if j > 0 { mats::CLOTH_BLUE } else { "cloth" }, "wood")?;
             }
             k.table(-1, 0, -1, 3, 2, "wood");
             for x in [-1, 1] {
-                k.chair(x, 0, 2, "-z", "hull_dark")?;
+                k.chair(x, 0, 2, "-z", mats::ALU_DARK)?;
             }
-            k.sofa(-2, 0, n - 1, "-z", 5, "carpet_red")?;
+            k.sofa(-2, 0, n - 1, "-z", 5, mats::CLOTH_RED)?;
             k.shelf(-n + 1, 0, n - 1, "-z", 3, 4, "wood", None)?;
-            k.rug(-3.0, 0.0, -4.0, 3.0, -3.0, Some("carpet_blue"));
+            k.rug(-3.0, 0.0, -4.0, 3.0, -3.0, Some(mats::CLOTH_BLUE));
         }
         "green" => {
             let mut x = -n + 1;
@@ -126,11 +127,11 @@ pub fn dome_inside(r: f64, kind: &str) -> Result<Vec<Vox>, String> {
             k.fill(-1.0, 0.0, (-n + 1) as f64, 0.0, 0.0, (n - 2) as f64, "concrete"); // 通路
         }
         _ => {
-            k.desk(-n + 1, 0, 0, "+x", "hull_navy", 4)?;
-            k.console(-n + 2, 0, -2, "+x", "観測", "hull_dark", 0.6, DC)?;
-            k.console(n - 2, 0, -2, "-x", "分析", "hull_dark", 0.6, DC)?;
-            k.shelf(-2, 0, n - 1, "-z", 4, 4, "wood", Some(&["glass", "hull_yellow", "glass", "hull_teal"]))?;
-            k.chair(-n + 3, 0, 1, "-x", "hull_dark")?;
+            k.desk(-n + 1, 0, 0, "+x", mats::ALU_NAVY, 4)?;
+            k.console(-n + 2, 0, -2, "+x", "観測", mats::ALU_DARK, 0.6, DC)?;
+            k.console(n - 2, 0, -2, "-x", "分析", mats::ALU_DARK, 0.6, DC)?;
+            k.shelf(-2, 0, n - 1, "-z", 4, 4, "wood", Some(&["glass", mats::ALU_YELLOW, "glass", mats::ALU_TEAL]))?;
+            k.chair(-n + 3, 0, 1, "-x", mats::ALU_DARK)?;
         }
     }
     Ok(anchored(&k.voxels(), 3))
@@ -139,15 +140,15 @@ pub fn dome_inside(r: f64, kind: &str) -> Result<Vec<Vox>, String> {
 /// 住居ブロック（5 m × 4 m、高さ 3 m）
 pub fn house(color: V3) -> Result<Vec<Vox>, String> {
     let mut k = Kit::new();
-    k.shell(0.0, 0.0, 0.0, 9.0, 5.0, 7.0, "hull_cream", m("wood"), Side::Skip);
-    k.fill(-1.0, 6.0, -1.0, 10.0, 6.0, 8.0, "hull_dark");
+    k.shell(0.0, 0.0, 0.0, 9.0, 5.0, 7.0, mats::ALU_CREAM, m("wood"), Side::Skip);
+    k.fill(-1.0, 6.0, -1.0, 10.0, 6.0, 8.0, mats::ALU_DARK);
     k.door(4.0, 1.0, 0.0, 5.0, 4.0, 0.0);
     k.windows(1.0, 3.0, 0.0, 2.0, 4.0, 0.0, None);
     k.windows(7.0, 3.0, 0.0, 8.0, 4.0, 0.0, None);
     k.windows(9.0, 3.0, 3.0, 9.0, 4.0, 5.0, None);
-    k.bed(1, 1, 3, "+z", "cloth_white", "wood")?;
+    k.bed(1, 1, 3, "+z", "cloth", "wood")?;
     k.desk(6, 1, 5, "-z", "wood", 3)?;
-    k.chair(7, 1, 4, "-z", "hull_dark")?;
+    k.chair(7, 1, 4, "-z", mats::ALU_DARK)?;
     k.shelf(1, 1, 6, "-z", 2, 3, "wood", None)?;
     k.planter(8, 1, 1, 1, 1, 2);
     k.battery(8, 1, 6, CHARGE);
@@ -167,7 +168,7 @@ pub fn tube(length: f64) -> Vec<Vox> {
         for x in -2..2 {
             for y in 0..4 {
                 if x == -2 || x == 1 || y == 0 || y == 3 {
-                    k.put(x, y, z, if y < 3 { "hull_white" } else { "hull_cream" }, None);
+                    k.put(x, y, z, if y < 3 { mats::ALU_WHITE } else { mats::ALU_CREAM }, None);
                 }
             }
         }
@@ -190,7 +191,7 @@ pub fn solar_stand() -> Vec<Vox> {
     }
     for x in -3..4 {
         k.put(x, 2, 0, "glass", Some(json!({"def": "solar_panel", "dir": 2, "name": "太陽光パネル"})));
-        k.put(x, 2, 1, "hull_navy", None);
+        k.put(x, 2, 1, mats::ALU_NAVY, None);
     }
     anchored(&k.voxels(), 2)
 }
@@ -203,7 +204,7 @@ pub fn dish() -> Vec<Vox> {
         for z in -3i64..4 {
             let d2 = x * x + z * z;
             if d2 <= 10 {
-                k.put(x, 8 + if d2 > 5 { 1 } else { 0 }, z, "hull_white", None);
+                k.put(x, 8 + if d2 > 5 { 1 } else { 0 }, z, mats::ALU_WHITE, None);
             }
         }
     }
@@ -233,7 +234,7 @@ pub fn rover(color: &str) -> Vec<Vox> {
             k.fill(x, 0.0, z, x, 1.0, z + 1.0, "rubber");
         }
     }
-    k.put(0, 2, 3, "hull_yellow", None);
+    k.put(0, 2, 3, mats::ALU_YELLOW, None);
     anchored(&k.voxels(), 2)
 }
 

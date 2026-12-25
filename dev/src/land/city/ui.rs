@@ -66,6 +66,20 @@ pub(crate) fn tx(b: &mut Builder<'_>, s: &str, x: f64, y: f64, scale: f64, c: Rg
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const BTN: Rgba = [0.22, 0.32, 0.45, 1.0];
 
+/// ページの送り：「前へ 1/3 次へ」。n ページ中の p ページ目（1 ページだけなら何も出さない）
+fn pages<S: 'static>(b: &mut Builder<'_>, p: usize, n: usize, y: f64, set: fn(&mut S, usize)) {
+    if n < 2 {
+        return;
+    }
+    tx(b, &format!("{}/{n}", p + 1), 0.24, y, 0.7, GREY);
+    for (lab, x, to) in [("前へ", 0.17, (p + n - 1) % n), ("次へ", 0.36, (p + 1) % n)] {
+        ub(b, lab, x, y, 0.1, 0.04, BTN, 0.65, Act::on(move |s: &mut S, cx: &mut Cx<'_, PlayCtx>| {
+            set(s, to);
+            cx.rebuild();
+        }));
+    }
+}
+
 /// 街の操作をして、結果を知らせに出す
 fn run(cx: &mut Cx<'_, PlayCtx>, status: &mut String, path: &str, args: &[Val]) {
     let msg = result_text(cx.app.world.call_addon("city", path, args));
@@ -91,11 +105,12 @@ pub struct TradePanel {
     pub city: String,
     pub npc: usize,
     status: String,
+    page: usize,
 }
 
 impl TradePanel {
     pub fn new(city: &str, npc: usize) -> TradePanel {
-        TradePanel { city: city.into(), npc, status: String::new() }
+        TradePanel { city: city.into(), npc, status: String::new(), page: 0 }
     }
 }
 
@@ -117,7 +132,10 @@ impl Screen<PlayCtx> for TradePanel {
             tx(b, "手持ち", -0.42, y, 0.7, GREY);
             tx(b, "買値", -0.27, y, 0.7, GREY);
             tx(b, "売値", -0.15, y, 0.7, GREY);
-            for (res, (buy, sell)) in citylife::prices_of(c) {
+            const ROWS: usize = 9;
+            let prices = citylife::prices_of(c);
+            pages::<TradePanel>(b, self.page, prices.len().div_ceil(ROWS), -0.39, |s, p| s.page = p);
+            for (res, (buy, sell)) in prices.into_iter().skip(self.page * ROWS).take(ROWS) {
                 y -= 0.058;
                 let have = inv.get(&res).copied().unwrap_or(0.0);
                 tx(b, &reg.res_name(&res), -0.7, y, 0.7, WHITE);
@@ -244,7 +262,7 @@ impl Screen<PlayCtx> for EstatePanel {
                     }
                     y -= 0.06;
                 }
-                pager::<EstatePanel>(b, props.len(), page, y, |p, k| p.page = k);
+                pages::<EstatePanel>(b, props.len(), page, y, |p, k| p.page = k);
                 tx(b, "持っている物件の収入は、遊んでいる間に手持ちへ届きます（滅びた場所からは届きません）。", -0.7, y - 0.055, 0.55, GREY);
                 y -= 0.06;
             } else {
@@ -280,7 +298,7 @@ impl Screen<PlayCtx> for EstatePanel {
                     }
                     y -= 0.06;
                 }
-                pager::<EstatePanel>(b, c.homes.len(), page, y, |p, k| p.page = k);
+                pages::<EstatePanel>(b, c.homes.len(), page, y, |p, k| p.page = k);
                 if is_metro {
                     tx(b, "駅近：駅のそば。高層階：街でいちばん高いビルの上の方の階（ビルの 1 階のロビーのエレベーターで上がる）。", -0.7, y - 0.055, 0.55, GREY);
                     y -= 0.04;
@@ -346,7 +364,7 @@ impl Screen<PlayCtx> for DeptPanel {
             tx(b, "手持ち", -0.42, y, 0.7, GREY);
             tx(b, "値段（1単位）", -0.27, y, 0.7, GREY);
             for (res, (price, off, normal)) in metro::dept_prices(c, t) {
-                y -= 0.062;
+                y -= 0.055;
                 tx(b, &reg.res_name(&res), -0.7, y, 0.7, WHITE);
                 tx(b, &format!("{:.0}", inv.get(&res).copied().unwrap_or(0.0)), -0.42, y, 0.7, WHITE);
                 if off > 0.0 {
@@ -389,11 +407,12 @@ pub struct StoragePanel {
     pub city: String,
     pub home: String,
     status: String,
+    page: usize,
 }
 
 impl StoragePanel {
     pub fn new(city: &str, home: &str) -> StoragePanel {
-        StoragePanel { city: city.into(), home: home.into(), status: String::new() }
+        StoragePanel { city: city.into(), home: home.into(), status: String::new(), page: 0 }
     }
 }
 
@@ -415,7 +434,11 @@ impl Screen<PlayCtx> for StoragePanel {
         if keys.is_empty() {
             tx(b, "手持ちも箱の中も空です", -0.7, y - 0.07, 0.7, WHITE);
         }
-        for k in keys.iter().take(9) {
+        const ROWS: usize = 9;
+        let n = keys.len().div_ceil(ROWS);
+        let page = self.page.min(n.saturating_sub(1));
+        pages::<StoragePanel>(b, page, n, -0.39, |s, p| s.page = p);
+        for k in keys.iter().skip(page * ROWS).take(ROWS) {
             y -= 0.065;
             tx(b, &reg.res_name(k), -0.7, y, 0.7, WHITE);
             tx(b, &format!("{:.0}", inv.get(k).copied().unwrap_or(0.0)), -0.45, y, 0.7, WHITE);
@@ -539,7 +562,7 @@ impl Screen<PlayCtx> for MapPanel {
                     p.sel = Some(id.clone());
                     cx.rebuild();
                 }));
-                let label = format!("{}{}{}", c.name, if c.fallen { "（廃墟）" } else { "" }, if plan && !c.fallen { "  !" } else { "" });
+                let label = format!("{}{}{}{}", c.name, if c.stype == "mine" { format!("（{}）", citylife::ore_name(citylife::mine_ore(c))) } else { String::new() }, if c.fallen { "（廃墟）" } else { "" }, if plan && !c.fallen { "  !" } else { "" });
                 ut(b, &label, x + 0.016, y, 0.5, (-0.5, 0.0), if plan { rgb(1.0, 0.5, 0.5) } else { GREY });
             }
             // プレイヤー

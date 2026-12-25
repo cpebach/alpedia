@@ -5,6 +5,7 @@
 //! - 家は 5 m の区画ごと。通り・階段の区画には家を建てず、手すりを付ける。階段は 1 区画の中を回って上る
 //! - 水の上では、いちばん下の層を杭で支える
 
+use crate::core::paint::mats;
 use std::rc::Rc;
 
 use crate::core::buildkit::{anchored, Kit, LightOpt, Vox};
@@ -51,13 +52,13 @@ pub struct Style {
 
 /// 地面がとても狭く、縦が安い：上へ積み重なる
 pub const SLUM: Style = Style { stype: "slum", end: "城砦", n: 15, levels: 6, lots: 430, up: 0.5, w: [0.6, 0.25, 0.3, 0.0, 0.8], water: None,
-    walls: &["concrete", "clay", "hull_dark", "steel", "concrete", "hull_navy", "wood", "bar_red"], slab: "concrete", post: "concrete" };
+    walls: &["concrete", "clay", mats::ALU_DARK, "steel", "concrete", mats::ALU_NAVY, "wood", mats::WOOD_RED], slab: "concrete", post: "concrete" };
 /// 水の上の杭が安い：横に広がる
 pub const WATER: Style = Style { stype: "water", end: "水上街", n: 19, levels: 2, lots: 190, up: 5.0, w: [0.8, 0.05, 0.0, 0.1, 1.6], water: Some(1.4),
-    walls: &["wood", "wood", "hull_cream", "clay", "hull_blue", "bar_white"], slab: "wood", post: "wood" };
+    walls: &["wood", "wood", mats::ALU_CREAM, "clay", mats::ALU_BLUE, mats::WOOD_WHITE], slab: "wood", post: "wood" };
 /// 油田の上：深さは見ない
 pub const RIG: Style = Style { stype: "rig", end: "油田", n: 9, levels: 3, lots: 130, up: 0.8, w: [1.0, 0.1, 0.0, 0.0, 0.2], water: Some(9.0),
-    walls: &["hull_yellow", "steel", "hull_white", "bar_red", "steel"], slab: "steel", post: "hull_yellow" };
+    walls: &[mats::ALU_YELLOW, "steel", mats::ALU_WHITE, mats::WOOD_RED, "steel"], slab: "steel", post: mats::ALU_YELLOW };
 
 /// 作る物の設計（街の BlockEntry が共有する）
 #[derive(Clone, Debug)]
@@ -90,6 +91,11 @@ impl Plan {
     fn front(&self, k: usize, c: usize) -> Option<(i64, i64)> {
         let (i, j) = self.ij(c);
         NB.into_iter().find(|d| self.town.at(k, i + d.0, j + d.1) == Use::Street).or(NB.into_iter().find(|d| walk(self.town.at(k, i + d.0, j + d.1))))
+    }
+    /// 家の扉の向き：通りに面した側（階段の区画は段でふさがるので扉を付けない）
+    fn door(&self, k: usize, c: usize) -> Option<(i64, i64)> {
+        let (i, j) = self.ij(c);
+        NB.into_iter().find(|d| self.town.at(k, i + d.0, j + d.1) == Use::Street)
     }
     /// 区画の真ん中（街ローカルの面の座標）
     fn mid(&self, c: usize) -> (f64, f64) {
@@ -212,7 +218,7 @@ pub fn build(city: &mut City, pl: &Planet, d0: V3, face: Option<V3>, st: &Style,
     // 店：始まりの区画にいちばん近い、下の層の家
     let near = |c: &usize| { let (x, z) = mid(*c); (x.hypot(z) * 100.0) as i64 };
     let k0 = p.base[c0];
-    if let Some(c) = (0..m).filter(|&c| p.town.role[k0][c] == Use::House).min_by_key(near) {
+    if let Some(c) = (0..m).filter(|&c| p.town.role[k0][c] == Use::House && p.door(k0, c).is_some()).min_by_key(near) {
         if let Some(f) = p.front(k0, c) {
             let (x, z) = mid(c);
             let zf = add(scl(fr[0], f.0 as f64), scl(fr[2], f.1 as f64));
@@ -324,8 +330,7 @@ fn lot(k: &mut Kit, p: &Plan, l: usize, c: usize, (x0, z0): (i64, i64), rng: &mu
     let top = l + 1 >= p.town.role.len() || p.town.role[l + 1][c] == Use::Void;
     match u {
         Use::House => {
-            let front = p.front(l, c).unwrap_or((0, 1));
-            house(k, p, front, (x0, y0, z0), p.shop == Some((l, c)), rng);
+            house(k, p, p.door(l, c), (x0, y0, z0), p.shop == Some((l, c)), rng);
             if top {
                 fill(k, [x0, y0 + FLOOR, z0], [x0 + e, y0 + FLOOR, z0 + e], if p.stype == "water" { "clay" } else { p.slab });
                 roof(k, p, (x0, y0 + FLOOR + 1, z0), c, rng);
@@ -338,7 +343,7 @@ fn lot(k: &mut Kit, p: &Plan, l: usize, c: usize, (x0, z0): (i64, i64), rng: &mu
                     fill(k, [x0 + a, y0 + 1, z0 + b], [x0 + a, y0 + FLOOR - 1, z0 + b], p.post);
                 }
             }
-            for d in NB {
+            for d in NB.into_iter().filter(|_| u != Use::Stair) {
                 let near_ground = (l as i64 * FLOOR) as f64 - near(p, i + d.0, j + d.1) < 1.2;
                 if p.town.at(l, i + d.0, j + d.1) != Use::Void || near_ground {
                     continue;
@@ -363,7 +368,7 @@ fn near(p: &Plan, i: i64, j: i64) -> f64 {
     if i < 0 || j < 0 || i >= p.town.n[0] as i64 || j >= p.town.n[1] as i64 { -1e9 } else { p.ground[i as usize * p.town.n[1] + j as usize] }
 }
 
-fn house(k: &mut Kit, p: &Plan, front: (i64, i64), (x0, y0, z0): (i64, i64, i64), shop: bool, rng: &mut Rng) {
+fn house(k: &mut Kit, p: &Plan, front: Option<(i64, i64)>, (x0, y0, z0): (i64, i64, i64), shop: bool, rng: &mut Rng) {
     let e = LOT - 1;
     let wall = p.walls[rng.integers(0, p.walls.len() as i64) as usize];
     let (f0, f1) = ((x0 as f64, z0 as f64), ((x0 + e) as f64, (z0 + e) as f64));
@@ -381,7 +386,7 @@ fn house(k: &mut Kit, p: &Plan, front: (i64, i64), (x0, y0, z0): (i64, i64, i64)
             (0, 1) => ((x0 + t) as f64, (z0 + e) as f64),
             _ => ((x0 + t) as f64, z0 as f64),
         };
-        if d == front {
+        if Some(d) == front {
             // 店の扉は真ん中（両側が窓）
             let (x, z) = g(if shop { 2 } else { 1 });
             k.door(x, lo, z, x, lo + 1.0, z);
@@ -405,7 +410,7 @@ fn roof(k: &mut Kit, p: &Plan, (x0, y, z0): (i64, i64, i64), c: usize, rng: &mut
     let (x, z) = ((x0 + 2) as f64, (z0 + 2) as f64);
     match p.stype {
         "slum" => match rng.integers(0, 6) {
-            0 => { k.cylinder(x, y as f64, z, 1.2, 2, "hull_blue", false); } // 水のタンク
+            0 => { k.cylinder(x, y as f64, z, 1.2, 2, mats::ALU_BLUE, false); } // 水のタンク
             1 => { k.fill(x, y as f64, z, x, (y + 3) as f64, z, "steel"); } // アンテナ
             2 => { k.fill(x - 1.0, y as f64, z - 1.0, x + 1.0, y as f64, z + 1.0, "wood"); }
             _ => {}
@@ -415,7 +420,7 @@ fn roof(k: &mut Kit, p: &Plan, (x0, y, z0): (i64, i64, i64), c: usize, rng: &mut
             if (i - mid).abs() + (j - mid).abs() == 1 {
                 // 掘削のやぐら
                 for (a, b) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
-                    k.fill(x + a as f64, y as f64, z + b as f64, x + a as f64, (y + 15) as f64, z + b as f64, "hull_yellow");
+                    k.fill(x + a as f64, y as f64, z + b as f64, x + a as f64, (y + 15) as f64, z + b as f64, mats::ALU_YELLOW);
                 }
                 for q in [4, 9, 15] {
                     k.fill(x - 2.0, (y + q) as f64, z - 2.0, x + 2.0, (y + q) as f64, z - 2.0, "steel");
@@ -424,7 +429,7 @@ fn roof(k: &mut Kit, p: &Plan, (x0, y, z0): (i64, i64, i64), c: usize, rng: &mut
                     k.fill(x + 2.0, (y + q) as f64, z - 2.0, x + 2.0, (y + q) as f64, z + 2.0, "steel");
                 }
             } else if rng.random() < 0.35 {
-                k.cylinder(x, y as f64, z, 2.0, 4, "hull_white", true);
+                k.cylinder(x, y as f64, z, 2.0, 4, mats::ALU_WHITE, true);
             }
         }
         _ => {}

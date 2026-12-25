@@ -248,6 +248,10 @@ pub struct PhysState {
     pub nb_used: bool,
     /// 動いている物に触れている（眠らない）
     pub touch_moving: bool,
+    /// 1 サブステップの間だけ：当たる前の速度・何かに触れたか・触れた相手の（速度, 速い所との差）（X-78）
+    pub free: Vec<V3>,
+    pub touch: bool,
+    pub with: Option<(V3, f64)>,
     pub art: Option<ArtState>,
     /// 重さ（A-01）：最後に質量を計算したときのタンクの中身の重さ・全体の重さ（kg）・質量の版
     pub mass_ref: f64,

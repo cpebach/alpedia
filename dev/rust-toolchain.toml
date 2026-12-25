@@ -1,0 +1,4 @@
+# 公開している物と同じ版の Rust で作る（rustup が、無ければ自動で入れる）
+[toolchain]
+channel = "1.99.0"
+profile = "minimal"

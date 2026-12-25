@@ -1,6 +1,7 @@
 //! 用途ごとの建物の形：百貨店・店・団地・町工場・給油所・古い摩天楼・工場の設備・岸壁・碑。
 //! セルは足もとの真ん中が (0, 0, 0)（x：横、y：上、z：前）。
 
+use crate::core::paint::mats;
 use indexmap::IndexMap;
 use serde_json::json;
 
@@ -27,8 +28,8 @@ pub const QUAY: (f64, f64) = (41.0, 21.0);
 /// 岸壁の杭の間（m）
 pub const PILE: i64 = 8;
 
-const BOXES: [&str; 5] = ["hull_red", "hull_blue", "hull_orange", "hull_green", "hull_white"];
-const AWNING: [&str; 5] = ["hull_red", "hull_green", "hull_navy", "hull_orange", "hull_yellow"];
+const BOXES: [&str; 5] = [mats::ALU_RED, mats::ALU_BLUE, mats::ALU_ORANGE, mats::ALU_GREEN, mats::ALU_WHITE];
+const AWNING: [&str; 5] = [mats::ALU_RED, mats::ALU_GREEN, mats::ALU_NAVY, mats::ALU_ORANGE, mats::ALU_YELLOW];
 
 type Cells = IndexMap<[i64; 3], String>;
 
@@ -62,7 +63,7 @@ fn gas(w: i64, d: i64, r: &mut Rng) -> Vec<Vox> {
     let col = AWNING[r.integers(0, 5) as usize];
     k.fill(-a, 0.0, -c, a, 0.0, c, "concrete");
     let zr = -c + 4.0;
-    k.fill(-a, 6.0, zr, a, 6.0, c, "hull_white");
+    k.fill(-a, 6.0, zr, a, 6.0, c, mats::ALU_WHITE);
     for z in [zr, c] {
         k.fill(-a, 6.0, z, a, 6.0, z, col);
     }
@@ -74,7 +75,7 @@ fn gas(w: i64, d: i64, r: &mut Rng) -> Vec<Vox> {
     for x in [-2.0, 2.0] {
         k.fill(x, 1.0, 1.0, x, 2.0, 2.0, col);
     }
-    k.fill(-a, 1.0, -c, a, 3.0, -c + 2.0, "hull_white");
+    k.fill(-a, 1.0, -c, a, 3.0, -c + 2.0, mats::ALU_WHITE);
     k.fill(-a + 1.0, 2.0, -c + 2.0, a - 1.0, 2.0, -c + 2.0, "glass");
     k.fill(-a, 4.0, -c, a, 4.0, -c + 2.0, col);
     k.voxels()
@@ -132,7 +133,7 @@ fn furnace(w: i64, h: i64) -> Vec<Vox> {
 fn pipes(w: i64, _d: i64) -> Vec<Vox> {
     let mut k = Kit::new();
     let a = (w / 2) as f64;
-    for (z, m) in [(-1.0, "aluminum"), (0.0, "hull_yellow"), (1.0, "hull_white")] {
+    for (z, m) in [(-1.0, "aluminum"), (0.0, mats::ALU_YELLOW), (1.0, mats::ALU_WHITE)] {
         k.fill(-a, 5.0, z, a, 5.0, z, m);
     }
     let mut x = -a;
@@ -159,7 +160,7 @@ fn siding(n: i64, r: &mut Rng) -> Vec<Vox> {
     // 貨車
     let mut z = -c + 1.0;
     while z + 11.0 <= c {
-        k.fill(-3.0, 2.0, z, -1.0, 2.0, z + 9.0, "hull_black");
+        k.fill(-3.0, 2.0, z, -1.0, 2.0, z + 9.0, mats::ALU_BLACK);
         let m = BOXES[r.integers(0, 5) as usize];
         k.fill(-3.0, 3.0, z, -1.0, 4.0, z + 9.0, m);
         z += 12.0;
@@ -168,7 +169,7 @@ fn siding(n: i64, r: &mut Rng) -> Vec<Vox> {
     for z in [-c + 2.0, 0.0, c - 2.0] {
         k.fill(4.0, 2.0, z, 4.0, 6.0, z, "steel");
     }
-    k.fill(0.0, 7.0, -c + 1.0, 4.0, 7.0, c - 1.0, "hull_dark");
+    k.fill(0.0, 7.0, -c + 1.0, 4.0, 7.0, c - 1.0, mats::ALU_DARK);
     k.voxels()
 }
 
@@ -178,10 +179,10 @@ fn quay(w: i64, d: i64, seed: i64, era: u8) -> Vec<Vox> {
     let mut k = Kit::new();
     let (a, c) = ((w / 2) as f64, (d / 2) as f64);
     k.fill(-a, 0.0, -c, a, 0.0, c, if era == 0 { "clay" } else { "concrete" });
-    k.fill(-a, 1.0, c, a, 1.0, c, "hull_yellow");
+    k.fill(-a, 1.0, c, a, 1.0, c, mats::ALU_YELLOW);
     let mut x = -a + 4.0;
     while x < a {
-        k.fill(x, 1.0, c - 1.0, x, 1.0, c - 1.0, "hull_black");
+        k.fill(x, 1.0, c - 1.0, x, 1.0, c - 1.0, mats::ALU_BLACK);
         x += 8.0;
     }
     if era == 0 {
@@ -196,14 +197,14 @@ fn quay(w: i64, d: i64, seed: i64, era: u8) -> Vec<Vox> {
         // 門の形のクレーン
         for x in [-6.0, 6.0] {
             for z in [-3.0, c - 2.0] {
-                k.fill(x, 1.0, z, x, 20.0, z, "hull_orange");
+                k.fill(x, 1.0, z, x, 20.0, z, mats::ALU_ORANGE);
             }
-            k.fill(x, 20.0, -3.0, x, 20.0, c - 2.0, "hull_orange");
+            k.fill(x, 20.0, -3.0, x, 20.0, c - 2.0, mats::ALU_ORANGE);
         }
-        k.fill(-6.0, 20.0, 0.0, 6.0, 20.0, 1.0, "hull_orange");
-        k.fill(-1.0, 21.0, -8.0, 1.0, 21.0, c + 18.0, "hull_orange");
+        k.fill(-6.0, 20.0, 0.0, 6.0, 20.0, 1.0, mats::ALU_ORANGE);
+        k.fill(-1.0, 21.0, -8.0, 1.0, 21.0, c + 18.0, mats::ALU_ORANGE);
         k.fill(0.0, 14.0, c + 8.0, 0.0, 20.0, c + 8.0, "steel");
-        k.fill(-1.0, 21.0, 0.0, 1.0, 26.0, 0.0, "hull_orange");
+        k.fill(-1.0, 21.0, 0.0, 1.0, 26.0, 0.0, mats::ALU_ORANGE);
     }
     // コンテナ（6 × 2 × 2 m）
     let mut z = -c + 1.0;
@@ -229,11 +230,11 @@ fn shrine(w: i64, d: i64) -> Vec<Vox> {
     let z = -c + q + 1.0;
     k.shell(-p, 1.0, z - q, p, 4.0, z + q, "wood", crate::core::buildkit::Side::Mat("wood".into()), crate::core::buildkit::Side::Wall);
     k.clear(-1.0, 2.0, z + q, 1.0, 3.0, z + q);
-    crate::land::city::settlements::roof(&mut k, (-p - 1.0) as i64, (p + 1.0) as i64, 5, (z - q) as i64, (z + q) as i64, "hull_dark");
+    crate::land::city::settlements::roof(&mut k, (-p - 1.0) as i64, (p + 1.0) as i64, 5, (z - q) as i64, (z + q) as i64, mats::ALU_DARK);
     for x in [-2.0, 2.0] {
-        k.fill(x, 1.0, c - 1.0, x, 5.0, c - 1.0, "bar_red");
+        k.fill(x, 1.0, c - 1.0, x, 5.0, c - 1.0, mats::WOOD_RED);
     }
-    k.fill(-3.0, 6.0, c - 1.0, 3.0, 6.0, c - 1.0, "bar_red");
+    k.fill(-3.0, 6.0, c - 1.0, 3.0, 6.0, c - 1.0, mats::WOOD_RED);
     for (x, z) in [(-a, -c), (a, -c), (-a, c), (a, c)] {
         k.fill(x, 1.0, z, x, 4.0, z, "wood");
         k.ellipsoid(x, 6.0, z, 1.5, 2.0, 1.5, "plant", 2.0, true);
@@ -250,7 +251,7 @@ fn rampart(w: i64, d: i64, h: i64) -> Vec<Vox> {
         k.fill(x as f64, (h - 1) as f64, c as f64, x as f64, h as f64, c as f64, "rock");
     }
     if h > 10 {
-        crate::land::city::settlements::roof(&mut k, -a - 1, a + 1, h + 1, -c, c, "hull_dark");
+        crate::land::city::settlements::roof(&mut k, -a - 1, a + 1, h + 1, -c, c, mats::ALU_DARK);
     }
     k.voxels()
 }
@@ -276,8 +277,8 @@ fn deco(b: &Building, r: &mut Rng) -> Vec<Vox> {
     let s = 2.0;
     let half = |x: f64| (round_i(x / s) as i64 / 2).max(1);
     let ny = 8.max(round_i(b.h / s)) as i64;
-    let wall = ["clay", "concrete", "hull_cream"][r.integers(0, 3) as usize];
-    let trim = if wall == "clay" { "hull_cream" } else { "concrete" };
+    let wall = ["clay", "concrete", mats::ALU_CREAM][r.integers(0, 3) as usize];
+    let trim = if wall == "clay" { mats::ALU_CREAM } else { "concrete" };
     let mut v = Cells::new();
     let mut y0 = 0;
     let steps = [(1.0, 0.42), (0.76, 0.74), (0.5, 1.0)];
@@ -304,7 +305,7 @@ fn deco(b: &Building, r: &mut Rng) -> Vec<Vox> {
         y0 = y1;
         if k == 2 {
             for y in y1..y1 + 6 {
-                v.insert([0, y, 0], if y < y1 + 3 { "hull_gold" } else { "steel" }.into());
+                v.insert([0, y, 0], if y < y1 + 3 { mats::ALU_GOLD } else { "steel" }.into());
             }
         }
     }
@@ -337,19 +338,19 @@ pub fn skin(style: &str, era: u8, r: &mut Rng) -> Option<(&'static str, &'static
     let e = era.min(3) as usize;
     let pick = |v: &[&'static str], r: &mut Rng| v[r.integers(0, v.len() as i64) as usize];
     let walls: [&[&'static str]; 4] = match style {
-        "office" => [&["clay"], &["concrete", "hull_cream", "clay"], &["aluminum", "hull_white", "concrete"], &["hull_navy", "aluminum", "hull_dark"]],
-        "apartment" | "mixed" | "slab" => [&["clay", "wood"], &["concrete", "hull_cream"], &["hull_cream", "clay", "hull_white"], &["hull_white", "aluminum", "hull_dark"]],
-        "dept" => [&["hull_cream"], &["hull_cream", "concrete"], &["hull_white", "aluminum"], &["hull_white"]],
-        "store" => [&["hull_white"], &["hull_white"], &["hull_white", "hull_cream"], &["aluminum", "hull_dark"]],
+        "office" => [&["clay"], &["concrete", mats::ALU_CREAM, "clay"], &["aluminum", mats::ALU_WHITE, "concrete"], &[mats::ALU_NAVY, "aluminum", mats::ALU_DARK]],
+        "apartment" | "mixed" | "slab" => [&["clay", "wood"], &["concrete", mats::ALU_CREAM], &[mats::ALU_CREAM, "clay", mats::ALU_WHITE], &[mats::ALU_WHITE, "aluminum", mats::ALU_DARK]],
+        "dept" => [&[mats::ALU_CREAM], &[mats::ALU_CREAM, "concrete"], &[mats::ALU_WHITE, "aluminum"], &[mats::ALU_WHITE]],
+        "store" => [&[mats::ALU_WHITE], &[mats::ALU_WHITE], &[mats::ALU_WHITE, mats::ALU_CREAM], &["aluminum", mats::ALU_DARK]],
         "workshop" => [&["wood"], &["steel", "wood"], &["aluminum", "steel"], &["aluminum"]],
         _ => return None,
     };
     let wall = pick(walls[e], r);
     let sign = pick(&AWNING, r);
     let roof = match style {
-        "store" => "hull_white",
-        "workshop" => "hull_dark",
-        _ => if e == 0 { "hull_dark" } else { "concrete" },
+        "store" => mats::ALU_WHITE,
+        "workshop" => mats::ALU_DARK,
+        _ => if e == 0 { mats::ALU_DARK } else { "concrete" },
     };
     let name = match style {
         "office" => "ビル",
@@ -401,7 +402,7 @@ pub fn top(style: &str, era: u8, x: (i64, i64), z: (i64, i64), ny: i64, sign: &s
             for q in z.0..=z.1 {
                 if (q - z.0) % 3 != 2 {
                     for i in x.0..=x.1 {
-                        put(i, ny, q, if (q - z.0) % 3 == 0 { "glass" } else { "hull_dark" });
+                        put(i, ny, q, if (q - z.0) % 3 == 0 { "glass" } else { mats::ALU_DARK });
                     }
                 }
             }
@@ -418,7 +419,7 @@ pub fn top(style: &str, era: u8, x: (i64, i64), z: (i64, i64), ny: i64, sign: &s
         "dept" => {
             for y in 0..3 {
                 for i in -2..=2 {
-                    put(i, ny + y, z.1 - 1, if y == 2 { "hull_gold" } else { sign });
+                    put(i, ny + y, z.1 - 1, if y == 2 { mats::ALU_GOLD } else { sign });
                 }
             }
         }

@@ -19,15 +19,16 @@ pub const DIG_AMOUNT: f64 = 10.0;
 /// 1回くむと手に入る水（海や池の水は減らない）
 pub const WATER_AMOUNT: f64 = 20.0;
 /// 最初の所持品（詰まないように：精錬機・手回し発電機・太陽光パネル・タンクが作れて、少し飛べる）
-pub const STARTER_KIT: [(&str, f64); 4] = [("iron", 250.0), ("silica", 40.0), ("parts", 12.0), ("fuel", 600.0)];
+pub const STARTER_KIT: [(&str, f64); 9] = [("iron", 250.0), ("aluminum", 60.0), ("copper", 30.0), ("silica", 40.0), ("glass", 10.0), ("wood", 20.0),
+    ("cloth", 4.0), ("parts", 12.0), ("fuel", 600.0)];
 /// リスポーンしてもなくさない物（お金は口座にある扱い）
 pub const KEEP_ON_RESPAWN: [&str; 1] = ["credits"];
 /// サバイバルの目標（上から順に。画面の左上に出す）：(ID, 表示)
 pub const GOALS: [(&str, &str); 7] = [
-    ("ore", "地面を掘って鉱石を 30 集める（左クリック）"),
+    ("ore", "鉄鉱石を 30 集める（赤茶けた地面・鉱山を掘る）"),
     ("refiner", "精錬機を置く（I → 機器 → 精錬機）"),
-    ("iron", "精錬機に鉱石を入れて、鉄を受け取る（精錬機を E）"),
-    ("fuel", "燃料を 2000 ためる（硫黄鉱石・水を精錬。タンクの分も数える）"),
+    ("iron", "精錬機に鉄鉱石を入れて、鉄を受け取る（精錬機を E）"),
+    ("fuel", "燃料を 2000 ためる（硫黄鉱石か水を精錬）"),
     ("fly", "推進機の乗り物に乗って、高さ 50 m まで飛ぶ"),
     ("orbit", "軌道に乗る（近点が地表より上）"),
     ("moon", "月に降り立つ"),
@@ -214,8 +215,9 @@ fn exchange(world: &mut World, cid: &str, i: usize) -> Option<String> {
         let inv = &mut players[ai].inventory;
         let c = constructs.get_mut(cid)?;
         let d = c.devs[i].as_mut()?;
+        let inputs = devices::dev_proc_inputs(&dd, &d.state);
         let store = obj_mut(&mut d.state, "store");
-        for k in devices::dev_proc_inputs(&dd).keys() {
+        for k in &inputs {
             let amt = inv.shift_remove(k).unwrap_or(0.0);
             if amt != 0.0 {
                 let cur = store.f(k, 0.0);
@@ -223,7 +225,9 @@ fn exchange(world: &mut World, cid: &str, i: usize) -> Option<String> {
                 moved.push(format!("{} {amt:.0} 投入", reg.res_name(k)));
             }
         }
-        for k in devices::dev_proc_outputs(&dd) {
+        // できた物と、今の設定では使わない原料を返す（作る物を変えたとき、前の原料が残らないように）
+        let outs: Vec<String> = store.keys().filter(|k| !inputs.contains(k)).cloned().collect();
+        for k in outs {
             let amt = store.remove(&k).and_then(|v| v.as_f64()).unwrap_or(0.0);
             if amt >= 1e-6 {
                 let cur = inv.get(&k).copied().unwrap_or(0.0);
@@ -340,6 +344,12 @@ impl Addon for SurvivalRules {
         Self::gain(world, resource, DIG_AMOUNT);
     }
 
+    fn on_harvest(&mut self, world: &mut World, items: &[(&str, f64)]) {
+        for (res, n) in items {
+            Self::gain(world, res, *n);
+        }
+    }
+
     fn on_water(&mut self, world: &mut World, _hit: &Hit) -> bool {
         Self::gain(world, "water", WATER_AMOUNT);
         true
@@ -393,6 +403,6 @@ mod tests {
         let s = SurvivalRules::new();
         assert_eq!(s.name(), "survival");
         assert!(s.resource_rules());
-        assert_eq!(first_part(goal_text("ore")), "地面を掘って鉱石を 30 集める");
+        assert_eq!(first_part(goal_text("ore")), "鉄鉱石を 30 集める");
     }
 }

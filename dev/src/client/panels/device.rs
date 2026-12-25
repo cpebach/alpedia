@@ -5,7 +5,9 @@
 
 use crate::client::addon::PlayCtx;
 use crate::client::ui::{color, Act, Builder, Cx, Fld, Screen, TextId};
+use crate::client::play::text::{params_recipes, recipe_text};
 use crate::core::construct::Construct;
+use crate::core::devices;
 use crate::core::world::World;
 use crate::script::blocks;
 use crate::util::{Val, ValExt};
@@ -179,10 +181,21 @@ impl DevicePanel {
         let name = cx.field_text("name").trim().to_string();
         let c = &cx.app.world.constructs[&self.cid];
         let d = c.devs[i].as_ref().expect("機器");
-        let valve = (self.dtype == "valve").then(|| {
-            let o = d.state.f("open", 1.0);
-            format!("開き具合 {:.0}%{}", o * 100.0, if o <= 0.0 { "（閉）" } else { "" })
-        });
+        let valve = match self.dtype.as_str() {
+            "valve" => {
+                let o = d.state.f("open", 1.0);
+                Some(format!("開き具合 {:.0}%{}", o * 100.0, if o <= 0.0 { "（閉）" } else { "" }))
+            }
+            "thruster" => Some(format!("出力の上限 {:.0}%", crate::core::devices::thrust_limit(&d.state) * 100.0)),
+            "processor" => c.reg.device(&d.def).map(|dd| {
+                let rs = params_recipes(dd);
+                match devices::chosen_recipe(&d.state, rs.len()) {
+                    Some(k) => format!("作る物：{}", recipe_text(&c.reg, &rs[k])),
+                    None => "作る物：自動（ケイ砂・水・石などは、選んだときだけ使う）".into(),
+                }
+            }),
+            _ => None,
+        };
         let dup = same_named(c, &name).into_iter().filter(|k| *k != i).count();
         let mut lines = vec![format!("構築物: {}　種類: {}（{}）", c.name, self.type_name, d.def)];
         if name.is_empty() {
@@ -198,7 +211,7 @@ impl DevicePanel {
 }
 
 impl Screen<PlayCtx> for DevicePanel {
-    fn build(&mut self, b: &mut Builder<'_>, _play: &mut PlayCtx) {
+    fn build(&mut self, b: &mut Builder<'_>, play: &mut PlayCtx) {
         super::w::dim(b, 0.55);
         quad(b, -0.55, 0.4, 0.55, -0.4, color::PANEL);
         ta(b, &format!("{} の設定", self.type_name), 0.0, 0.37, 0.035, WHITE, (0.5, 0.0));
@@ -218,9 +231,11 @@ impl Screen<PlayCtx> for DevicePanel {
         bt(b, "同名に番号を振る", 0.29, 0.16, 0.2, 0.042, rgb(0.6, 0.45, 0.15), 0.0175,
            Act::on(|s: &mut DevicePanel, cx: &mut Cx<'_, PlayCtx>| s.number_all(cx)));
         self.info = Some(t(b, "", -0.5, 0.09, 0.018, GREY));
-        t(b, "同じ名前の機器は、コンピューターからまとめて動きます。\n\
+        if self.dtype != "processor" {
+            t(b, "同じ名前の機器は、コンピューターからまとめて動きます。\n\
               名前を分けると、ブロックの機器選択や api.device(\"名前\") で個別に制御できます。\n\
               （名前はキーボードで入力します。日本語の入力もできます）", -0.5, -0.09, 0.0155, GREY);
+        }
         self.valve = None;
         if self.dtype == "valve" {
             self.valve = Some(t(b, "", -0.5, -0.23, 0.02, WHITE));
@@ -236,9 +251,42 @@ impl Screen<PlayCtx> for DevicePanel {
                        }
                    }));
             }
+        } else if self.dtype == "processor" {
+            // 作る物を選ぶ（自動＋レシピごと。ボタンの名前は原料）
+            self.valve = Some(t(b, "", -0.5, -0.06, 0.019, [1.0, 0.85, 0.5, 1.0]));
+            let labels: Vec<String> = self.index(&play.world).map_or(vec![], |i| {
+                let c = &play.world.constructs[&self.cid];
+                let dd = c.devs[i].as_ref().and_then(|d| c.reg.device(&d.def));
+                dd.map_or(vec![], |dd| params_recipes(dd).iter().map(|r| {
+                    r.get("in").and_then(|v| v.as_object()).map_or(vec![], |o| o.keys().map(|k| c.reg.res_name(k)).collect()).join("＋")
+                }).collect())
+            });
+            for (k, lab) in std::iter::once("自動".to_string()).chain(labels).enumerate() {
+                let (x, y) = (-0.4 + (k % 5) as f64 * 0.2, -0.125 - (k / 5) as f64 * 0.055);
+                bt(b, &lab, x, y, 0.185, 0.045, if k == 0 { rgb(0.2, 0.5, 0.3) } else { BLUE }, 0.0165,
+                   Act::on(move |s: &mut DevicePanel, cx: &mut Cx<'_, PlayCtx>| {
+                       let Some(i) = s.index(&cx.app.world) else { return };
+                       let c = cx.app.world.constructs.get_mut(&s.cid).expect("構築物");
+                       let st = &mut c.devs[i].as_mut().expect("機器").state;
+                       if k == 0 {
+                           st.remove("recipe");
+                       } else {
+                           st.insert("recipe".into(), serde_json::json!(k - 1));
+                       }
+                       st.insert("progress".into(), serde_json::json!(0.0));
+                   }));
+            }
         } else if self.dtype == "thruster" {
-            t(b, "E で点火（電気を少し使う）。燃えている間は発電もする。\n\
-                  止める・出力を変えるには、タンクとのあいだにバルブを入れて、バルブで。", -0.5, -0.22, 0.0155, [1.0, 0.85, 0.5, 1.0]);
+            t(b, "E で点火（電気を少し使う）。燃えている間は発電もする。機体を傾ける・回す（スピン）には、出力の上限を下げて使う。", -0.5, -0.19, 0.0155, [1.0, 0.85, 0.5, 1.0]);
+            self.valve = Some(t(b, "", -0.5, -0.23, 0.02, WHITE));
+            for (k, v) in [0.02, 0.05, 0.1, 0.25, 0.5, 1.0].into_iter().enumerate() {
+                bt(b, &format!("{:.0}%", v * 100.0), -0.18 + k as f64 * 0.1, -0.245, 0.085, 0.042, BLUE, 0.0175,
+                   Act::on(move |s: &mut DevicePanel, cx: &mut Cx<'_, PlayCtx>| {
+                       let Some(i) = s.index(&cx.app.world) else { return };
+                       let c = cx.app.world.constructs.get_mut(&s.cid).expect("構築物");
+                       c.devs[i].as_mut().expect("機器").state.insert("limit".into(), serde_json::json!(v));
+                   }));
+            }
         }
         bt(b, "OK", 0.2, -0.33, 0.16, 0.042, rgb(0.2, 0.5, 0.3), 0.02, Act::on(|s: &mut DevicePanel, cx: &mut Cx<'_, PlayCtx>| s.ok(cx)));
         bt(b, "キャンセル", 0.38, -0.33, 0.16, 0.042, rgb(0.3, 0.3, 0.33), 0.02, Act::on(|_: &mut DevicePanel, cx: &mut Cx<'_, PlayCtx>| cx.close()));

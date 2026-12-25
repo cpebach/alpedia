@@ -94,7 +94,7 @@ fn check_mine(w: &World, c: &City) -> String {
         for k in 0..=(l / 1.0).ceil() as i64 {
             let q = v3::madd(*a, v3::sub(*b, *a), k as f64 / (l / 1.0).ceil().max(1.0));
             assert!(sdf(q) > 1.2, "{}：坑道がふさがっている {:.2}", c.name, sdf(q));
-            if v3::dist(q, a0) < 30.0 && *r != 1.75 {
+            if v3::dist(q, a0) < 30.0 && *r != 1.75 && *r != alpedia::land::city::cliffside::ROOM_R {
                 assert!(!solid(q) && !solid(v3::madd(q, v3::unit(q), -0.9)), "{}：坑道に建物の壁がある（{:.1} m）", c.name, v3::dist(q, a0));
             }
             n += 1;
@@ -104,12 +104,79 @@ fn check_mine(w: &World, c: &City) -> String {
         let b = c.bores[c.bores.len().min(2) - 1].1;
         pl.earth().unwrap().cave_a.iter().any(|q| v3::dist(*q, b) < 0.01)
     });
+    // 坑道の壁の奥を掘ると、その山の鉱石が出る（X-82）
+    let ore = alpedia::land::city::citylife::mine_ore(c);
+    let (a, b, r) = c.bores[c.bores.len() / 2];
+    let mid = v3::scl(v3::add(a, b), 0.5);
+    assert_eq!(pl.resource_at(v3::add(pl.center, v3::madd(mid, v3::unit(mid), -(r + 1.5)))), ore, "{} の鉱石", c.name);
     format!("{} {} くり抜き {}（{n} 点）", c.name, if nat { "天然の洞窟" } else if c.style.is_empty() { "掘った坑道" } else { "崖の坑道" }, c.bores.len())
+}
+
+/// 扉のある建物に歩いて入れるか（X-74）：どの扉も、すぐ外とすぐ内に、扉の下の面と同じくらいの高さの立てる所がある。
+/// (扉の数, 入れない扉 (町, 建物, 外か内か, 段差, 場所))
+fn doors(w: &World, m: &CityManager) -> (usize, Vec<(String, String, &'static str, f64, v3::V3)>) {
+    let (mut n, mut bad) = (0, vec![]);
+    for c in m.cities.iter().filter(|c| !c.blocks.is_empty() && c.decay < 0.3) {
+        let pl = &w.planets[c.host];
+        let items = plan(c, pl);
+        let occ: Vec<(HashSet<[i64; 3]>, f64)> = items.iter().map(|it| {
+            let r = it.vox.iter().map(|v| (0..3).map(|a| (v.0[a] as f64 + 0.5) * it.size).map(|x| x * x).sum::<f64>().sqrt()).fold(0.0, f64::max);
+            // 扉は開けて通るので、ふさがない
+            (it.vox.iter().filter(|v| !v.2.as_ref().is_some_and(|d| d["def"] == "door")).map(|v| v.0).collect(), r + 2.0)
+        }).collect();
+        for (k, it) in items.iter().enumerate() {
+            let ds: HashSet<[i64; 3]> = it.vox.iter().filter(|v| v.2.as_ref().is_some_and(|d| d["def"] == "door")).map(|v| v.0).collect();
+            for d in ds.iter().filter(|d| !ds.contains(&[d[0], d[1] - 1, d[2]])) {
+                n += 1;
+                let wall = |x: i64, z: i64| occ[k].0.contains(&[d[0] + x, d[1], d[2] + z]) || ds.contains(&[d[0] + x, d[1], d[2] + z]);
+                let ax = if wall(1, 0) || wall(-1, 0) { 2 } else { 0 };
+                let col = |a: usize| [it.rot[0][a], it.rot[1][a], it.rot[2][a]];
+                let at = v3::add(it.origin, v3::mv(&it.rot, [0, 1, 2].map(|a| (d[a] as f64 + if a == 1 { 0.0 } else { 0.5 }) * it.size)));
+                // 中は、扉のある壁から建物の真ん中へ向かう側
+                let mid: f64 = it.vox.iter().map(|v| v.0[ax] as f64).sum::<f64>() / it.vox.len() as f64;
+                let many = it.name.contains("家並み") || it.name.contains("層の町");
+                for s in [-1.0, 1.0] {
+                    let q = v3::madd(at, col(ax), s * (it.size / 2.0 + 0.45));
+                    let pts: Vec<v3::V3> = (0..44).map(|i| v3::madd(q, col(1), -1.6 + 0.1 * i as f64)).collect();
+                    let mut hit: Vec<bool> = pl.sdf(&pts).iter().map(|x| *x < 0.0).collect();
+                    for (j, jt) in items.iter().enumerate() {
+                        if v3::dist(jt.origin, q) < occ[j].1 {
+                            for (h, p) in hit.iter_mut().zip(&pts) {
+                                let l = v3::mv(&v3::transpose(&jt.rot), v3::sub(*p, jt.origin));
+                                *h |= occ[j].0.contains(&[0, 1, 2].map(|a| (l[a] / jt.size).floor() as i64));
+                            }
+                        }
+                    }
+                    for p in c.parts.iter().filter(|p| p.collide && v3::dist(c.to_world(p.c), q) < v3::norm(p.e) + 3.5) {
+                        for (h, x) in hit.iter_mut().zip(&pts) {
+                            let l = v3::sub(v3::mv(&v3::transpose(&c.r), v3::sub(*x, c.x)), p.c);
+                            *h |= (0..3).all(|a| v3::dot(l, p.a[a]).abs() <= p.e[a]);
+                        }
+                    }
+                    // 立てる面：下が埋まっていて、上 1.7 m が空いている
+                    let gap = (1..27).filter(|i| hit[i - 1] && (0..17).all(|j| !hit[i + j])).map(|i| -1.65 + 0.1 * i as f64).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(9.0);
+                    if gap.abs() > 0.7 {
+                        let side = if many { "どちらか" } else if (s > 0.0) == (mid > d[ax] as f64) { "内" } else { "外" };
+                        bad.push((c.name.clone(), it.name.clone(), side, gap, q));
+                    }
+                }
+            }
+        }
+    }
+    (n, bad)
 }
 
 fn look(seed: i64) {
     let w = world_of(seed);
     let m = CityManager::new(&w);
+    let (n, shut) = doors(&w, &m);
+    let mut by: HashMap<(String, &str), (usize, f64, String)> = HashMap::new();
+    for b in &shut {
+        let e = by.entry((b.1.clone(), b.2)).or_insert((0, b.3, b.0.clone()));
+        e.0 += 1;
+    }
+    eprintln!("[{seed}] 扉 {n} 入れない {} {by:?}", shut.len());
+    assert!(n > 2000 && shut.len() * 500 < n, "[{seed}] 入れない扉がある {shut:?}");
     let mut bad = vec![];
     for c in m.cities.iter().filter(|c| !c.style.is_empty() && c.kind == "surface" && matches!(c.style.as_str(), "santorini" | "cuenca")) {
         let (share, climb, buried) = walk(c, &w.planets[c.host]);

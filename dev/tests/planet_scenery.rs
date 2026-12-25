@@ -99,7 +99,7 @@ fn kit_shapes_and_furniture() {
     k.door(4.0, 1.0, 2.0, 4.0, 2.0, 2.0);
     let d = k.get(4, 1, 2).unwrap();
     assert_eq!(d.1.as_ref().unwrap()["def"], "door");
-    k.console(2, 1, 2, "+z", "こんにちは", "hull_dark", 1.2, [0.6, 1.0, 0.8]).unwrap();
+    k.console(2, 1, 2, "+z", "こんにちは", alpedia::core::paint::mats::ALU_DARK, 1.2, [0.6, 1.0, 0.8]).unwrap();
     assert_eq!(k.get(2, 2, 2).unwrap().1.as_ref().unwrap()["state"]["display"]["face"], 4);
     k.light(1, 1, 1, &LightOpt { group: Some("lobby".into()), ..Default::default() });
     assert_eq!(k.get(1, 1, 1).unwrap().1.as_ref().unwrap()["state"]["group"], "lobby");

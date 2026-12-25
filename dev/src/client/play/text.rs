@@ -11,7 +11,7 @@ use crate::util::{Val, ValExt};
 /// F1 の操作の説明
 pub const HELP: &str = "[操作]  （Esc →「操作とキー設定」・F1 でいつでも見られます）
 WASD 移動 / Space ジャンプ・上昇 / Ctrl 下降 / F ジェットパック
-マウス 視点 / 左クリック 削除・掘る / 右クリック 設置
+マウス 視点 / 左クリック 削除・掘る / 右クリック 設置 / ホイールクリック 塗る / B 塗る色を選ぶ
 I インベントリ / ホイール・数字キー アイテムバーの選択 / R 向き変更 / N 空中に新しい構築物
 E 機器の操作・操縦席に座る/降りる・街に固定・NPC と話す/取引 / V 三人称
 P 機器の設定（名前）／プログラム編集／アクチュエーターの動作設定
@@ -32,7 +32,11 @@ fn params<'a>(dd: &'a Val) -> &'a Val {
 
 /// 素材の名前
 pub fn mat_name(reg: &Registry, id: &str) -> String {
-    reg.get("materials", id).map(|m| m.s("name", id).to_string()).unwrap_or_else(|| id.to_string())
+    let name = reg.get("materials", id).map(|m| m.s("name", id).to_string()).unwrap_or_else(|| id.to_string());
+    match id.split_once('#') {
+        Some((_, c)) => format!("{name}（塗装 #{c}）"),
+        None => name,
+    }
 }
 
 /// 機器の今の状態を、遊ぶ人が読める言葉で
@@ -103,6 +107,10 @@ pub fn device_status_text(c: &Construct, i: usize, d: &Device, dd: &Val) -> Stri
             } else {
                 "待機中".into()
             };
+            let rs = params_recipes(dd);
+            if let Some(r) = crate::core::devices::chosen_recipe(st, rs.len()).map(|k| &rs[k]) {
+                out += &format!("　{}", recipe_text(reg, r));
+            }
             if !store.is_empty() {
                 out += &format!("　中: {}", reg.res_text(store.iter().map(|(k, v)| (k, v)), ", "));
             }
@@ -156,7 +164,7 @@ pub fn voxel_info(world: &mut World, cid: &str, i: usize) -> String {
             "valve" => "E 開閉・P 開き具合",
             "actuator" => "E 実行・P 動作の設定",
             "tank" => if surv { "E 手持ちの燃料を入れる" } else { "E 中身の切り替え" },
-            "processor" => if surv { "E 原料を入れる・できた物を受け取る" } else { "P 設定" },
+            "processor" => if surv { "E 原料を入れる・できた物を受け取る　P 作る物を選ぶ" } else { "P 設定" },
             "seat" => "E 座る",
             "custom" if beh == "bed" => "E 休む（ここからリスポーン）・P 名前",
             "custom" if beh == "elevator" => "E 同じ名前のエレベーターへ・P 名前（同じ名前どうしで行き来）",
@@ -210,4 +218,18 @@ pub fn nearby_label(t: &str, surv: bool) -> &'static str {
         "crank" => "回す",
         _ => "操作",
     }
+}
+
+/// 精錬機・加工機の定義のレシピ
+pub fn params_recipes(dd: &Val) -> &[Val] {
+    crate::core::devices::params_of(dd).list("recipes")
+}
+
+/// レシピの文：「ボーキサイト 10 → アルミニウム 4」
+pub fn recipe_text(reg: &crate::core::registry::Registry, r: &Val) -> String {
+    let side = |k: &str| {
+        let m: Vec<(String, f64)> = r.get(k).and_then(|x| x.as_object()).map(|o| o.iter().map(|(a, b)| (a.clone(), b.as_f64().unwrap_or(0.0))).collect()).unwrap_or_default();
+        reg.res_text(m.iter().map(|(k, v)| (k, v)), "、")
+    };
+    format!("{} → {}", side("in"), side("out"))
 }

@@ -9,6 +9,7 @@
 //! - anchored(V)：足もとの下にアンカーを足す（動かない物）
 //! - spawn(world, V, ...)：ワールドの姿勢に置く。spawn_on_map：地図の場所に置く。ensure(world, key, items)：無ければ作る（MOD 用）
 
+use crate::core::paint::mats;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -280,7 +281,7 @@ impl Kit {
         }
         Ok(self)
     }
-    /// 椅子：座面と背もたれ（f の向きに座る。既定 mat="hull_dark"）
+    /// 椅子：座面と背もたれ（f の向きに座る。既定 mat="aluminum#383b42"）
     pub fn chair(&mut self, x: i64, y: i64, z: i64, f: &str, mat: &str) -> Result<&mut Self, String> {
         let (_, fw) = axes(f)?;
         self.set([x, y, z], mat, None);
@@ -299,7 +300,7 @@ impl Kit {
         self.set([x + w - 1, y, z + d - 1], mat, None);
         self
     }
-    /// ソファ（既定 w=3, mat="carpet_red"）
+    /// ソファ（既定 w=3, mat="cloth#9e1f24"）
     pub fn sofa(&mut self, x: i64, y: i64, z: i64, f: &str, w: i64, mat: &str) -> Result<&mut Self, String> {
         let (ax, fw) = axes(f)?;
         for k in 0..w {
@@ -311,7 +312,7 @@ impl Kit {
         }
         Ok(self)
     }
-    /// ベッド：1×3 の敷き布団と枕元の板（既定 mat="cloth_white", frame="wood"）
+    /// ベッド：1×3 の敷き布団と枕元の板（既定 mat="cloth", frame="wood"）
     pub fn bed(&mut self, x: i64, y: i64, z: i64, f: &str, mat: &str, frame: &str) -> Result<&mut Self, String> {
         let (_, fw) = axes(f)?;
         for k in 0..3 {
@@ -325,7 +326,7 @@ impl Kit {
     /// 棚：背板と、段ごとに品物（既定 w=3, h=4, mat="wood", goods=None）
     #[allow(clippy::too_many_arguments)]
     pub fn shelf(&mut self, x: i64, y: i64, z: i64, f: &str, w: i64, h: i64, mat: &str, goods: Option<&[&str]>) -> Result<&mut Self, String> {
-        let goods: Vec<&str> = goods.map(|g| g.to_vec()).filter(|g| !g.is_empty()).unwrap_or_else(|| vec!["hull_red", "hull_blue", "hull_yellow", "cloth_white"]);
+        let goods: Vec<&str> = goods.map(|g| g.to_vec()).filter(|g| !g.is_empty()).unwrap_or_else(|| vec![mats::ALU_RED, mats::ALU_BLUE, mats::ALU_YELLOW, "cloth"]);
         let (ax, _) = axes(f)?;
         for k in 0..w {
             let p = add([x, y, z], ax, k);
@@ -336,7 +337,7 @@ impl Kit {
         }
         Ok(self)
     }
-    /// 操作盤：台と、表示つきのコンピューター（f の向きに表示。既定 mat="hull_dark", width=1.2, color=(0.6, 1.0, 0.8)）
+    /// 操作盤：台と、表示つきのコンピューター（f の向きに表示。既定 mat="aluminum#383b42", width=1.2, color=(0.6, 1.0, 0.8)）
     #[allow(clippy::too_many_arguments)]
     pub fn console(&mut self, x: i64, y: i64, z: i64, f: &str, text: &str, mat: &str, width: f64, color: V3) -> Result<&mut Self, String> {
         let face = facing(f)?;
@@ -392,9 +393,9 @@ impl Kit {
         self.set([x, y, z], "steel", Some(json!({"def": "battery", "dir": 2, "name": "バッテリー", "state": {"charge": charge}})));
         self
     }
-    /// じゅうたん（mat：None なら carpet_red）
+    /// じゅうたん（mat：None なら cloth#9e1f24）
     pub fn rug(&mut self, x0: f64, y: f64, z0: f64, x1: f64, z1: f64, mat: Option<&str>) -> &mut Self {
-        self.fill(x0, y, z0, x1, y, z1, mat.unwrap_or("carpet_red"))
+        self.fill(x0, y, z0, x1, y, z1, mat.unwrap_or(mats::CLOTH_RED))
     }
 }
 

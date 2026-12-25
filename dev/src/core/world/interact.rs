@@ -112,7 +112,7 @@ impl World {
             return;
         }
         let c = &self.constructs[&cid];
-        let mname = self.registry.get("materials", &c.mats[i]).map(|m| m.s("name", &c.mats[i]).to_string()).unwrap_or_else(|| c.mats[i].clone());
+        let mname = self.registry.material_val(&c.mats[i]).s("name", &c.mats[i]).to_string();
         let msg = format!("{cname}: {mname} / ボクセル {} / 質量 {:.1} t", c.n(), c.total_mass() / 1000.0);
         self.message(&msg);
     }

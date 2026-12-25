@@ -255,7 +255,7 @@ impl World {
         let cell = c.cells[i];
         let item = match &c.devs[i] {
             Some(d) => Item::Device(d.def.clone()),
-            None => Item::Material(c.mats[i].clone()),
+            None => Item::Material(crate::core::paint::base(&c.mats[i]).to_string()),
         };
         for p in &mut self.players {
             if p.seated.as_ref().map_or(false, |s| s.0 == cid && s.1 == cell) {
@@ -273,10 +273,29 @@ impl World {
             }
             Some(ps) => {
                 for p in ps {
-                    self.add_construct(p);
+                    self.add_part(&cid, p);
                 }
             }
         }
+        true
+    }
+
+    /// ホイールクリック：狙っているブロックを塗る（X-80）。hex："rrggbb"、空なら塗装をはがす。機器も塗れる。塗れたら true
+    pub fn paint(&mut self, hit: Option<&Hit>, hex: &str) -> bool {
+        if crate::net::sync::is_client(self) {
+            let look = crate::net::sync::look_at(self, hit);
+            crate::net::sync::forward_act(self, "paint", look, serde_json::json!({"color": hex}));
+            return true;
+        }
+        let Some(h) = hit.filter(|h| h.kind == "voxel") else { return false };
+        let Some(c) = h.construct.as_ref().and_then(|id| self.constructs.get_mut(id)) else { return false };
+        let Some(m) = c.mats.get_mut(h.index) else { return false };
+        let new = crate::core::paint::painted(m, Some(hex).filter(|x| !x.is_empty()));
+        if *m == new {
+            return false;
+        }
+        *m = new;
+        c.version += 1; // 見た目・保存・通信に知らせる（形と物理は変わらない）
         true
     }
 
@@ -292,10 +311,19 @@ impl World {
             let h = h.clone();
             return self.ask_addons(|a, w| a.on_water(w, &h).then_some(())).is_some();
         }
-        if h.kind != "terrain" {
+        if h.kind != "terrain" && h.kind != "tree" {
             return false;
         }
         let Some(pi) = h.planet.filter(|&k| k < self.planets.len()) else { return false };
+        if h.kind == "tree" {
+            // 木を切る（X-82）。その木はもう生えない
+            let pl = &mut self.planets[pi];
+            pl.felled.push(v3::sub(h.point, pl.center));
+            let items = crate::core::flora::SPECIES.get(h.extra.i("sp", 0).max(0) as usize).map_or(&[][..], |s| s.3);
+            self.each_addon(|a, w| a.on_harvest(w, items));
+            return true;
+        }
+        let grass = self.planets[pi].grass_at(h.point);
         let pl = &mut self.planets[pi];
         let res = pl.resource_at(h.point); // 掘る前の場所で判定
         pl.update_water(0.0); // 今までの穴の水を確かめておく（新しい穴は底から満ちる）
@@ -303,6 +331,9 @@ impl World {
         self.cave_in(pi, h.point, radius);
         let h = h.clone();
         self.each_addon(|a, w| a.on_dig(w, &h, &res));
+        if grass {
+            self.each_addon(|a, w| a.on_harvest(w, &[("plant", 3.0)]));
+        }
         true
     }
 

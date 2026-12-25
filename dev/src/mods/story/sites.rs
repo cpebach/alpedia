@@ -5,6 +5,7 @@
 //! - 景色の箱は惑星の地形（掘った跡は含まない）から毎回同じ形に作る（セーブには入らない）。
 //! - 構築物は最初に読み込んだときに 1 回だけ作る（StoryAddon::build_world）。そのあとはふつうの構築物としてセーブされる。
 
+use crate::core::paint::mats;
 use serde_json::json;
 
 use crate::core::buildkit::{anchor_dev, anchored, Vox};
@@ -298,7 +299,7 @@ pub fn solar_stand_voxels() -> Vec<Vox> {
         v.push(vx([x, 2, 0], "glass", dev("solar_panel", 2, Some("太陽光パネル"), None)));
     }
     for x in [-1, 0, 1] {
-        v.push(vx([x, 2, 1], "solar_navy", None));
+        v.push(vx([x, 2, 1], mats::GLASS_NAVY, None));
     }
     v
 }
@@ -328,7 +329,7 @@ pub fn signpost_voxels(board: &str) -> Vec<Vox> {
 /// ルミナス号の破片（地面に刺さったまま）。下の 1 つがアンカー
 pub fn debris_voxels(seed: i64) -> Vec<Vox> {
     let mut rng = Rng::new(seed);
-    let mat = ["hull_red", "hull_white", "hull_dark"][(seed % 3) as usize];
+    let mat = [mats::ALU_RED, mats::ALU_WHITE, mats::ALU_DARK][(seed % 3) as usize];
     let mut v = vec![vx([0, 0, 0], mat, None)];
     let n = rng.integers(1, 4);
     for _ in 0..n {
@@ -347,7 +348,7 @@ pub fn fence_voxels(w: i64, h: i64) -> Vec<Vox> {
     let mut v = vec![];
     for x in 0..w {
         for y in 0..h {
-            v.push(vx([x, y, 0], if (x + y) % 2 == 0 { "bar_red" } else { "bar_white" }, None));
+            v.push(vx([x, y, 0], if (x + y) % 2 == 0 { mats::WOOD_RED } else { mats::WOOD_WHITE }, None));
         }
     }
     v
@@ -374,7 +375,7 @@ pub fn barrels_voxels() -> Vec<Vox> {
     for x in [0, 1] {
         for z in [0, 1] {
             for y in [0, 1] {
-                v.push(vx([x, y, z], if (x + z) % 2 == 1 { "hull_red" } else { "hull_blue" }, None));
+                v.push(vx([x, y, z], if (x + z) % 2 == 1 { mats::ALU_RED } else { mats::ALU_BLUE }, None));
             }
         }
     }
@@ -394,8 +395,8 @@ pub fn desk_voxels() -> Vec<Vox> {
             v.push(vx([x, 0, z], "wood", None));
         }
     }
-    v.push(vx([1, 2, 0], "hull_orange", None));
-    v.push(vx([2, 2, 1], "hull_blue", None));
+    v.push(vx([1, 2, 0], mats::ALU_ORANGE, None));
+    v.push(vx([2, 2, 1], mats::ALU_BLUE, None));
     v
 }
 
@@ -412,7 +413,7 @@ pub fn decorations() -> Vec<Deco> {
         out.push((format!("deco_solar{k}"), "ソーラーパネル".into(), anchored(&solar_stand_voxels(), 1), (-22.0, 48.0 + k as f64 * 4.0, 0.0, 0.0), false));
     }
     let (sx, sz) = SHIP;
-    out.push(("deco_flag_ship".into(), "目印の旗".into(), anchored(&flag_voxels("hull_orange", 4, 2), 2), (sx + 7.5, sz - 3.0, 0.0, 0.0), false));
+    out.push(("deco_flag_ship".into(), "目印の旗".into(), anchored(&flag_voxels(mats::ALU_ORANGE, 4, 2), 2), (sx + 7.5, sz - 3.0, 0.0, 0.0), false));
     let mut rng = Rng::new(31);
     for k in 0..9 {
         let a = rng.uniform(-1.2, 1.2) + if k % 3 == 0 { std::f64::consts::PI } else { 0.0 };
@@ -420,11 +421,11 @@ pub fn decorations() -> Vec<Deco> {
         let yaw = rng.uniform(0.0, 180.0);
         out.push((format!("deco_debris{k}"), "ルミナス号の破片".into(), debris_voxels(k), (sx + a.sin() * r, sz + a.cos() * r, yaw, -0.2), true));
     }
-    for ((qx, qz), board, tag) in [(QUARRY_ORE, "rock", "ore"), (QUARRY_SULFUR, "hull_yellow", "sulfur")] {
+    for ((qx, qz), board, tag) in [(QUARRY_ORE, "rock", "ore"), (QUARRY_SULFUR, mats::ALU_YELLOW, "sulfur")] {
         out.push((format!("deco_sign_{tag}"), "採掘場の立て札".into(), anchored(&signpost_voxels(board), 2), (qx, qz - QUARRY_R - 2.0, 0.0, 0.0), false));
     }
     let (px, pz) = LPLAZA;
-    for (k, cloth) in ["hull_orange", "hull_blue", "hull_pink", "hull_green", "hull_yellow"].iter().enumerate() {
+    for (k, cloth) in [mats::ALU_ORANGE, mats::ALU_BLUE, mats::ALU_PINK, mats::ALU_GREEN, mats::ALU_YELLOW].iter().enumerate() {
         out.push((format!("deco_flag{k}"), "広場の旗".into(), anchored(&flag_voxels(cloth, 6, 2), 2), (px - 5.0 + k as f64 * 2.5, pz + 5.2, 0.0, 0.0), false));
     }
     out.push(("deco_desk".into(), "机と荷物".into(), anchored(&desk_voxels(), 2), (px - 4.5, pz - 2.5, 0.0, 0.0), false));
@@ -488,17 +489,17 @@ pub fn booster_cells(side: &str) -> Vec<Vox> {
     let ([cx, cy, cz], _) = booster_clamp_at(side);
     let s = if side == "前" { 1 } else { -1 };
     let (zc, zb) = (cz + s, cz + 2 * s);
-    let mut v = vec![vx([cx, cy, zc], "hull_orange", None)];
+    let mut v = vec![vx([cx, cy, zc], mats::ALU_ORANGE, None)];
     for (k, x) in [1, 3].iter().enumerate() {
         v.push(vx([*x, 0, zb], "steel", dev("thruster", 2, Some(&format!("ブースター{side}の推進機")), None)));
         v.push(vx([*x, 1, zb], "steel", dev("valve", 2, Some(&format!("バルブ ブースター{side}{}", k + 1)), Some(json!({"open": 0.0, "set": 1.0})))));
         v.push(vx([*x, 2, zb], "steel", dev("tank", 2, Some(&format!("ブースター{side}のタンク")), Some(json!({"contents": {"fuel": BOOSTER_FUEL}})))));
     }
     for y in 0..3 {
-        v.push(vx([2, y, zb], if y != 1 { "hull_orange" } else { "hull_white" }, None));
+        v.push(vx([2, y, zb], if y != 1 { mats::ALU_ORANGE } else { mats::ALU_WHITE }, None));
     }
     for x in [1, 2, 3] {
-        v.push(vx([x, 3, zb], "hull_red", None));
+        v.push(vx([x, 3, zb], mats::ALU_RED, None));
     }
     v
 }
@@ -549,7 +550,7 @@ pub fn ship_voxels(broken: bool, boosters: bool) -> Vec<Vox> {
     for x in 0..5 {
         for z in 0..5 {
             let d = deck(x, z);
-            let m = if d.is_some() { "steel" } else if z == 0 || z == 4 { "hull_red" } else { "hull_white" };
+            let m = if d.is_some() { "steel" } else if z == 0 || z == 4 { mats::ALU_RED } else { mats::ALU_WHITE };
             v.push(vx([x, 2, z], m, d));
         }
     }
@@ -558,25 +559,25 @@ pub fn ship_voxels(broken: bool, boosters: bool) -> Vec<Vox> {
     for x in [1, 2, 3] {
         v.push(vx([x, 3, 4], "glass", None));
     }
-    v.push(vx([0, 3, 4], "hull_red", None));
-    v.push(vx([4, 3, 4], "hull_red", None));
+    v.push(vx([0, 3, 4], mats::ALU_RED, None));
+    v.push(vx([4, 3, 4], mats::ALU_RED, None));
     for x in [0, 4] {
         for z in [1, 2, 3] {
-            v.push(vx([x, 3, z], "hull_white", None));
+            v.push(vx([x, 3, z], mats::ALU_WHITE, None));
         }
     }
     for x in [1, 2, 3] {
-        v.push(vx([x, 3, 0], "hull_white", None));
+        v.push(vx([x, 3, 0], mats::ALU_WHITE, None));
     }
-    v.push(vx([2, 4, 0], "hull_red", None));
+    v.push(vx([2, 4, 0], mats::ALU_RED, None));
     // 操縦室の屋根（前と上はガラス、縁は金）
     for x in [0, 4] {
         for z in [1, 2, 3] {
-            v.push(vx([x, 4, z], "hull_white", None));
+            v.push(vx([x, 4, z], mats::ALU_WHITE, None));
         }
     }
     for x in [1, 3] {
-        v.push(vx([x, 4, 0], "hull_white", None));
+        v.push(vx([x, 4, 0], mats::ALU_WHITE, None));
     }
     for x in [1, 2, 3] {
         v.push(vx([x, 4, 4], "glass", None));
@@ -588,13 +589,13 @@ pub fn ship_voxels(broken: bool, boosters: bool) -> Vec<Vox> {
     }
     for x in [0, 4] {
         for z in [1, 2, 3] {
-            v.push(vx([x, 5, z], "hull_gold", None));
+            v.push(vx([x, 5, z], mats::ALU_GOLD, None));
         }
     }
     let gold: [Cell; 5] = [[0, 3, 4], [4, 3, 4], [2, 4, 0], [-1, 0, 2], [5, 0, 2]];
     for e in v.iter_mut() {
         if gold.contains(&e.0) && e.2.is_none() {
-            e.1 = "hull_gold".into();
+            e.1 = mats::ALU_GOLD.into();
         }
     }
     if boosters {
@@ -605,8 +606,8 @@ pub fn ship_voxels(broken: bool, boosters: bool) -> Vec<Vox> {
         }
     }
     // ひれ
-    v.extend([vx([-1, 0, 2], "hull_red", None), vx([5, 0, 2], "hull_red", None), vx([2, 0, -1], "hull_red", None),
-              vx([2, 0, 5], "hull_red", None), vx([-1, 1, 2], "hull_white", None), vx([5, 1, 2], "hull_white", None)]);
+    v.extend([vx([-1, 0, 2], mats::ALU_RED, None), vx([5, 0, 2], mats::ALU_RED, None), vx([2, 0, -1], mats::ALU_RED, None),
+              vx([2, 0, 5], mats::ALU_RED, None), vx([-1, 1, 2], mats::ALU_WHITE, None), vx([5, 1, 2], mats::ALU_WHITE, None)]);
     if broken {
         v.retain(|e| !SHIP_HOLES.contains(&e.0) && !SHIP_THRUSTERS.contains(&e.0));
     }
@@ -622,14 +623,14 @@ pub fn cart_voxels(legs: &[((i64, i64), i64)]) -> Vec<Vox> {
     }
     for x in 8..12 {
         for z in 0..3 {
-            v.push(vx([x, 1, z], "hull_orange", None));
+            v.push(vx([x, 1, z], mats::ALU_ORANGE, None));
         }
     }
     for z in [0, 2] {
-        v.push(vx([11, 2, z], "hull_orange", None));
+        v.push(vx([11, 2, z], mats::ALU_ORANGE, None));
     }
     for z in [0, 2] {
-        v.push(vx([8, 2, z], "hull_orange", None));
+        v.push(vx([8, 2, z], mats::ALU_ORANGE, None));
     }
     for ((x, z), y0) in legs {
         let lo = (*y0).min(0);
@@ -663,7 +664,7 @@ pub fn rocket_voxels() -> Vec<Vox> {
                 v.push(vx([x, y, z], "steel", dev("tank", 2, Some("燃料タンク"), Some(json!({"contents": {"fuel": 800.0}})))));
             }
             for y in 4..10 {
-                v.push(vx([x, y, z], if y == 6 { "hull_red" } else { "hull_white" }, None));
+                v.push(vx([x, y, z], if y == 6 { mats::ALU_RED } else { mats::ALU_WHITE }, None));
             }
             for y in [10, 11] {
                 if [x, y, z] == ROCKET_SEAT {
@@ -673,20 +674,20 @@ pub fn rocket_voxels() -> Vec<Vox> {
                 } else if edge {
                     v.push(vx([x, y, z], "glass", None)); // 窓
                 } else {
-                    v.push(vx([x, y, z], "hull_white", None));
+                    v.push(vx([x, y, z], mats::ALU_WHITE, None));
                 }
             }
-            v.push(vx([x, 12, z], "hull_white", None));
+            v.push(vx([x, 12, z], mats::ALU_WHITE, None));
         }
     }
-    v.push(vx([1, 13, 1], "hull_red", None));
+    v.push(vx([1, 13, 1], mats::ALU_RED, None));
     for (a, bxx, d) in [(BOOSTER_ACTS[0], -2, 1), (BOOSTER_ACTS[1], 4, 0)] {
         v.push(vx(a, "steel", dev("actuator", d, Some("ブースターの分離"), None)));
         v.push(vx([bxx, 0, 1], "steel", dev("thruster", 2, Some("ブースター"), None)));
         for y in 1..7 {
-            v.push(vx([bxx, y, 1], "hull_white", None));
+            v.push(vx([bxx, y, 1], mats::ALU_WHITE, None));
         }
-        v.push(vx([bxx, 7, 1], "hull_red", None));
+        v.push(vx([bxx, 7, 1], mats::ALU_RED, None));
     }
     v
 }
@@ -700,7 +701,7 @@ pub fn pod_voxels() -> Vec<Vox> {
                 if [x, y, z].iter().filter(|c| **c == 0 || **c == 2).count() == 3 {
                     continue; // 角を落として丸く
                 }
-                let mut mat = if y == 1 { "hull_orange" } else { "hull_white" };
+                let mut mat = if y == 1 { mats::ALU_ORANGE } else { mats::ALU_WHITE };
                 if (x, y, z) == (1, 1, 2) {
                     mat = "glass";
                 }
@@ -758,7 +759,7 @@ pub fn beacon_voxels() -> Vec<Vox> {
     v.push(vx([1, 4, 1], "steel", dev("computer", 4, Some("救難ビーコン"), Some(json!({"script": "beacon.py", "display": {
         "text": "救難ビーコン\n（E で起動）", "face": 4, "width": 1.4, "color": [1, 0.8, 0.6], "background": [0.08, 0.02, 0.02, 0.9]}})))));
     v.push(vx([1, 5, 1], "aluminum", dev("antenna", 2, Some("アンテナ"), None)));
-    v.push(vx([1, 6, 1], "hull_red", None));
+    v.push(vx([1, 6, 1], mats::ALU_RED, None));
     v
 }
 
@@ -817,9 +818,9 @@ pub fn gate_voxels() -> Vec<Vox> {
     }
     v.push(vx([0, 3, 0], "steel", dev("battery", 2, Some("バッテリー"), None)));
     v.push(vx([0, 3, 1], "steel", dev("actuator", 4, Some("遮断機のモーター"), Some(json!({"preset": {"action": "rotate", "amount": 90.0, "speed": 40.0}})))));
-    v.push(vx([0, 3, 2], "bar_red", None));
+    v.push(vx([0, 3, 2], mats::WOOD_RED, None));
     for x in 1..10 {
-        v.push(vx([x, 3, 2], if (x / 2) % 2 == 0 { "bar_red" } else { "bar_white" }, None));
+        v.push(vx([x, 3, 2], if (x / 2) % 2 == 0 { mats::WOOD_RED } else { mats::WOOD_WHITE }, None));
     }
     v
 }
@@ -833,7 +834,7 @@ pub fn bike_voxels() -> Vec<Vox> {
             if corners.contains(&(x, z)) {
                 v.push(vx([x, 0, z], "steel", dev("jet", 2, Some("推進機"), None))); // 空気を吸うジェット（A-01）
             } else {
-                v.push(vx([x, 0, z], "hull_blue", None));
+                v.push(vx([x, 0, z], mats::ALU_BLUE, None));
             }
         }
     }
@@ -901,10 +902,10 @@ pub fn crane_voxels() -> Vec<Vox> {
     // 旋回クレーン：モーター（出力は上）→ 柱 → 腕（+X へ）→ 荷物
     v.push(vx([1, 1, 1], "steel", dev("actuator", 2, Some("クレーンの旋回"), Some(json!({"rot_speed": 45.0})))));
     for y in [2, 3, 4] {
-        v.push(vx([1, y, 1], "hull_orange", None));
+        v.push(vx([1, y, 1], mats::ALU_ORANGE, None));
     }
     for x in 1..6 {
-        v.push(vx([x, 5, 1], if x % 2 == 1 { "hull_orange" } else { "bar_white" }, None));
+        v.push(vx([x, 5, 1], if x % 2 == 1 { mats::ALU_ORANGE } else { mats::WOOD_WHITE }, None));
     }
     v.push(vx([5, 4, 1], "steel", None));
     for c in CRANE_CRATE {
@@ -916,7 +917,7 @@ pub fn crane_voxels() -> Vec<Vox> {
     v.push(vx([7, 1, -2], "steel", dev("actuator", 2, Some("扉のモーター"), Some(json!({"rot_speed": 60.0})))));
     for y in [2, 3, 4] {
         for z in [-2, -1, 0] {
-            v.push(vx([7, y, z], if y == 2 { "hull_red" } else { "hull_white" }, None));
+            v.push(vx([7, y, z], if y == 2 { mats::ALU_RED } else { mats::ALU_WHITE }, None));
         }
     }
     v
@@ -965,7 +966,7 @@ def tick(api):
     tank = sum(t.contents.get("fuel", 0) for t in api.devices("tank"))
     r = st.get("精錬機", {})
     f = st.get("加工機", {})
-    names = {"ore": "鉱石", "sulfur": "硫黄鉱石", "iron": "鉄", "silica": "ケイ砂", "fuel": "燃料", "parts": "機械部品"}
+    names = {"ore": "鉄鉱石", "sulfur": "硫黄鉱石", "iron": "鉄", "silica": "ケイ砂", "fuel": "燃料", "parts": "機械部品"}
     def fmt(s):
         return "、".join(f"{names.get(k, k)} {v:.0f}" for k, v in s.items() if v >= 0.5) or "空"
     api.display(f"工場\n精錬機：{fmt(r)}\n加工機：{fmt(f)}\n燃料タンク：{tank:.0f}", width=2.4,
@@ -981,7 +982,7 @@ pub fn kdrone_voxels() -> Vec<Vox> {
         }
     }
     v[4] = vx([0, 0, 0], "steel", dev("battery", 2, Some("バッテリー"), None));
-    v.push(vx([0, 1, 0], "hull_red", None));
+    v.push(vx([0, 1, 0], mats::ALU_RED, None));
     v.push(vx([0, 0, 2], "glass", None));
     for (dx, dz) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
         v.push(vx([dx * 2, 0, dz * 2], "steel", None));

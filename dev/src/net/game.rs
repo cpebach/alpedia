@@ -260,6 +260,7 @@ pub struct HostSession {
     cons: ConsTracker,
     meta: MetaTracker,
     craters: Vec<usize>,
+    felled: Vec<usize>,
     addon_sent: HashMap<String, String>,
     files: FileSync,
     shared: Rc<RefCell<HostShared>>,
@@ -308,6 +309,7 @@ impl HostSession {
             cons: ConsTracker::new(),
             meta: MetaTracker::new(),
             craters: world.planets.iter().map(|p| p.craters.len()).collect(),
+            felled: world.planets.iter().map(|p| p.felled.len()).collect(),
             addon_sent: HashMap::new(),
             files,
             shared: shared.clone(),
@@ -455,6 +457,11 @@ impl HostSession {
         }
         let mut craters = vec![];
         for (k, pl) in world.planets.iter().enumerate() {
+            // 切った木：増えたら全部送る（数は少ない）
+            if self.felled.get(k).is_some_and(|n| *n != pl.felled.len()) {
+                self.felled[k] = pl.felled.len();
+                craters.push(json!({"p": k, "from": pl.craters.len(), "felled": pl.felled}));
+            }
             let n = pl.craters.len();
             let n0 = self.craters.get(k).copied().unwrap_or(0);
             if n != n0 {
@@ -823,7 +830,7 @@ fn hit_from(w: &mut World, k: usize, v: &Val) -> Option<Hit> {
     let eye = v.v3("eye").unwrap_or_else(|| p.eye());
     let look = v.v3("look").unwrap_or([0.0, 0.0, 1.0]);
     let reach = p.defn.f("reach", 8.0);
-    w.raycast(eye, look, reach)
+    w.raycast_aim(eye, look, reach)
 }
 
 /// 参加者 k の操作をホストのワールドで行う（world.actor は k）
@@ -835,8 +842,13 @@ fn act(w: &mut World, k: usize, v: &Val) {
                 w.remove(Some(&h));
             }
         }
+        "paint" => {
+            if let Some(h) = hit_from(w, k, v) {
+                w.paint(Some(&h), v.s("color", ""));
+            }
+        }
         "dig" => {
-            if let Some(h) = hit_from(w, k, v).filter(|h| h.kind == "terrain" || h.kind == "water") {
+            if let Some(h) = hit_from(w, k, v).filter(|h| ["terrain", "water", "tree"].contains(&h.kind.as_str())) {
                 w.dig(Some(&h), 0.8);
             }
         }

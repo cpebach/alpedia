@@ -141,7 +141,7 @@ fn segment_and_train_blocks() {
     let v = build::segment(12, 0.0, "rock", "shelf", (false, false), Some((1, 4.0, 3.0)), build::Lay::Double);
     assert!(v.iter().any(|x| x.0[1] < -2 && x.0[0] > build::SEG_W / 2), "谷側（右）の下に支え");
     assert!(v.iter().any(|x| x.0[1] > 3 && x.0[0] == 0), "山側（左）に擁壁");
-    let v = build::train("hull_red", 3);
+    let v = build::train(alpedia::core::paint::mats::ALU_RED, 3);
     let def = |x: &([i64; 3], String, Option<Val>)| x.2.as_ref().and_then(|d| d.get("def")).and_then(|d| d.as_str()).map(String::from);
     let hinges: Vec<_> = v.iter().filter(|x| def(x).as_deref() == Some("hinge")).collect();
     // 車両の間ごとに、左右と上下の 2 つ

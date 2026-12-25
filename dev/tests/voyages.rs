@@ -312,12 +312,12 @@ fn standing_on_a_turning_ferry() {
 
 #[test]
 fn long_train_can_be_walked_through() {
-    let v = build::long_train("hull_red");
+    let v = build::long_train(alpedia::core::paint::mats::ALU_RED);
     assert_eq!(names(&v, "bed").len(), 3);
     assert_eq!(names(&v, "computer").iter().filter(|n| *n == build::KIOSK).count(), 1);
     assert_eq!(v.iter().map(|x| x.0).collect::<HashSet<_>>().len(), v.len(), "同じセルに 2 つ置かない");
     // 車輪・連結器・電池は普通の電車と同じ
-    let old = build::train("hull_red", 3);
+    let old = build::train(alpedia::core::paint::mats::ALU_RED, 3);
     let key = |v: &[alpedia::core::buildkit::Vox], def: &str| {
         let mut k: Vec<([i64; 3], i64)> = v.iter().filter(|x| x.2.as_ref().map_or(false, |d| d["def"] == def)).map(|x| (x.0, x.2.as_ref().unwrap()["dir"].as_i64().unwrap())).collect();
         k.sort();

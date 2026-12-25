@@ -8,6 +8,8 @@ use std::path::{Component, Path, PathBuf};
 
 use indexmap::IndexMap;
 
+use super::paint;
+
 use crate::util::val::{as_f64, read_json, truthy};
 use crate::util::{paths, Dict, Val, ValExt};
 
@@ -46,7 +48,8 @@ pub fn deep_merge(base: &Val, over: &Dict) -> Dict {
             continue;
         }
         let nv = match (v.as_object(), out.get(k).and_then(|c| c.as_object())) {
-            (Some(vd), Some(_)) => Val::Object(deep_merge(&out[k], vd)),
+            // 値段は継ぎ足さずに置き換える（コンクリートに岩の値段が足されないように。X-82）
+            (Some(vd), Some(_)) if k != "cost" => Val::Object(deep_merge(&out[k], vd)),
             _ => v.clone(),
         };
         out.insert(k.clone(), nv);
@@ -317,14 +320,15 @@ impl Registry {
         true
     }
 
+    /// 定義（無ければ None）。塗った素材（"素材#rrggbb"。X-80）は元の素材の定義
     pub fn get(&self, cat: &str, id: &str) -> Option<&Val> {
-        self.defs.get(cat)?.get(id)
+        self.defs.get(cat)?.get(if cat == "materials" { paint::base(id) } else { id })
     }
 
     /// 素材の定義（無ければ "rock"）
     pub fn material_val(&self, id: &str) -> &Val {
         let m = &self.defs["materials"];
-        if let Some(x) = m.get(id) {
+        if let Some(x) = m.get(paint::base(id)) {
             if truthy(x) {
                 return x;
             }
@@ -332,9 +336,14 @@ impl Registry {
         m.get("rock").unwrap_or_else(|| ROCK_VAL.get_or_init(|| defaults()["materials"].clone()))
     }
 
+    /// 素材の色（塗ってあれば塗った色）
+    pub fn material_color(&self, id: &str) -> [f64; 3] {
+        paint::color(id).or_else(|| self.material_val(id).v3("color")).unwrap_or([0.6; 3])
+    }
+
     /// 素材の物理の値（無ければ "rock"、それも無ければ既定値）
     pub fn material(&self, id: &str) -> &MaterialDef {
-        if let Some(m) = self.mats.get(id) {
+        if let Some(m) = self.mats.get(paint::base(id)) {
             return m;
         }
         if let Some(m) = self.mats.get("rock") {

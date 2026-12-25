@@ -19,6 +19,7 @@ use crate::client::play::view::WorldView;
 use crate::client::sound;
 use crate::client::ui::{half_width, to_ui, OvId, Overlay, Txt, Ui};
 use crate::core::hooks::{Hit, Item};
+use crate::core::paint;
 use crate::core::world::World;
 use crate::net::client::{ClientSession, JoinResult};
 use crate::net::game::{HostCfg, HostSession};
@@ -108,7 +109,7 @@ impl Hud {
         let mut ov = Overlay::new(gfx, HUD_BIN);
         let lines = ov.label(gfx, "", 0.0, 0.0, Txt::new(0.026).anchor(0.0, 0.0).bg(BG));
         let msg = ov.label(gfx, "", 0.0, 0.0, Txt::new(0.024).anchor(0.0, 1.0).bg(BG));
-        let aim = ov.label(gfx, "", 0.0, 0.0, Txt::new(0.022).anchor(0.5, 0.0).align(1).bg(BG));
+        let aim = ov.label(gfx, "", 0.0, 0.0, Txt::new(0.022).anchor(1.0, 0.0).align(0).bg(BG));
         let item = ov.label(gfx, "", 0.0, 0.0, Txt::new(0.022).anchor(0.5, 1.0).align(1).bg(BG));
         let near = ov.label(gfx, "", 0.0, 0.0, Txt::new(0.022).anchor(1.0, 0.5).align(0).bg(BG));
         let cross = ov.panel(gfx, [-0.003, -0.003, 0.003, 0.003], [1.0, 1.0, 1.0, 0.9]);
@@ -170,6 +171,8 @@ pub struct PlayScene {
     third_before_seat: bool,
     sel: usize,
     dir_index: usize,
+    /// ホイールを押したまま塗っている（最後に塗ったブロック）
+    painting: Option<Option<(String, usize)>>,
     // 狙っている物
     hit: Option<Hit>,
     aim_txt: String,
@@ -194,7 +197,7 @@ pub struct PlayScene {
     vfov: f64,
     ui_was_open: bool,
     leave: Option<LeaveAction>,
-    /// 動作の確かめ：環境変数 ALPEDIA_AUTOKEYS="フレーム:キー,…"（キーは設定のキーの名前・"click0"/"click1"・
+    /// 動作の確かめ：環境変数 ALPEDIA_AUTOKEYS="フレーム:キー,…"（キーは設定のキーの名前・"click0"/"click1"/"click2"・
     /// "turn:dx:dy"（マウスの量）・"look:x:y:z:度"（見る向き）・"hold:キー"/"release:キー"）
     autokeys: Vec<(u64, String)>,
     frame_no: u64,
@@ -290,7 +293,7 @@ impl PlayScene {
         let mut s = PlayScene {
             play, ui: Ui::new(), mod_hud, hud, touch_hud, addons: vec![], addon_err: HashSet::new(), reqs: vec![], wv, host: None, client: None, editing: None,
             bodies: HashMap::new(), labels: HashMap::new(), held: HashSet::new(), grabbed: false, alt_free: false, yaw_fwd: None,
-            pitch: 0.0, third: false, was_seated: false, third_before_seat: false, sel: 0, dir_index: 0, hit: None,
+            pitch: 0.0, third: false, was_seated: false, third_before_seat: false, sel: 0, dir_index: 0, painting: None, hit: None,
             aim_txt: String::new(), near_list: vec![], show_help: false, debug_hud: false, mod_hide_hud: false, cam_override: None,
             acc: 0.0, phys_rest: None, lit: HashSet::new(), snd_t: 0.0, perf: Perf::default(), origin: [0.0; 3], cam_fwd: [1.0, 0.0, 0.0],
             cam_up: [0.0, 0.0, 1.0], vfov: 60.0, ui_was_open: false, leave: None, autokeys: parse_autokeys(), frame_no: 0,
@@ -395,6 +398,9 @@ impl PlayScene {
                 let (x, y) = self.ui.mouse;
                 self.touch_hud.up(gfx, &self.play.cfg, MOUSE, x, y);
             }
+            if kind == "button" && ev.a < 0.5 && ev.n == 2 {
+                self.painting = None;
+            }
             if kind == "cursor" && self.ui.is_empty() {
                 let (x, y) = to_ui(gfx, ev.a, ev.b);
                 self.ui.mouse = (x, y);
@@ -461,11 +467,13 @@ impl PlayScene {
                 }
             } else if kind == "button" && ev.a > 0.5 {
                 self.click(ev.n);
+                self.painting = (ev.n == 2 && !self.held.contains("left shift")).then(|| self.aimed_block());
             } else if kind == "wheel" && ev.a != 0.0 {
                 let d: i64 = if ev.a > 0.0 { -1 } else { 1 };
                 self.sel = (self.sel as i64 + d).rem_euclid(9) as usize;
             } else if kind == "focus" && ev.a < 0.5 {
                 self.held.clear();
+                self.painting = None;
                 self.touch_hud.release_all(gfx);
             }
         }
@@ -484,7 +492,39 @@ impl PlayScene {
         }
     }
 
-    /// 左：壊す・掘る、右：置く
+    /// 狙っているブロック（構築物, 番号）
+    fn aimed_block(&self) -> Option<(String, usize)> {
+        let h = self.hit.as_ref().filter(|h| h.kind == "voxel")?;
+        Some((h.construct.clone()?, h.index))
+    }
+
+    /// 狙っているブロックの色（塗っていなければ元の色）"rrggbb"
+    fn aimed_color(&self) -> Option<String> {
+        let (cid, i) = self.aimed_block()?;
+        let c = self.play.world.constructs.get(&cid)?;
+        let m = c.mats.get(i)?;
+        let own = c.devs.get(i).and_then(|d| d.as_ref()).and_then(|d| c.reg.device(&d.def)).and_then(|d| d.v3("color"));
+        Some(paint::hex(paint::color(m).or(own).unwrap_or_else(|| c.reg.material_color(m))))
+    }
+
+    /// 真ん中：塗る。左 Shift を押していれば色を取る（X-80）
+    fn paint_block(&mut self) {
+        if self.held.contains("left shift") {
+            if let Some(h) = self.aimed_color() {
+                panels::paint::pick(&mut self.play, &h);
+                self.play.world.message(&format!("塗る色を #{h} にしました"));
+                self.sfx("click");
+            }
+            return;
+        }
+        let hex = panels::paint::current(&self.play.cfg);
+        let hit = self.hit.clone();
+        if self.play.world.paint(hit.as_ref(), &hex) {
+            self.sfx("place");
+        }
+    }
+
+    /// 左：壊す・掘る、右：置く、真ん中：塗る
     fn click(&mut self, button: i64) {
         let seated = self.play.world.local_player().seated.is_some();
         let Some(hit) = self.hit.clone().filter(|_| !seated) else {
@@ -498,11 +538,13 @@ impl PlayScene {
                 if self.play.world.remove(Some(&hit)) {
                     self.sfx("break");
                 }
-            } else if (hit.kind == "terrain" || hit.kind == "water") && self.play.world.dig(Some(&hit), 0.8) {
+            } else if ["terrain", "water", "tree"].contains(&hit.kind.as_str()) && self.play.world.dig(Some(&hit), 0.8) {
                 self.sfx("dig");
             }
         } else if button == 1 {
             self.place(Some(&hit));
+        } else if button == 2 {
+            self.paint_block();
         }
     }
 
@@ -751,6 +793,10 @@ impl PlayScene {
         } else if is("inventory", "i") {
             let s = panels::inventory(&mut self.play, self.sel);
             self.open(gfx, s);
+        } else if is("paint_menu", "b") {
+            let aimed = self.aimed_color();
+            let s = panels::paint_panel(&mut self.play, aimed);
+            self.open(gfx, s);
         } else if is("map", "k") {
             self.open_map(gfx, None);
         } else if is("edit_script", "p") {
@@ -826,7 +872,9 @@ impl PlayScene {
             out.extend(more);
             let mut keyed: Vec<((f64, f64), Nearby)> = out.into_iter().map(|t| {
                 let pr: f64 = addons.iter().map(|a| a.nearby_priority(&cx, &t.hit)).sum();
-                ((pr, t.dist), t)
+                // 操縦席は 1.5 m 近い物として扱う（ロケットの席の横で E を押すと、推進機が点火していた。X-77）
+                let seat = t.hit.construct.as_ref().and_then(|c| cx.play.world.constructs.get(c)).is_some_and(|c| c.dev_type(t.hit.index) == Some("seat"));
+                ((pr, t.dist - if seat { 1.5 } else { 0.0 }), t)
             }).collect();
             keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
             out = keyed.into_iter().take(4).map(|x| x.1).collect();
@@ -932,7 +980,7 @@ impl PlayScene {
         } else {
             let p = self.play.world.local_player();
             let (eye, reach) = (p.eye(), p.defn.f("reach", 8.0));
-            self.play.world.raycast(eye, look, reach)
+            self.play.world.raycast_aim(eye, look, reach)
         };
         self.hit = hit.clone();
         let origin = self.origin;
@@ -1003,9 +1051,17 @@ impl PlayScene {
                 } else if creative {
                     format!("{pname} の地面（左クリックで掘る）")
                 } else {
-                    let res = pl.map(|p| w.registry.res_name(&p.resource_at(h.point))).unwrap_or_default();
+                    let res = pl.map(|p| w.registry.res_name(&p.resource_at(h.point)) + if p.grass_at(h.point) { "・草" } else { "" }).unwrap_or_default();
                     format!("{pname} の地面：{res}（左クリックで掘る）")
                 };
+            }
+            "tree" => {
+                gfx.show(hl, false);
+                gfx.show(gh, false);
+                let w = &self.play.world;
+                let sp = &crate::core::flora::SPECIES[h.extra.i("sp", 0).clamp(0, 15) as usize];
+                let got: Vec<String> = sp.3.iter().map(|(r, a)| format!("{} {a:.0}", w.registry.res_name(r))).collect();
+                self.aim_txt = format!("{}（左クリックで切る{}）", sp.2, if w.creative() { String::new() } else { format!("：{}", got.join("・")) });
             }
             _ => {
                 gfx.show(hl, false);
@@ -1148,7 +1204,8 @@ impl PlayScene {
         }
         let items: Vec<Option<Item>> = w.local_player().hotbar.clone().unwrap_or_default();
         let allowed: Vec<bool> = items.iter().map(|it| it.as_ref().map_or(false, |i| w.item_allowed(i))).collect();
-        let state = format!("{:?}{}{:?}", items, self.sel, allowed);
+        let col = panels::paint::current(&self.play.cfg);
+        let state = format!("{:?}{}{:?}{col}", items, self.sel, allowed);
         if state == self.hud.hb_state {
             return;
         }
@@ -1156,6 +1213,16 @@ impl PlayScene {
         let hb = &mut self.hud.hb;
         hb.clear(gfx);
         let slots = panels::inventory::SLOTS;
+        // 右端：今の塗る色
+        {
+            let x = (slots as f64 + 1.0) / 2.0 * (sw + gap) + 0.01;
+            let s = sw * 0.32;
+            hb.panel(gfx, [x - sw / 2.0, y - sw / 2.0, x + sw / 2.0, y + sw / 2.0], [0.0, 0.0, 0.0, 0.5]);
+            let c = paint::hex_color(&col).map_or([0.35, 0.35, 0.38, 1.0], |c| [c[0] as f32, c[1] as f32, c[2] as f32, 1.0]);
+            hb.panel(gfx, [x - s, y - s * 0.75, x + s, y + s * 0.85], c);
+            let key = panels::key_name(&ctl(&self.play.cfg, "paint_menu", "b"));
+            hb.label(gfx, &format!("{key} 塗る色"), x, y - sw / 2.0 + 0.002, Txt::new(0.0105).anchor(0.5, 1.0).align(1));
+        }
         for k in 0..slots {
             let x = (k as f64 - (slots as f64 - 1.0) / 2.0) * (sw + gap);
             let selk = k == self.sel;
@@ -1198,6 +1265,9 @@ impl PlayScene {
         }
         if let Some(c) = p.seated.as_ref().and_then(|s| w.constructs.get(&s.0)) {
             lines.push(format!("操縦中: {}  速度 {:.1} m/s", c.name, norm(c.velocity())));
+            if let Some(f) = w.flight_info(None) {
+                lines.extend(f.lines());
+            }
         }
         lines.extend(self.net_lines());
         if self.debug_hud && !self.perf.text.is_empty() {
@@ -1226,10 +1296,10 @@ impl PlayScene {
         ov.set_text(gfx, self.hud.msg, &msgs.join("\n"));
         ov.show(gfx, self.hud.msg, !msgs.is_empty());
         ov.set_pos(gfx, self.hud.msg, -hw + 0.015, -0.5 + 0.115);
-        // 照準の下：狙っている物
+        // 右上（画面のボタンの下）：狙っている物。画面の真ん中に出すと、狙っている所が見えない（X-79）
         ov.set_text(gfx, self.hud.aim, &self.aim_txt);
         ov.show(gfx, self.hud.aim, !self.aim_txt.is_empty());
-        ov.set_pos(gfx, self.hud.aim, 0.0, -0.03);
+        ov.set_pos(gfx, self.hud.aim, hw - 0.015, 0.5 - 0.125);
         // アイテムバーの上：選んでいる物
         let it = if p.seated.is_some() {
             "操縦席のホットバー：数字キーで機能ブロックを動かす・I で入れ替え".to_string()
@@ -1283,6 +1353,7 @@ impl PlayScene {
                 TouchReq::Editor => self.open_editor(gfx),
                 TouchReq::Remove => self.click(0),
                 TouchReq::Place => self.click(1),
+                TouchReq::Paint => self.click(2),
                 TouchReq::Target(t, settings) => {
                     if settings || t.kind == "p" {
                         self.hit = Some(t.hit.clone());
@@ -1308,7 +1379,7 @@ impl PlayScene {
         let d = unit(add(add(look, scl(right, x * 2.0 * t)), scl(cu, y * 2.0 * t)));
         let p = self.play.world.local_player();
         let reach = p.defn.f("reach", 8.0) + norm(sub(o, p.eye()));
-        let hit = self.play.world.raycast(o, d, reach);
+        let hit = self.play.world.raycast_aim(o, d, reach);
         if kind == "hold" {
             match hit {
                 Some(h) if h.kind == "voxel" => {
@@ -1316,7 +1387,7 @@ impl PlayScene {
                         self.sfx("break");
                     }
                 }
-                Some(h) if h.kind == "terrain" || h.kind == "water" => {
+                Some(h) if ["terrain", "water", "tree"].contains(&h.kind.as_str()) => {
                     if self.play.world.dig(Some(&h), 0.8) {
                         self.sfx("dig");
                     }
@@ -1517,8 +1588,8 @@ impl PlayScene {
                 Some(p) => self.open(gfx, p),
                 None => log::warn!(target: "play", "自動の入力: {what} を開けません"),
             }
-        } else if k == "click0" || k == "click1" {
-            self.click(if k == "click0" { 0 } else { 1 });
+        } else if let Some(b) = k.strip_prefix("click").and_then(|b| b.parse().ok()) {
+            self.click(b);
         } else if !self.ui.is_empty() {
             let ev = crate::view::Event { kind: format!("key:{k}"), a: 1.0, b: 0.0, n: 0 };
             self.ui.event(gfx, &mut self.play, &ev);
@@ -1703,6 +1774,14 @@ impl GameScene for PlayScene {
             self.aim_txt.clear();
         } else {
             self.aim(gfx, look);
+        }
+        // ホイールを押したままなぞる：狙うブロックが変わるたびに塗る
+        if self.painting.is_some() && self.ui.is_empty() {
+            let now = self.aimed_block();
+            if now.is_some() && self.painting != Some(now.clone()) {
+                self.painting = Some(now);
+                self.paint_block();
+            }
         }
         self.near_list = if self.ui.is_empty() { self.nearby_targets(gfx) } else { vec![] };
         self.overlay(gfx);

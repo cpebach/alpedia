@@ -76,6 +76,10 @@ pub struct Planet {
     pub seed: i64,
     /// 掘った跡（惑星ローカルの [x, y, z, 半径]）
     pub craters: Vec<[f64; 4]>,
+    /// 切った木の根もと（惑星ローカル。X-82）
+    pub felled: Vec<V3>,
+    /// 鉱山の坑道のまわりの鉱脈（惑星ローカルのカプセル (a, b, 半径, 資源)）
+    pub lodes: std::sync::RwLock<Vec<Lode>>,
     pub version: u64,
     /// 地形がここより内側（中心からの距離）
     pub bound: f64,
@@ -779,6 +783,21 @@ impl EarthData {
 
 // ---------------------------------------------------------------- Planet
 
+/// 遠景の海の色
+pub const SEA_FAR: V3 = [0.16, 0.33, 0.55];
+
+/// 鉱脈（惑星ローカルのカプセル (a, b, 半径, 資源)）
+pub type Lode = (V3, V3, f64, String);
+/// 坑道の壁から何 m まで鉱脈か
+pub const LODE_DEPTH: f64 = 5.0;
+
+/// 点から鉱脈のカプセルの面までの距離
+fn capsule(q: V3, l: &Lode) -> f64 {
+    let (ab, aq) = (v3::sub(l.1, l.0), v3::sub(q, l.0));
+    let t = (v3::dot(aq, ab) / v3::dot(ab, ab).max(1e-12)).clamp(0.0, 1.0);
+    v3::norm(v3::madd(aq, ab, -t)) - l.2
+}
+
 impl Planet {
     /// 定義の "terrain" に応じた惑星を作る（sphere = 球体、earth = 山・洞窟・水のある地球型）。
     /// pdef：registry の定義、overrides：world.json の override（無ければ null）
@@ -884,6 +903,8 @@ impl Planet {
             freq,
             seed,
             craters: Vec::new(),
+            felled: Vec::new(),
+            lodes: Default::default(),
             version: 0,
             bound,
             lipschitz,
@@ -1237,7 +1258,7 @@ impl Planet {
             let lvl = e.sea.max(fwater[i]);
             let wet = lvl > h[i];
             if wet {
-                col[i] = if fwater[i] > e.sea { [0.25, 0.55, 0.62] } else { [0.16, 0.33, 0.55] };
+                col[i] = if fwater[i] > e.sea { [0.25, 0.55, 0.62] } else { SEA_FAR };
             }
             r[i] = rad + if wet { lvl } else { h[i] };
         }
@@ -1276,6 +1297,47 @@ impl Planet {
         self.defn.get("cave_resource").filter(|v| truthy(v)).and_then(|v| v.as_str())
     }
 
+    /// 点 q（惑星ローカル）のまわりの鉱脈の資源（坑道の壁から LODE_DEPTH m まで）
+    fn lode_at(&self, q: V3) -> Option<String> {
+        self.lodes.read().ok()?.iter().find(|l| capsule(q, l) < LODE_DEPTH).map(|l| l.3.clone())
+    }
+
+    /// 地球型：鉱床でない地面の資源。深さ・気候・高さで決まる（浜と砂漠は砂、草地は土、その下は粘土と石灰岩まじりの石）
+    fn plain_res(&self, d: V3, h: f64, depth: f64) -> &'static str {
+        let Some(e) = self.earth() else { return "stone" };
+        let [t, m] = self.clim(&[d], &[h])[0];
+        let arid = ss(0.45, 0.75, t) * ss(0.5, 0.2, m);
+        let sandy = h < e.sea + 1.6 || arid > 0.6;
+        // 傾きの急な所・高い山は、表面から岩
+        let slope = {
+            let d2 = unit(v3::madd(d, tangent_frame(d).0, 3.0 / self.radius));
+            ((self.height0(&[d2])[0] - self.height0(&[d])[0]).abs() / 3.0).min(1.0)
+        };
+        if slope > 0.6 || t < -0.05 {
+            return "stone";
+        }
+        match depth {
+            x if sandy && x < 3.0 => "silica",
+            x if x < 0.7 => "soil",
+            x if x < 2.2 && m > 0.3 => "clay",
+            _ => "stone",
+        }
+    }
+
+    /// 掘ると草も採れる所か（草の茂った地表だけ）
+    pub fn grass_at(&self, world_point: V3) -> bool {
+        let q = v3::sub(world_point, self.center);
+        let r = v3::norm(q).max(1e-9);
+        let d = v3::scl(q, 1.0 / r);
+        let s = self.sample(&[d])[0];
+        let h = s[0] - self.radius;
+        if !self.is_earth() || self.radius + h - r > 0.3 || s[1] > s[0] || self.shape().shape.pave(d).1 > 0.05 {
+            return false;
+        }
+        let [t, m] = self.clim(&[d], &[h])[0];
+        crate::core::flora::grassy(t, m) && self.plain_res(d, h, 0.0) == "soil"
+    }
+
     /// その場所を掘ったときに出る資源の ID
     pub fn resource_at(&self, world_point: V3) -> String {
         let q = v3::sub(world_point, self.center);
@@ -1284,6 +1346,9 @@ impl Planet {
             if ore_w(&e.deco.ores, q) > 0.3 && self.shape().cave_dist(&[q]).0[0] < lim {
                 return res.to_string();
             }
+        }
+        if let Some(res) = self.lode_at(q) {
+            return res;
         }
         let r = v3::norm(q).max(1e-9);
         let d = v3::scl(q, 1.0 / r);
@@ -1295,11 +1360,40 @@ impl Planet {
                 }
             }
         }
-        self.defn.s("dig_resource", "ore").to_string()
+        match self.defn.s("dig_resource", "ore") {
+            "ground" => self.plain_res(d, h, self.radius + h - r).to_string(),
+            res => res.to_string(),
+        }
+    }
+
+    /// 鉱山の坑道の壁に、鉱脈の色をまだらに見せる
+    fn lode_tint(&self, pts: &[V3], mut col: Vec<V3>) -> Vec<V3> {
+        let Ok(lodes) = self.lodes.read() else { return col };
+        if lodes.is_empty() || pts.is_empty() {
+            return col;
+        }
+        let near: Vec<&Lode> = lodes.iter().filter(|l| capsule(pts[0], l) < LODE_DEPTH + 60.0).collect();
+        let color = |res: &str| -> Option<V3> {
+            if self.cave_res() == Some(res) {
+                return self.defn.v3("cave_resource_color");
+            }
+            self.defn.list("deposits").iter().find(|d| d.s("resource", "") == res).and_then(|d| d.v3("color"))
+        };
+        for l in near {
+            let Some(c) = color(&l.3) else { continue };
+            for (p, o) in pts.iter().zip(col.iter_mut()) {
+                if capsule(*p, l) < LODE_DEPTH {
+                    let n = fbm([p[0] * 0.7 + 9.0, p[1] * 0.7 + 9.0, p[2] * 0.7 + 9.0], self.seed + 78, 2);
+                    *o = v3::lerp(*o, c, ss(0.42, 0.56, n) * 0.85);
+                }
+            }
+        }
+        col
     }
 
     /// 地中（掘った穴・洞窟の壁）の色を鉱床に合わせて変える（洞窟の壁のまわりに鉱石の粒をまだらに見せる）
     pub fn underground_tint(&self, pts: &[V3], col: Vec<V3>) -> Vec<V3> {
+        let col = self.lode_tint(pts, col);
         let (Some(_), Some(e), Some(c)) = (self.cave_res(), self.earth(), self.defn.v3("cave_resource_color")) else { return col };
         if pts.is_empty() {
             return col;
@@ -1485,6 +1579,7 @@ impl Planet {
         d.insert("def".into(), self.defn.get("id").cloned().unwrap_or(Val::String(self.id.clone())));
         d.insert("position".into(), v3_val(self.center0));
         d.insert("craters".into(), Val::Array(self.craters.iter().map(|c| Val::Array(c.iter().map(|x| num(*x)).collect())).collect()));
+        d.insert("felled".into(), Val::Array(self.felled.iter().map(|p| v3_val(*p)).collect()));
         match &self.orbit {
             Some(o) => {
                 let mut od = crate::util::Dict::new();
@@ -1519,6 +1614,10 @@ impl Planet {
             })
             .unwrap_or_default();
         self.craters_changed();
+    }
+    /// 切った木を読む（[[x, y, z]]）
+    pub fn load_felled(&mut self, v: &Val) {
+        self.felled = v.as_array().map(|a| a.iter().filter_map(crate::util::val::as_v3).collect()).unwrap_or_default();
     }
     /// 公転の速度（公転しなければ 0）
     pub fn orbit_vel(&self) -> V3 {

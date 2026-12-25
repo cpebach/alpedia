@@ -7,6 +7,7 @@
 //!   港：海辺（まわり 150 m に海、1 km の輪の 2 割以上が海。小さな湖・池は海ではない。A-48）の低い所／鉱山：山（高い・急）か硫黄の出る所／
 //!   畑：平らで温かく、ほどよく湿った所／村：住める所（寒すぎ・乾きすぎでない）／工業地帯：硫黄の出る所か大きな街のそば／住宅地：大きな街のそば
 
+use crate::core::paint::mats;
 use std::collections::HashSet;
 use std::f64::consts::PI;
 
@@ -64,8 +65,8 @@ fn f(x: i64) -> f64 {
 type Built = (Vec<Vox>, f64, &'static str, i64);
 
 /// 村の家の壁と屋根の素材
-const HOUSE_WALLS: [&str; 4] = ["clay", "wood", "concrete", "hull_cream"];
-const HOUSE_ROOFS: [&str; 4] = ["hull_red", "clay", "hull_dark", "hull_navy"];
+const HOUSE_WALLS: [&str; 4] = ["clay", "wood", "concrete", mats::ALU_CREAM];
+const HOUSE_ROOFS: [&str; 4] = [mats::ALU_RED, "clay", mats::ALU_DARK, mats::ALU_NAVY];
 
 fn house(rng: &mut Rng) -> Built {
     let mut k = Kit::new();
@@ -85,9 +86,9 @@ fn house(rng: &mut Rng) -> Built {
 
 fn barn(_rng: &mut Rng) -> Built {
     let mut k = Kit::new();
-    k.shell(-5.0, 0.0, -7.0, 5.0, 5.0, 7.0, "bar_red", Side::Mat("wood".into()), Side::Wall);
+    k.shell(-5.0, 0.0, -7.0, 5.0, 5.0, 7.0, mats::WOOD_RED, Side::Mat("wood".into()), Side::Wall);
     k.door(-2.0, 1.0, 7.0, 2.0, 4.0, 7.0);
-    roof(&mut k, -6, 6, 6, -7, 7, "hull_dark");
+    roof(&mut k, -6, 6, 6, -7, 7, mats::ALU_DARK);
     (k.voxels(), 1.0, "納屋", 9)
 }
 
@@ -115,7 +116,7 @@ fn apartment(rng: &mut Rng) -> Built {
 
 fn warehouse(_rng: &mut Rng) -> Built {
     let mut k = Kit::new();
-    k.shell(-8.0, 0.0, -11.0, 8.0, 6.0, 11.0, "hull_dark", Side::Mat("concrete".into()), Side::Mat("steel".into()));
+    k.shell(-8.0, 0.0, -11.0, 8.0, 6.0, 11.0, mats::ALU_DARK, Side::Mat("concrete".into()), Side::Mat("steel".into()));
     k.door(-3.0, 1.0, 11.0, 3.0, 5.0, 11.0);
     k.crates(-6, 1, -9, 4, "wood");
     (k.voxels(), 1.0, "倉庫", 12)
@@ -124,7 +125,7 @@ fn warehouse(_rng: &mut Rng) -> Built {
 /// れんがの倉庫（昔の港）
 fn brick(_rng: &mut Rng) -> Built {
     let mut k = Kit::new();
-    k.shell(-7.0, 0.0, -5.0, 7.0, 6.0, 5.0, "clay", Side::Mat("concrete".into()), Side::Mat("hull_dark".into()));
+    k.shell(-7.0, 0.0, -5.0, 7.0, 6.0, 5.0, "clay", Side::Mat("concrete".into()), Side::Mat(mats::ALU_DARK.into()));
     for x in (-5..6).step_by(2) {
         k.paint("glass", f(x), 4.0, 5.0, f(x), 4.0, 5.0, None);
         k.paint("glass", f(x), 4.0, -5.0, f(x), 4.0, -5.0, None);
@@ -143,7 +144,7 @@ fn stone(_rng: &mut Rng) -> Built {
 
 fn factory(_rng: &mut Rng) -> Built {
     let mut k = Kit::new();
-    k.shell(-9.0, 0.0, -7.0, 9.0, 7.0, 7.0, "steel", Side::Mat("concrete".into()), Side::Mat("hull_dark".into()));
+    k.shell(-9.0, 0.0, -7.0, 9.0, 7.0, 7.0, "steel", Side::Mat("concrete".into()), Side::Mat(mats::ALU_DARK.into()));
     for x in (-8..9).step_by(3) {
         k.paint("glass", f(x), 5.0, 7.0, f(x), 5.0, 7.0, None);
     }
@@ -155,8 +156,8 @@ fn factory(_rng: &mut Rng) -> Built {
 fn tanks(_rng: &mut Rng) -> Built {
     let mut k = Kit::new();
     for x in [-4.0, 4.0] {
-        k.cylinder(x, 0.0, 0.0, 3.0, 6, "hull_white", true);
-        k.dome(x, 6.0, 0.0, 3.0, "hull_white", 1.0);
+        k.cylinder(x, 0.0, 0.0, 3.0, 6, mats::ALU_WHITE, true);
+        k.dome(x, 6.0, 0.0, 3.0, mats::ALU_WHITE, 1.0);
     }
     (k.voxels(), 1.0, "タンク", 8)
 }
@@ -166,11 +167,11 @@ fn crane(_rng: &mut Rng) -> Built {
     let mut k = Kit::new();
     for x in [-2.0, 2.0] {
         for z in [-2.0, 2.0] {
-            k.fill(x, 0.0, z, x, 14.0, z, "hull_yellow");
+            k.fill(x, 0.0, z, x, 14.0, z, mats::ALU_YELLOW);
         }
     }
-    k.fill(-2.0, 14.0, -2.0, 2.0, 15.0, 2.0, "hull_yellow");
-    k.fill(-1.0, 15.0, -10.0, 1.0, 15.0, 10.0, "hull_yellow");
+    k.fill(-2.0, 14.0, -2.0, 2.0, 15.0, 2.0, mats::ALU_YELLOW);
+    k.fill(-1.0, 15.0, -10.0, 1.0, 15.0, 10.0, mats::ALU_YELLOW);
     k.fill(0.0, 9.0, 9.0, 0.0, 14.0, 9.0, "steel");
     (k.voxels(), 1.0, "クレーン", 10)
 }
@@ -187,8 +188,8 @@ fn headframe(_rng: &mut Rng) -> Built {
         k.fill(-2.0, y, -2.0, 2.0, y, -2.0, "steel");
         k.fill(-2.0, y, 2.0, 2.0, y, 2.0, "steel");
     }
-    k.cylinder(0.0, 12.0, 0.0, 2.0, 1, "hull_red", false);
-    k.shell(4.0, 0.0, -3.0, 9.0, 4.0, 3.0, "wood", Side::Mat("wood".into()), Side::Mat("hull_dark".into()));
+    k.cylinder(0.0, 12.0, 0.0, 2.0, 1, mats::ALU_RED, false);
+    k.shell(4.0, 0.0, -3.0, 9.0, 4.0, 3.0, "wood", Side::Mat("wood".into()), Side::Mat(mats::ALU_DARK.into()));
     k.door(6.0, 1.0, 3.0, 7.0, 2.0, 3.0);
     k.ellipsoid(-6.0, 0.0, 3.0, 3.0, 2.0, 3.0, "rock", 1.2, true);
     (k.voxels(), 1.0, "立て坑", 10)
@@ -208,7 +209,7 @@ fn hoist(_rng: &mut Rng) -> Built {
         k.fill(-2.0, y, -2.0, -2.0, y, 2.0, "wood");
         k.fill(2.0, y, -2.0, 2.0, y, 2.0, "wood");
     }
-    k.cylinder(0.0, 12.0, 0.0, 2.0, 1, "hull_red", false);
+    k.cylinder(0.0, 12.0, 0.0, 2.0, 1, mats::ALU_RED, false);
     k.ellipsoid(5.0, 0.0, 0.0, 2.0, 2.0, 2.0, "rock", 1.2, true);
     (k.voxels(), 1.0, "立て坑の櫓", 5)
 }
@@ -223,7 +224,7 @@ fn gate(_rng: &mut Rng) -> Built {
         k.paint("glass", f(x), 10.0, 3.0, f(x), 10.0, 3.0, None);
         k.paint("glass", f(x), 10.0, -3.0, f(x), 10.0, -3.0, None);
     }
-    roof(&mut k, -10, 10, 12, -4, 4, "hull_dark");
+    roof(&mut k, -10, 10, 12, -4, 4, mats::ALU_DARK);
     for z in [-3, 3] {
         k.light(-4, 5, z, &LightOpt { name: Some("関所の明かり".into()), ..Default::default() });
     }
@@ -244,15 +245,14 @@ fn rampart(_rng: &mut Rng) -> Built {
 fn shrine(_rng: &mut Rng) -> Built {
     let mut k = Kit::new();
     k.fill(-4.0, 0.0, -4.0, 4.0, 1.0, 3.0, "rock");
-    k.shell(-3.0, 2.0, -3.0, 3.0, 5.0, 1.0, "wood", Side::Mat("wood".into()), Side::Wall);
+    k.shell(-3.0, 1.0, -3.0, 3.0, 5.0, 1.0, "wood", Side::Mat("wood".into()), Side::Wall);
     k.door(0.0, 2.0, 1.0, 0.0, 3.0, 1.0);
-    roof(&mut k, -5, 5, 6, -3, 2, "hull_dark");
-    k.fill(-1.0, 0.0, 4.0, 1.0, 0.0, 4.0, "rock");
+    roof(&mut k, -5, 5, 6, -3, 2, mats::ALU_DARK);
     for x in [-3.0, 3.0] {
-        k.fill(x, 0.0, 8.0, x, 5.0, 8.0, "bar_red");
+        k.fill(x, 0.0, 8.0, x, 5.0, 8.0, mats::WOOD_RED);
     }
-    k.fill(-4.0, 6.0, 8.0, 4.0, 6.0, 8.0, "bar_red");
-    k.fill(-3.0, 4.0, 8.0, 3.0, 4.0, 8.0, "bar_red");
+    k.fill(-4.0, 6.0, 8.0, 4.0, 6.0, 8.0, mats::WOOD_RED);
+    k.fill(-3.0, 4.0, 8.0, 3.0, 4.0, 8.0, mats::WOOD_RED);
     (k.voxels(), 1.0, "社", 8)
 }
 
@@ -659,6 +659,7 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
     for (kind, x, z, yaw) in items {
         let half = half_of(kind);
         let seed = rng.integers(0, 1 << 30);
+        steps_to_door(city, planet, kind, x, z, yaw, seed);
         city.blocks.push(BlockEntry {
             bld: -1,
             kind: BlockKind::Lazy { kind: kind.into(), x, z, yaw, seed },
@@ -723,7 +724,7 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
             let _ = up;
             // 村の家と同じ作り。工業地帯は倉庫と同じ
             let look = if stype == "industrial" {
-                shopfront::Look { wall: "hull_dark", floor: "concrete", lintel: "steel", roof: Roof::Flat("steel") }
+                shopfront::Look { wall: mats::ALU_DARK, floor: "concrete", lintel: "steel", roof: Roof::Flat("steel") }
             } else {
                 let (w, r) = (HOUSE_WALLS[rng.integers(0, 4) as usize], HOUSE_ROOFS[rng.integers(0, 4) as usize]);
                 shopfront::Look { wall: w, floor: "wood", lintel: w, roof: Roof::Gable(r) }
@@ -739,38 +740,68 @@ pub fn build(city: &mut City, planet: &Planet, d0: V3, rng: &mut Rng, stype: &st
     city.radius = city.radius.max(blockify::extent(city) + 1.0);
 }
 
+/// 扉のある建物の床を、足もとのいちばん高い地面からこれだけ上に（m）。床の板の分は地面に沈める
+const FLOOR_UP: f64 = 0.25;
+
+/// 扉：(x の真ん中, 半分の幅, 床の板のセル y, 扉の前の床の縁のセル z)。扉は前（+z）の壁にある
+fn door_of(vox: &[Vox]) -> Option<(f64, f64, i64, i64)> {
+    let door = |v: &&Vox| v.2.as_ref().is_some_and(|d| d["def"] == "door");
+    let y = vox.iter().filter(door).map(|v| v.0[1]).min()?;
+    let low: Vec<[i64; 3]> = vox.iter().filter(door).map(|v| v.0).filter(|c| c[1] == y).collect();
+    let (a, b) = (low.iter().map(|c| c[0]).min()?, low.iter().map(|c| c[0]).max()?);
+    let mut z = low[0][2];
+    while vox.iter().any(|v| v.0 == [a, y - 1, z + 1]) {
+        z += 1;
+    }
+    Some(((a + b) as f64 / 2.0, (b - a + 1) as f64 / 2.0, y - 1, z))
+}
+
+/// 建物の足もと：(地面の高さ（いちばん高い・低い所。中心から m）, 真ん中の水の深さ, 向き（行が 右・上・前）)
+fn footing(city: &City, planet: &Planet, x: f64, z: f64, yaw: f64, half: f64) -> (f64, f64, f64, M3) {
+    let fr = city.f.unwrap_or_else(crate::util::v3::eye);
+    let mut dirs = vec![];
+    for dx in [-half, 0.0, half] {
+        for dz in [-half, 0.0, half] {
+            dirs.push(unit(sub(add(add(city.x, scl(fr[0], x + dx)), scl(fr[2], z + dz)), planet.center)));
+        }
+    }
+    let (gr, wr) = ground(planet, &dirs);
+    let up = dirs[4];
+    let tf = frame(up, Some(fr[2]));
+    let right = add(scl(tf[0], yaw.cos()), scl(tf[2], yaw.sin()));
+    (fmax(&gr), fmin(&gr), wr[4] - gr[4], [right, up, cross(right, up)])
+}
+
+/// 扉の前に、床から外の地面までの段を置く
+fn steps_to_door(city: &mut City, planet: &Planet, kind: &str, x: f64, z: f64, yaw: f64, seed: i64) {
+    let (vox, s, _, half) = build_of(kind, &mut Rng::new(seed));
+    let Some((xd, w, y, zd)) = door_of(&vox) else { return };
+    let (top, _, wet, f) = footing(city, planet, x, z, yaw, half as f64);
+    if wet > 0.3 {
+        return;
+    }
+    let base = madd(sub(madd(planet.center, f[1], top + FLOOR_UP + y as f64 * s), city.x), f[0], xd * s);
+    shopfront::front_steps(city, planet, base, f, (zd as f64 + 0.5) * s, w * s, -1);
+}
+
 /// 遅れて作る建物：Lazy の中身から (ボクセル, 原点（街ローカル）, 回転（列が軸）, セルの大きさ, 名前)。水の中なら None
 pub fn realize(city: &City, bl: &BlockEntry, planet: &Planet) -> Option<(Vec<Vox>, V3, M3, f64, String)> {
     let BlockKind::Lazy { kind, x, z, yaw, seed } = &bl.kind else { return None };
     let (x, z, yaw) = (*x, *z, *yaw);
     let pc = planet.center;
-    let fr = city.f.unwrap_or_else(crate::util::v3::eye);
     let mut rng = Rng::new(*seed);
     let (mut vox, s, name, half) = build_of(kind, &mut rng);
+    let enter = door_of(&vox).is_some();
     if !matches!(kind.as_str(), "stone" | "rampart") {
         crumble(&mut vox, city.decay, &mut rng);
     }
-    let half = half as f64;
-    let mut offs = vec![];
-    for dx in [-half, 0.0, half] {
-        for dz in [-half, 0.0, half] {
-            offs.push((dx, dz));
-        }
-    }
-    let dirs: Vec<V3> = offs.iter().map(|(dx, dz)| unit(sub(add(add(city.x, scl(fr[0], x + dx)), scl(fr[2], z + dz)), pc))).collect();
-    let (gr, wr) = ground(planet, &dirs);
-    let k0 = 4;
-    if wr[k0] - gr[k0] > 0.3 && kind != "crane" {
+    let (top, low, wet, [right, up, front]) = footing(city, planet, x, z, yaw, half as f64);
+    if wet > 0.3 && kind != "crane" {
         return None; // 水の中には建てない
     }
-    let up = dirs[k0];
-    let (top, low) = (fmax(&gr), fmin(&gr));
-    let tf = frame(up, Some(fr[2]));
-    let (c, sn) = (yaw.cos(), yaw.sin());
-    let right = add(scl(tf[0], c), scl(tf[2], sn));
-    let front = cross(right, up);
     let rot: M3 = [[right[0], up[0], front[0]], [right[1], up[1], front[1]], [right[2], up[2], front[2]]];
-    let foot = madd(pc, up, top);
+    // 扉のある建物は床の板の分だけ沈める（外から段差なしで入れる）
+    let foot = madd(pc, up, if enter { top + FLOOR_UP - s } else { top });
     // 土台：足もとの範囲の下を坂の低い所まで埋める（コンクリート）
     let depth = ((top - low) / s).ceil() as i64 + 1;
     let x0 = vox.iter().map(|v| v.0[0]).min().unwrap_or(0);

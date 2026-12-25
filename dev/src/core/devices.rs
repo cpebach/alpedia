@@ -303,36 +303,24 @@ fn recipes_of(dd: &Val) -> &[Val] {
     params_of(dd).list("recipes")
 }
 
-/// 精錬機・加工機が出す物（作る物のうち、自分の原料ではないもの。名前の順）
-pub fn dev_proc_outputs(dd: &Val) -> Vec<String> {
-    let mut ins: HashSet<&str> = HashSet::new();
-    for r in recipes_of(dd) {
-        if let Some(o) = r.get("in").and_then(|v| v.as_object()) {
-            ins.extend(o.keys().map(|k| k.as_str()));
-        }
-    }
-    let mut outs: Vec<String> = vec![];
-    for r in recipes_of(dd) {
-        if let Some(o) = r.get("out").and_then(|v| v.as_object()) {
-            for k in o.keys() {
-                if !ins.contains(k.as_str()) && !outs.contains(k) {
-                    outs.push(k.clone());
-                }
-            }
-        }
-    }
-    outs.sort();
-    outs
+/// 選んだレシピの番号（P で選ぶ。None＝自動：原料があるものから順に。X-82）
+pub fn chosen_recipe(st: &Dict, n: usize) -> Option<usize> {
+    st.get("recipe").and_then(|v| v.as_i64()).filter(|k| (0..n as i64).contains(k)).map(|k| k as usize)
 }
 
-/// 精錬機・加工機の原料（原料 → いちばん多く使う量）
-pub fn dev_proc_inputs(dd: &Val) -> IndexMap<String, f64> {
-    let mut out: IndexMap<String, f64> = IndexMap::new();
-    for r in recipes_of(dd) {
-        if let Some(o) = r.get("in").and_then(|v| v.as_object()) {
-            for (k, v) in o {
-                let cur = out.get(k).copied().unwrap_or(0.0);
-                out.insert(k.clone(), cur.max(num_of(Some(v)).unwrap_or(0.0)));
+/// 今の設定で精錬機・加工機に入れる原料（自動のときは、"pick" の付いたレシピの原料を入れない：
+/// ケイ砂・水・石のように、そのままでも使う物を勝手に溶かさない）
+pub fn dev_proc_inputs(dd: &Val, st: &Dict) -> Vec<String> {
+    let rs = recipes_of(dd);
+    let pick = chosen_recipe(st, rs.len());
+    let mut out: Vec<String> = vec![];
+    for (j, r) in rs.iter().enumerate() {
+        if !pick.map_or(!r.b("pick", false), |p| p == j) {
+            continue;
+        }
+        for k in r.get("in").and_then(|v| v.as_object()).into_iter().flat_map(|o| o.keys()) {
+            if !out.contains(k) {
+                out.push(k.clone());
             }
         }
     }
@@ -457,6 +445,8 @@ pub struct Recipe {
     pub out: Vec<(String, f64)>,
     pub time: f64,
     pub power: Option<f64>,
+    /// P で選んだときだけ動かす（自動では動かさない）
+    pub pick: bool,
 }
 
 /// 計画の中の機器 1 つ（形が変わるまで変わらない値）
@@ -477,10 +467,6 @@ pub struct Dev {
     pub ignite_energy: f64,
     pub max_flow: f64,
     pub recipes: Vec<Recipe>,
-    /// 原料（proc_inputs）
-    pub inputs: Vec<(String, f64)>,
-    /// 作る物（proc_outputs）
-    pub outputs: Vec<String>,
     /// 通気口
     pub rate: f64,
     /// 空気を吸う推進機（ジェット。A-01）：推力は空気の密度（地表 1）に比例し、真空では点かない
@@ -658,7 +644,7 @@ impl<'a> Flow<'a> {
                 if has("contents") {
                     out.push(Box_::Tank(k));
                 }
-            } else if d.t == T::Processor && proc_ && d.outputs.iter().any(|o| o == res) && has("store") {
+            } else if d.t == T::Processor && proc_ && has("store") && gives(d, &st[k], res) {
                 out.push(Box_::Store(k));
             }
         }
@@ -689,10 +675,15 @@ impl<'a> Flow<'a> {
                 continue;
             }
             let mut took = 0.0;
-            for bx in self.sources(st, seg, res, tank, proc_, i) {
+            // つながったタンクからは、残りの量に比例して同時に減らす（1 つずつ空にすると、ロケットの重心が片寄る。X-76）
+            let src = self.sources(st, seg, res, tank, proc_, i);
+            let total: f64 = src.iter().filter(|b| matches!(b, Box_::Tank(_))).map(|b| gf(b.get(st), res, 0.0)).sum();
+            let share = if total > cap { cap / total } else { 1.0 };
+            for bx in src {
+                let even = matches!(bx, Box_::Tank(_));
                 let b = bx.get(st);
                 let have = gf(b, res, 0.0);
-                let t = have.min(cap - took);
+                let t = if even { have * share } else { have }.min(cap - took);
                 if t > 0.0 {
                     if !dry {
                         sf(b, res, have - t);
@@ -754,6 +745,18 @@ impl<'a> Flow<'a> {
     }
 }
 
+/// 今の設定で動かすレシピか（自動のときは "pick" の付いた物を除く）
+fn usable(rs: &[Recipe], pick: Option<usize>, j: usize) -> bool {
+    pick.map_or(!rs[j].pick, |p| p == j)
+}
+
+/// 精錬機・加工機が、作った物として res を配管に出すか（今の設定の原料は出さない）
+fn gives(d: &Dev, st: &Dict, res: &str) -> bool {
+    let pick = chosen_recipe(st, d.recipes.len());
+    let has = |v: &[(String, f64)]| v.iter().any(|x| x.0 == res);
+    d.recipes.iter().any(|r| has(&r.out)) && !(0..d.recipes.len()).any(|j| usable(&d.recipes, pick, j) && has(&d.recipes[j].inp))
+}
+
 fn ready_recipe<'b>(d: &'b Dev, st: &Dict) -> Option<(usize, &'b Recipe)> {
     let rs = &d.recipes;
     if rs.is_empty() {
@@ -763,8 +766,12 @@ fn ready_recipe<'b>(d: &'b Dev, st: &Dict) -> Option<(usize, &'b Recipe)> {
     let get = |k: &str| store.map_or(0.0, |s| gf(s, k, 0.0));
     let total = store.map_or(0.0, dsum);
     let start = (gf(st, "next", 0.0) as i64).rem_euclid(rs.len() as i64) as usize;
+    let pick = chosen_recipe(st, rs.len());
     for k in 0..rs.len() {
         let j = (start + k) % rs.len();
+        if !usable(rs, pick, j) {
+            continue;
+        }
         let r = &rs[j];
         if !r.inp.iter().all(|(n, v)| get(n) >= *v) {
             continue;
@@ -832,6 +839,11 @@ fn apply_point_forces(pos: &[V3], mass: &[f64], force: &mut [V3], forces: &[(usi
             force[i][a] += mass[i] * acc[a];
         }
     }
+}
+
+/// 推進機の出力の上限（機器の設定 P で決める。0.01〜1。機体を傾ける・回すのに、弱くして使う。X-77）
+pub fn thrust_limit(st: &Dict) -> f64 {
+    st.f("limit", 1.0).clamp(0.01, 1.0)
 }
 
 /// 1 ティックの結果
@@ -908,7 +920,7 @@ pub fn plan_update(p: &Plan, st: &mut [Dict], dt: f64, pos: &[V3], mass: &[f64],
         sf(&mut st[k], "firing", 0.0);
         sf(&mut st[k], "throttle", 0.0);
         if gb(&st[k], "lit", false) {
-            burning.push((k, d.fuel_rate * dt));
+            burning.push((k, d.fuel_rate * thrust_limit(&st[k]) * dt));
         }
     }
     // バルブの開き具合は「推力の割合」：開き 0.4 なら、その先の推進機は 0.4 の推力（燃料の量は推進機ごとに違ってよい。
@@ -947,6 +959,7 @@ pub fn plan_update(p: &Plan, st: &mut [Dict], dt: f64, pos: &[V3], mass: &[f64],
         }
         let ax = axis_of(pos, d.vox, d.dir);
         let ak = if d.air_breathing { air.clamp(0.0, 1.2) } else { 1.0 };
+        let frac = frac * thrust_limit(&st[k]);
         let th = d.thrust * frac * ak;
         point_forces.push((d.vox, v3::scl(ax, th)));
         sf(&mut st[k], "firing", frac);
@@ -1030,7 +1043,16 @@ pub fn plan_update(p: &Plan, st: &mut [Dict], dt: f64, pos: &[V3], mass: &[f64],
     let procs: Vec<usize> = of(T::Processor).collect();
     for &k in &procs {
         let d = &p.devs[k];
-        for (r, amt) in &d.inputs {
+        let pick = chosen_recipe(&st[k], d.recipes.len());
+        // 今の設定の原料（同じ原料を使うレシピがあれば、多く使うほうの量）
+        let mut want_in: Vec<(&String, f64)> = vec![];
+        for (r, amt) in (0..d.recipes.len()).filter(|&j| usable(&d.recipes, pick, j)).flat_map(|j| &d.recipes[j].inp) {
+            match want_in.iter_mut().find(|x| x.0 == r) {
+                Some(x) => x.1 = x.1.max(*amt),
+                None => want_in.push((r, *amt)),
+            }
+        }
+        for (r, amt) in want_in {
             let store = obj_mut(&mut st[k], "store");
             let room = d.capacity - dsum(store);
             let want = (amt * 2.0 - gf(store, r, 0.0)).min(room);
@@ -1077,7 +1099,7 @@ pub fn plan_update(p: &Plan, st: &mut [Dict], dt: f64, pos: &[V3], mass: &[f64],
     // ---- タンク：届く精錬機・加工機の作った燃料など（流れる物）を受け取る ----
     let mut fl_out: Vec<&String> = Vec::new();
     for &k in &procs {
-        for r in &p.devs[k].outputs {
+        for (r, _) in p.devs[k].recipes.iter().flat_map(|r| &r.out) {
             if !fl_out.contains(&r) && p.fluids.contains(r) {
                 fl_out.push(r);
             }
@@ -1186,8 +1208,6 @@ fn build_plan(c: &Construct, net: &Networks, types: &[(String, Vec<usize>)]) -> 
             ignite_energy: pg("ignite_energy", 0.0),
             max_flow: pg("max_flow", 6.0),
             recipes: vec![],
-            inputs: vec![],
-            outputs: vec![],
             rate: pg("rate", 1.0),
             air_breathing: p.b("air_breathing", false),
             target_kpa: pg("target_kpa", 101.3),
@@ -1199,11 +1219,9 @@ fn build_plan(c: &Construct, net: &Networks, types: &[(String, Vec<usize>)]) -> 
                     r.get(key).and_then(|v| v.as_object()).map(|o| o.iter().map(|(a, b)| (a.clone(), crate::util::val::as_f64(b).unwrap_or(0.0))).collect()).unwrap_or_default()
                 };
                 let power = r.get("power").and_then(crate::util::val::as_f64);
-                dv.recipes.push(Recipe { inp: conv("in"), out: conv("out"), time: r.f("time", 1.0), power });
+                dv.recipes.push(Recipe { inp: conv("in"), out: conv("out"), time: r.f("time", 1.0), power, pick: r.b("pick", false) });
             }
-            dv.inputs = dev_proc_inputs(dd).into_iter().collect();
-            dv.outputs = dev_proc_outputs(dd);
-            outs_all.extend(dv.outputs.iter().cloned());
+            outs_all.extend(dv.recipes.iter().flat_map(|r| r.out.iter().map(|x| x.0.clone())));
         }
         if t == "air_vent" {
             dv.cavity = adjacent_cavity(c, net, i);

@@ -136,13 +136,14 @@ impl ConstructView {
             match &c.devs[i] {
                 Some(d) => {
                     let dd = reg.device(&d.def);
-                    col_v.push(rgb(dd.and_then(|x| x.get("color")), [1.0, 0.0, 1.0]));
+                    // 機器も塗れる（X-80：機器の素材の欄に色が付く）
+                    col_v.push(crate::core::paint::color(&c.mats[i]).unwrap_or_else(|| rgb(dd.and_then(|x| x.get("color")), [1.0, 0.0, 1.0])));
                     let t = dd.map(|x| x.s("texture", "")).unwrap_or("");
                     tex_v.push((if t.is_empty() { dev_tex.clone() } else { t.to_string() }, 1.0));
                 }
                 None => {
                     let mt = reg.material_val(&c.mats[i]);
-                    col_v.push(rgb(mt.get("color"), [0.6, 0.6, 0.6]));
+                    col_v.push(reg.material_color(&c.mats[i]));
                     // 半透明の素材（ガラス：opacity）は別のメッシュにして、透かして描く
                     tex_v.push((mt.s("texture", "").to_string(), mt.f("opacity", 1.0)));
                 }

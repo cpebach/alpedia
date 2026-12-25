@@ -19,6 +19,8 @@ pub const SKY_DAY: [f64; 3] = [0.45, 0.65, 0.9];
 pub const HAZE: [f64; 3] = [0.78, 0.85, 0.93];
 /// 空気遠近で見える距離の目安（m。海面で 1/e になる距離）
 pub const FOG_VIS: f64 = 14000.0;
+/// 水の中のかすみの色
+const SEA_IN: [f64; 3] = [0.10, 0.27, 0.46];
 /// 宇宙の色
 pub const SKY_SPACE: [f64; 3] = [0.012, 0.016, 0.04];
 
@@ -187,10 +189,21 @@ impl WorldView {
             let p = &w.planets[i];
             let pr = (p.defn.f("atmosphere_pressure", 101.3) / 101.3).clamp(0.0, 1.0);
             let alt = (norm(sub(origin, p.center)) - p.radius).max(0.0);
-            air = pr * (-alt / (p.radius * 0.25).max(30.0)).exp();
+            air = pr * crate::phys::body::air_frac(alt, (p.radius * 0.25).max(30.0));
         }
         let c: Vec<f64> = (0..3).map(|i| SKY_SPACE[i] + (SKY_DAY[i] - SKY_SPACE[i]) * air).collect();
         gfx.set_clear(c[0], c[1], c[2]);
+        // 目が水の中：海底の細かい形は近くにしか無いので、その端までに水の色へかすませる（X-72）
+        let deep = npl.map_or(-1.0, |i| if w.planets[i].has_water() { w.planets[i].water_depth(&[origin])[0] } else { -1.0 });
+        self.patch.set_below(gfx, deep > 0.0);
+        if deep > 0.0 {
+            let k = air * (0.35 + 0.65 * (-deep / 25.0).exp());
+            let c = SEA_IN.map(|x| x * k);
+            gfx.set_clear(c[0], c[1], c[2]);
+            let half = (self.patch.cells as f64 * self.patch.step - 3.0).clamp(12.0, 60.0);
+            gfx.set_fog(c[0], c[1], c[2], 2.2 / half);
+            return;
+        }
         let haze: Vec<f64> = (0..3).map(|i| c[i] * 0.75 + HAZE[i] * 0.25 * air).collect();
         gfx.set_fog(haze[0], haze[1], haze[2], air / FOG_VIS);
     }

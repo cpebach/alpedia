@@ -159,7 +159,7 @@ impl World {
         Some(o)
     }
 
-    /// 点 p の空気の密度（地表 101.3 kPa を 1。高さ（半径の 1/4、30 m 以上ごと）で 1/e。全部の惑星の和。A-01 のジェット用）
+    /// 点 p の空気の密度（地表 101.3 kPa を 1。高さ（半径の 1/4、30 m 以上ごと）で 1/e、上の端で 0。全部の惑星の和。A-01 のジェット用）
     pub fn air_at(&self, p: V3) -> f64 {
         let mut a = 0.0;
         for pl in &self.planets {
@@ -169,9 +169,7 @@ impl World {
             }
             let alt = (v3::dist(p, pl.center) - pl.radius).max(0.0);
             let h = (pl.radius * 0.25).max(30.0);
-            if alt < h * 30.0 {
-                a += kpa / 101.3 * (-alt / h).exp();
-            }
+            a += kpa / 101.3 * crate::phys::body::air_frac(alt, h);
         }
         a
     }
@@ -187,7 +185,7 @@ impl World {
         c.wake(false);
         for mut part in parts {
             part.wake(false);
-            self.add_construct(part);
+            self.add_part(cid, part);
         }
         true
     }
@@ -232,6 +230,26 @@ impl World {
     /// 誰かが座っている構築物か
     pub fn seated_in(&self, cid: &str) -> bool {
         self.players.iter().any(|p| p.seated.as_ref().map_or(false, |s| s.0 == cid))
+    }
+
+    /// cid から分かれた部分を足す。操縦席がその中にあれば、座っている人も一緒に移す（前は席から放り出された。X-76）。
+    /// 名前は、操縦席のある方が元の名前を継ぐ
+    pub fn add_part(&mut self, cid: &str, mut part: Construct) -> String {
+        for p in &mut self.players {
+            if let Some((sid, cell)) = &mut p.seated {
+                if sid == cid && part.index.contains_key(cell) {
+                    *sid = part.id.clone();
+                }
+            }
+        }
+        if !part.dev_ids(Some("seat")).is_empty() {
+            if let Some(c) = self.constructs.get_mut(cid) {
+                if c.dev_ids(Some("seat")).is_empty() {
+                    std::mem::swap(&mut c.name, &mut part.name);
+                }
+            }
+        }
+        self.add_construct(part)
     }
 
     /// 構築物を足す（id を返す）

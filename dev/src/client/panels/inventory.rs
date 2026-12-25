@@ -141,12 +141,7 @@ pub fn item_details(reg: &Registry, it: &Item) -> Vec<String> {
             if ty == "processor" {
                 for r in p.list("recipes") {
                     let pw = r.f("power", d.f("power_use", 0.0)) / 1000.0;
-                    let amounts = |k: &str| -> String {
-                        let m: indexmap::IndexMap<String, f64> =
-                            r.get(k).and_then(|x| x.as_object()).map(|o| o.iter().map(|(a, b)| (a.clone(), b.as_f64().unwrap_or(0.0))).collect()).unwrap_or_default();
-                        reg.res_text(m.iter(), "、")
-                    };
-                    lines.push(format!("・{} → {}（{}秒・{} kW）", amounts("in"), amounts("out"), fmt_g(r.f("time", 1.0)), fmt_g(pw)));
+                    lines.push(format!("・{}（{}秒・{} kW）", crate::client::play::text::recipe_text(reg, r), fmt_g(r.f("time", 1.0)), fmt_g(pw)));
                 }
             }
             let src = d.s("_source", "");

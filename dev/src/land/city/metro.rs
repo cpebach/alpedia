@@ -19,7 +19,7 @@ use super::util::*;
 // ---------------------------------------------------------------------------
 // 百貨店
 // ---------------------------------------------------------------------------
-pub const DEPT_ITEMS: [&str; 7] = ["fuel", "water", "iron", "silica", "parts", "electronics", "rich_ore"];
+pub const DEPT_ITEMS: [&str; 10] = ["fuel", "water", "iron", "aluminum", "copper", "glass", "rubber", "cloth", "parts", "electronics"];
 pub const DEPT_MARKUP: f64 = 1.35;
 pub const SALE_SLOT: f64 = 900.0;
 pub const SALE_CHANCE: f64 = 0.55;
@@ -137,7 +137,7 @@ pub struct PropDef {
 pub const PROPS: [PropDef; 3] = [
     PropDef { kind: "factory", name: "工場", price: 30000.0, out: &[("credits", 120.0), ("electronics", 3.0), ("parts", 2.0)] },
     PropDef { kind: "mine", name: "鉱山の採掘権", price: 15000.0, out: &[("ore", 60.0)] },
-    PropDef { kind: "farm", name: "農場・牧場", price: 12000.0, out: &[("credits", 150.0), ("water", 40.0)] },
+    PropDef { kind: "farm", name: "農場・牧場", price: 12000.0, out: &[("credits", 150.0), ("plant", 40.0), ("wood", 20.0)] },
 ];
 pub const PROP_PERIOD: f64 = 600.0;
 pub const MAX_BACKLOG: i64 = 6;
@@ -173,22 +173,14 @@ pub fn properties(cm: &CityManager) -> Vec<Prop> {
     out
 }
 
-/// 1 回分の収入。鉱山は場所で中身が変わる
+/// 1 回分の収入。鉱山は、その山で採れる鉱石
 pub fn prop_output(cm: &CityManager, p: &Prop) -> IndexMap<String, f64> {
     let def = PROPS.iter().find(|d| d.kind == p.kind).unwrap_or(&PROPS[0]);
-    let mut out: IndexMap<String, f64> = def.out.iter().map(|(k, v)| (k.to_string(), *v)).collect();
     if p.kind == "mine" {
-        match cm.cities[p.city].region.as_str() {
-            "volcano" => {
-                out.insert("sulfur".into(), 30.0);
-            }
-            "frontier" => {
-                out.insert("rich_ore".into(), 15.0);
-            }
-            _ => {}
-        }
+        let ore = citylife::mine_ore(&cm.cities[p.city]);
+        return IndexMap::from([(ore.to_string(), if ore == "rich_ore" { 30.0 } else { 60.0 })]);
     }
-    out
+    def.out.iter().map(|(k, v)| (k.to_string(), *v)).collect()
 }
 
 pub fn owned(world: &mut World, pid: &str) -> bool {

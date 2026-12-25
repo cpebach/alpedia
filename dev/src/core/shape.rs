@@ -67,7 +67,7 @@ pub fn block_kinds(c: &Construct) -> Vec<i64> {
     for (m, d) in c.mats.iter().zip(&c.devs) {
         let key = match d {
             Some(d) => (true, d.def.as_str()),
-            None => (false, m.as_str()),
+            None => (false, crate::core::paint::base(m)),
         };
         let n = names.len() as i64;
         out.push(*names.entry(key).or_insert(n));
@@ -123,7 +123,7 @@ pub fn clear_voxels(c: &Construct) -> Vec<bool> {
             if d.is_some() {
                 return false;
             }
-            let op = match c.reg.mats.get(m) {
+            let op = match c.reg.mats.get(crate::core::paint::base(m)) {
                 Some(_) => c.reg.get("materials", m).and_then(|d| d.get("opacity")).and_then(as_f64).unwrap_or(1.0),
                 None => 1.0,
             };

@@ -52,6 +52,8 @@ pub enum TouchReq {
     Remove,
     /// 置く（右クリックと同じ）
     Place,
+    /// 狙っているブロックを塗る
+    Paint,
     /// 近くの物（true：設定を開く）
     Target(Nearby, bool),
     /// 画面の (x, y) を触った："tap"（使う／置く）・"hold"（長押し：壊す・掘る）
@@ -76,6 +78,7 @@ enum Do {
     Editor,
     Remove,
     Place,
+    Paint,
     None,
 }
 
@@ -242,6 +245,8 @@ impl TouchHud {
             mk(&mut ov, gfx, "place", "place", "置く", MID, Kind::Repeat, None, Do::Place),
             mk(&mut ov, gfx, "rotate", "rotate", "向き", SMALL, Kind::Tap, None, Do::Cfg("rotate")),
             mk(&mut ov, gfx, "new", "new", "空中に置く", SMALL, Kind::Tap, None, Do::Cfg("new_construct")),
+            mk(&mut ov, gfx, "paint", "paint", "塗る", SMALL, Kind::Tap, None, Do::Paint),
+            mk(&mut ov, gfx, "color", "paint", "塗る色", SMALL, Kind::Tap, None, Do::Cfg("paint_menu")),
             mk(&mut ov, gfx, "exit", "exit", "降りる", MID, Kind::Tap, None, Do::Exit),
             // 照準の先の物を使う（E）・設定（P）。見ている物が使えるときだけ出る
             mk(&mut ov, gfx, "use", "interact", "使う", MID, Kind::Tap, None, Do::Cfg("interact")),
@@ -476,11 +481,12 @@ impl TouchHud {
         let (bx, by) = (right - 0.1, -0.36);
         let flying = player.jetpack || player.in_water > 0.3;
         let ns = !seated && touch;
-        let lay: [(&str, f64, f64, bool); 10] = [
+        let lay: [(&str, f64, f64, bool); 12] = [
             ("jump", bx, by, ns), ("down", bx, by + 0.15, ns && flying),
             ("jetpack", bx - 0.02, if flying { by + 0.27 } else { by + 0.15 }, ns),
             ("remove", bx - 0.13, by + 0.07, ns), ("place", bx - 0.15, by - 0.06, ns),
             ("rotate", bx - 0.25, by + 0.02, ns), ("new", bx - 0.25, by - 0.08, ns),
+            ("paint", bx - 0.36, by + 0.02, ns), ("color", bx - 0.36, by - 0.08, ns),
             ("exit", bx, by, seated && touch),
             ("use", bx - 0.13, by + 0.2, ns && usable),
             ("settings", bx - 0.25, by + 0.14, ns && settings),
@@ -496,6 +502,8 @@ impl TouchHud {
                 "place" => "置く".into(),
                 "rotate" => "向き".into(),
                 "new" => "空中に置く".into(),
+                "paint" => "塗る".into(),
+                "color" => "塗る色".into(),
                 "exit" => "降りる".into(),
                 "use" => "使う".into(),
                 _ => "設定".into(),
@@ -852,6 +860,7 @@ impl TouchHud {
             Do::Editor => TouchReq::Editor,
             Do::Remove => TouchReq::Remove,
             Do::Place => TouchReq::Place,
+            Do::Paint => TouchReq::Paint,
             Do::None => return,
         };
         self.reqs.push(r);

@@ -263,6 +263,13 @@ impl View {
         Ok(())
     }
 
+    /// 水面の描き方（X-72）：頂点の不透明さの所が水の深さ（m）。below：目が水の中（下から見る）
+    pub fn mesh_water(&mut self, m: usize, below: bool) -> ViewResult<()> {
+        self.check_mesh(m)?;
+        self.meshes[m].extra[0] = if below { -3.0 } else { -2.0 };
+        Ok(())
+    }
+
     /// 絵を流す速さ（1 秒に絵の何枚分、下へ。滝の水）
     pub fn mesh_flow(&mut self, m: usize, speed: f32) -> ViewResult<()> {
         self.check_mesh(m)?;

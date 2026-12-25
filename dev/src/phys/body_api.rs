@@ -177,7 +177,7 @@ impl Body {
         &self, pos: &mut [f64], vel: &mut [f64], prev: &mut [f64], force: &[f64], rest: &[f64], act_scale: &[f64],
         last_r: &mut [f64], quat: &mut [f64], planets: &[PlanetCtx], scale: f64, h: f64, iters: i64, angles: &[f64],
         parallel: bool, cav: &[[i64; 6]], soft: f64, crest: Option<&mut [f64]>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let t = &self.t;
         let nv = 8 * t.nvox;
         need(
@@ -187,8 +187,22 @@ impl Body {
             "soft_begin",
         )?;
         let cr: &mut [f64] = crest.unwrap_or(&mut []);
-        body::soft_begin(pos, vel, prev, force, rest, act_scale, last_r, quat, t, planets, scale, h, iters, angles, parallel, cav, soft, cr);
+        Ok(body::soft_begin(pos, vel, prev, force, rest, act_scale, last_r, quat, t, planets, scale, h, iters, angles, parallel, cav, soft, cr))
+    }
+
+    /// 剛体：ほかの構築物との接触点（push_apart の push）をまとめて解く（X-78）
+    pub fn rigid_push(&self, pos: &mut [f64], prev: &[f64], pts: &[contacts::Push], h: f64) -> Result<(), String> {
+        let nv = 8 * self.t.nvox;
+        need(pos.len() == 3 * nv && prev.len() == 3 * nv && pts.iter().all(|p| p.0 < nv), "rigid_push")?;
+        if !pts.is_empty() {
+            body::rigid_contacts(pos, prev, &self.t, pts.iter().map(|&(i, d, n)| (i, d, n, [0.0; 3], -2)).collect(), h);
+        }
         Ok(())
+    }
+
+    /// 当たったあとの勢いの上限（body::cap_speed）。ほかの引数はそちらと同じ
+    pub fn cap_speed(&self, vel: &mut [f64], free: &[f64], touch: bool, u: [f64; 3], floor: f64) {
+        body::cap_speed(vel, free, &self.t.mass, touch, u, floor);
     }
 
     /// 後半：速度・塑性変形・ちぎれの判定。last_r は空でもよい。戻り値 (ちぎれた結合の番号, ちぎれた回転ジョイントの番号)
@@ -430,22 +444,23 @@ pub struct PushItem<'a> {
     pub pos: &'a mut [f64],
     pub vel: &'a [f64],
     pub rigid: bool,
+    /// アンカーで固定・拡張が動かす物（押されても動かない）
+    pub fixed: bool,
 }
 
 /// 構築物どうしの押し出し。items の最初の n_active 個が動いている構築物。
-/// 戻り値 (起きた眠っていた構築物の番号, 動いている物と触れているか, 速くぶつかった剛体か)
-pub fn push_apart(items: &mut [PushItem<'_>], n_active: usize) -> Result<(Vec<usize>, Vec<bool>, Vec<bool>), String> {
+/// 戻り値：起きた眠っていた構築物の番号・動いている物と触れているか・速くぶつかった剛体か・剛体の接触点・触れた相手の動き
+pub fn push_apart(items: &mut [PushItem<'_>], n_active: usize) -> Result<contacts::Outcome, String> {
     for it in items.iter() {
         need(it.pos.len() == 24 * it.proxy.p.n && it.vel.len() == 24 * it.proxy.p.n, "contacts")?;
     }
     let mut list: Vec<contacts::Item> = items
         .iter_mut()
         .enumerate()
-        .map(|(k, it)| contacts::Item { p: &it.proxy.p, pos: &mut *it.pos, vel: it.vel, active: k < n_active, rigid: it.rigid, pts: None })
+        .map(|(k, it)| contacts::Item { p: &it.proxy.p, pos: &mut *it.pos, vel: it.vel, active: k < n_active, rigid: it.rigid, pts: None, fixed: it.fixed, collect: k < n_active && it.rigid })
         .collect();
     let na = n_active.min(list.len());
-    let o = contacts::solve(&mut list, na);
-    Ok((o.woke, o.touch, o.want_soft))
+    Ok(contacts::solve(&mut list, na))
 }
 
 /// 剛体の形に戻して速度を出す（construct._rigid_fit_pos と速度）。local：重心からの頂点の位置（物体座標）、mass：頂点ごと。

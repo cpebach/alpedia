@@ -39,7 +39,7 @@ pub fn rel_name(seat_dir: usize, dir: usize) -> &'static str {
 }
 
 impl World {
-    fn who(&self, player: Option<usize>) -> usize {
+    pub(crate) fn who(&self, player: Option<usize>) -> usize {
         player.unwrap_or(self.actor).min(self.players.len() - 1)
     }
 
@@ -93,6 +93,7 @@ impl World {
         let mut singles = vec![];
         let mut thr: Vec<Vec<usize>> = vec![vec![]; 6];
         let mut thr_def: Option<String> = None;
+        let mut thr_name: indexmap::IndexMap<String, Vec<usize>> = Default::default();
         let mut decs: Vec<usize> = vec![];
         let mut dec_def: Option<String> = None;
         for (i, d) in c.devs.iter().enumerate() {
@@ -105,6 +106,9 @@ impl World {
             let name = if d.name.is_empty() { dd.s("name", t).to_string() } else { d.name.clone() };
             if t == "thruster" {
                 thr[d.dir.min(5)].push(i);
+                if !d.name.is_empty() {
+                    thr_name.entry(d.name.clone()).or_default().push(i);
+                }
                 thr_def.get_or_insert(d.def.clone());
             } else if t == "decoupler" {
                 decs.push(i);
@@ -123,6 +127,11 @@ impl World {
                     out.push(mk(format!("{}へ押す推進機（{} 個）", rel_name(seat_dir, k), ids.len()), def, "thruster", "group", ids));
                 }
             }
+        }
+        // 同じ名前を付けた推進機（向きが違ってもまとめて。スピン用など）
+        for (name, ids) in thr_name.iter().filter(|x| x.1.len() > 1) {
+            let def = &c.devs[ids[0]].as_ref().unwrap().def;
+            out.push(mk(format!("{name}（{} 個）", ids.len()), def, "thruster", "group", ids));
         }
         if let Some(def) = &dec_def {
             out.push(mk("次の段を切り離す".into(), def, "decoupler", "stage", &decs));
@@ -163,6 +172,10 @@ impl World {
         match t.as_str() {
             "thruster" => {
                 let on = ids.iter().filter(|&&i| st(i).b("manual", false)).count();
+                // 噴射のつもりなのに火が消えている：燃料が尽きたか、届いていない
+                if on > 0 && ids.iter().all(|&i| !st(i).b("lit", false)) && ids.iter().any(|&i| !st(i).s("error", "").is_empty()) {
+                    return Some("燃料なし".into());
+                }
                 Some(if on == 0 { "OFF".into() } else if on == ids.len() { "ON".into() } else { format!("{on}/{}", ids.len()) })
             }
             "decoupler" if kind == "stage" => Some(format!("残り {}", ids.iter().filter(|&&i| !st(i).b("fired", false)).count())),

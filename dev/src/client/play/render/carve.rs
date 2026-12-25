@@ -38,6 +38,8 @@ pub struct CarveView {
     cache: HashMap<Key, Option<Chunk>>,
     /// 描画中のチャンク（惑星ローカルの整数座標）
     active: HashSet<Key>,
+    /// 形を作り終わったチャンク（まるごと空の物も。地表はここでは描かない。X-71）
+    done: HashSet<Key>,
     want: HashSet<Key>,
     /// 描画中のチャンクが変わるたびに増える（地表の作り直しの目安）
     pub version: u64,
@@ -92,22 +94,22 @@ impl CarveView {
         let far = gfx.dyn_mesh(root);
         gfx.show(mesh.node, false);
         gfx.show(far.node, false);
-        CarveView { root, mesh, far, enabled: true, range: view_range, cache: HashMap::new(), active: HashSet::new(), want: HashSet::new(),
+        CarveView { root, mesh, far, enabled: true, range: view_range, cache: HashMap::new(), active: HashSet::new(), done: HashSet::new(), want: HashSet::new(),
                     version: 0, planet: None, anchor: None, n_craters: 0, pending: vec![], dirty: false, last_asm: None, far_at: None,
                     tex_for: None }
     }
 
     /// 描画中のチャンクがあるか
     pub fn has_active(&self) -> bool {
-        !self.active.is_empty()
+        !self.done.is_empty()
     }
 
-    /// 惑星ローカルの点が描画中のチャンクに入っているか
+    /// 惑星ローカルの点が、形を作り終わったチャンクに入っているか（中が空で描く物が無いチャンクも含む）
     pub fn contains(&self, local_pts: &[[f64; 3]]) -> Vec<bool> {
-        if self.active.is_empty() {
+        if self.done.is_empty() {
             return vec![false; local_pts.len()];
         }
-        local_pts.iter().map(|r| self.active.contains(&[(r[0] / CH).floor() as i64, (r[1] / CH).floor() as i64, (r[2] / CH).floor() as i64])).collect()
+        local_pts.iter().map(|r| self.done.contains(&[(r[0] / CH).floor() as i64, (r[1] / CH).floor() as i64, (r[2] / CH).floor() as i64])).collect()
     }
 
     fn wanted(&self, pl: &Planet, local: [f64; 3]) -> HashSet<Key> {
@@ -276,8 +278,9 @@ impl CarveView {
         // 山の中の洞窟も（A-40）
         let pl = pl.filter(|(_, p)| len(sub(player_pos, p.center)) - p.bound <= 300.0);
         let Some((pi, pl)) = pl.filter(|_| self.enabled) else {
-            if !self.active.is_empty() {
+            if !self.done.is_empty() {
                 self.active.clear();
+                self.done.clear();
                 self.version += 1;
             }
             gfx.show(self.root, false);
@@ -290,6 +293,7 @@ impl CarveView {
             self.cache.clear();
             self.n_craters = 0;
             self.active.clear();
+            self.done.clear();
             self.far_at = None;
             self.tex_for = None;
         }
@@ -382,8 +386,10 @@ impl CarveView {
             let want = &self.want;
             self.cache.retain(|k, _| want.contains(k));
         }
-        if active != self.active {
+        let done: HashSet<Key> = self.want.iter().filter(|k| self.cache.contains_key(*k)).cloned().collect();
+        if active != self.active || done != self.done {
             self.active = active;
+            self.done = done;
             self.version += 1;
         }
     }
@@ -468,6 +474,15 @@ fn far_tubes(pl: &Planet, local: [f64; 3], rng: f64) -> Option<(Vec<f32>, Vec<u3
     let cv = cc?;
     // 地面から 0.5 m より深く、ほかのくり抜きの中でない頂点だけ
     let ok: Vec<bool> = (0..nv).map(|i| hv[i] < -0.5 && cv[i] > -0.05).collect();
+    // 地上に開いた切り通し：地面より上の頂点は地面まで下げて、壁の上の端を地面につなぐ（X-71）
+    let near: Vec<bool> = (0..nv).map(|i| ok[i] || (hv[i] < 4.0 && cv[i] > -0.05)).collect();
+    for i in 0..nv {
+        if near[i] && hv[i] > -0.3 {
+            let l = len(pos[i]).max(1e-9);
+            pos[i] = mul(pos[i], (l - hv[i] - 0.3) / l);
+        }
+    }
+    let show = |t: [usize; 3]| t.iter().all(|&i| near[i]) && t.iter().any(|&i| ok[i]);
     let col = pl.underground_tint(&pos, vec![[0.44, 0.42, 0.4]; nv]);
     let s_ = sun();
     let mut v = vec![0f32; nv * 12];
@@ -488,10 +503,10 @@ fn far_tubes(pl: &Planet, local: [f64; 3], rng: f64) -> Option<(Vec<f32>, Vec<u3
     let mut t: Vec<u32> = vec![];
     for [p00, p10, p01, p11] in quads {
         // (i,j) → (i+1,j) → (i,j+1) の順で、内側が表
-        if ok[p00] && ok[p10] && ok[p01] {
+        if show([p00, p10, p01]) {
             t.extend_from_slice(&[p00 as u32, p10 as u32, p01 as u32]);
         }
-        if ok[p10] && ok[p11] && ok[p01] {
+        if show([p10, p11, p01]) {
             t.extend_from_slice(&[p10 as u32, p11 as u32, p01 as u32]);
         }
     }

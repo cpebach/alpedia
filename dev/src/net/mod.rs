@@ -65,7 +65,7 @@ pub use msg::{decode, encode, Msg, MAX_BLOBS, MAX_FRAME, MAX_INFLATE};
 pub use transport::{connect, Conn, ConnectError, Inbox, Listener, NetEvent};
 
 /// 通信の版（ホストと参加者で違えば参加できない）。Rust 化で形を変えたので 3
-pub const PROTO: i64 = 3;
+pub const PROTO: i64 = 4;
 /// TCP（ゲーム）のポート
 pub const PORT: u16 = 47620;
 /// UDP（LAN のワールドの知らせ）のポート

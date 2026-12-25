@@ -45,11 +45,11 @@ jobs:
       # ゲーム内のコンピューターのプログラムを動かす Python（埋め込み）
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version-file: dev/.python-version
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: stable-x86_64-pc-windows-msvc
+          toolchain: 1.99.0 # dev/rust-toolchain.toml と同じ版
 
       - uses: Swatinem/rust-cache@v2
         with:

@@ -55,7 +55,7 @@ const WORLD: &[(&str, T)] = &[
 ];
 const CLEANUP: &[(&str, T)] = &[("enabled", T::Bool), ("distance", T::Num), ("seconds", T::Num), ("max_vertices", T::Int),
                                 ("check_interval", T::Num)];
-const PLANET: &[(&str, T)] = &[("def", T::Str), ("position", T::List), ("craters", T::List), ("override", T::Dict),
+const PLANET: &[(&str, T)] = &[("def", T::Str), ("position", T::List), ("craters", T::List), ("felled", T::List), ("override", T::Dict),
                                ("orbit", T::DictOrFalse)];
 const CONSTRUCT_REQUIRED: &[(&str, T)] = &[("id", T::Str), ("name", T::Str), ("voxel_size", T::Num), ("voxels", T::List)];
 const CONSTRUCT_OPTIONAL: &[(&str, T)] = &[("links", T::List), ("extras", T::List), ("storage", T::Dict), ("cavity_air", T::List),

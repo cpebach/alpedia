@@ -58,12 +58,7 @@ impl PlanetCtx {
         }
         let q = self.local(p);
         let alt = (dot(q, q).sqrt() - self.radius).max(0.0);
-        let x = alt / self.air_h.max(1.0);
-        if x > 30.0 {
-            0.0
-        } else {
-            self.air * (-x).exp()
-        }
+        self.air * air_frac(alt, self.air_h)
     }
 
     /// 水深（水面からの深さ。水の外は -1e9）
@@ -399,6 +394,16 @@ pub(crate) fn integrate_forces_light(pos: &[f64], vel: &mut [f64], force: &[f64]
     }
 }
 
+/// 大気の上の端（1/e の高さの何倍か）。アースでは 8 km。その上は真空で、軌道の速さが落ちない（X-75）
+pub const AIR_TOP: f64 = 1.6;
+
+/// 高さ alt の空気の濃さ（地表を 1）。h（1/e の高さ）ごとに薄くなり、0.4 h から先はさらに早く薄くなって AIR_TOP × h で 0
+pub fn air_frac(alt: f64, h: f64) -> f64 {
+    let x = alt.max(0.0) / h.max(1.0);
+    let t = ((x - 0.4) / (AIR_TOP - 0.4)).clamp(0.0, 1.0);
+    (-x).exp() * (1.0 - t * t * (3.0 - 2.0 * t))
+}
+
 /// 空気の抵抗（大気のある惑星の近く）：F = ½ ρ Cd A |v| v を頂点ごとに。速さを逆向きにする前で止める
 /// （1サブステップで速さの 90% まで）。大気は惑星と一緒に止まっている（風は無い）
 pub(crate) const DRAG_CD: f64 = 1.0;
@@ -415,7 +420,7 @@ fn air_drag(pos: &[f64], vel: &mut [f64], t: &Topo, planets: &[PlanetCtx], h: f6
                 return false;
             }
             let q = pl.local(v3(pos, 0));
-            dot(q, q).sqrt() - pl.radius < pl.air_h * 30.0
+            dot(q, q).sqrt() - pl.radius < pl.air_h * AIR_TOP
         })
         .collect();
     if near.is_empty() {
@@ -645,7 +650,7 @@ pub fn soft_begin(
     pos: &mut [f64], vel: &mut [f64], prev: &mut [f64], force: &[f64], rest: &[f64], act_scale: &[f64], last_r: &mut [f64],
     quat: &mut [f64], t: &Topo, planets: &[PlanetCtx], scale: f64, h: f64, iters: i64, angles: &[f64], parallel: bool,
     cav: &[[i64; 6]], soft: f64, crest: &mut [f64],
-) {
+) -> bool {
     integrate_forces(pos, vel, force, t, planets, scale, h, cav);
     crate::phys::cluster::init_rest(pos, crest, &t.clusters);
     let nv = pos.len() / 3;
@@ -718,11 +723,13 @@ pub fn soft_begin(
         }
     }
     let r = t.size * 0.5;
+    let mut touch = touching.iter().any(|m| m.iter().any(|x| *x));
     for pl in near {
         let k = cores(pos, t);
         let (up, rs) = ground_ref(pos, pl);
-        collide_planet(pos, prev, vel, &k, &t.fric, r, pl, up, rs, false, 0.0, soft, true);
+        touch |= !collide_planet(pos, prev, vel, &k, &t.fric, r, pl, up, rs, false, 0.0, soft, true).1.is_empty();
     }
+    touch // 地面に触れたか
 }
 
 /// ブロックごとの計算の1サブステップの後半：速度・塑性変形・ちぎれの判定。
@@ -929,7 +936,53 @@ pub fn full_contacts(
     (want, rigid_contacts(pos, prev, t, pts, h))
 }
 
-fn rigid_contacts(pos: &mut [f64], prev: &[f64], t: &Topo, mut pts: Vec<RContact>, h: f64) -> Vec<RUsed> {
+/// 当たったあとの速度の上限（X-78）。位置の押し戻しはそのまま速さになるので、深くめり込むと、当たる前より
+/// ずっと速く飛んで行った。相手（速度 u）から見た勢い（運動エネルギー）が、当たる前（free）より増えないようにする。
+/// floor：もともと遅い物に許す速さ (m/s)。touch でなければ（空中）、重心の速度は変えずに、形の揺れ戻しの勢いだけをおさえる
+pub fn cap_speed(vel: &mut [f64], free: &[f64], mass: &[f64], touch: bool, u: [f64; 3], floor: f64) {
+    if vel.len() != free.len() || mass.len() * 3 != vel.len() {
+        return;
+    }
+    let (un, uf) = if touch { (u, u) } else { (mass_center(vel, mass).0, mass_center(free, mass).0) };
+    let sum = |v: &[f64], u: [f64; 3]| -> (f64, f64) {
+        let (mut e, mut top) = (0.0, 0.0f64);
+        for (i, m) in mass.iter().enumerate() {
+            let q = (0..3).map(|a| (v[3 * i + a] - u[a]).powi(2)).sum::<f64>();
+            e += m * q;
+            top = top.max(q);
+        }
+        (e, top.sqrt())
+    };
+    let ((e1, t1), (e0, t0)) = (sum(vel, un), sum(free, uf));
+    let msum: f64 = mass.iter().sum();
+    let (emax, tmax) = (e0.max(msum * floor * floor), t0 + floor);
+    if e1 <= emax * (1.0 + 1e-9) && t1 <= tmax {
+        return;
+    }
+    // 1 か所だけ速い所（めり込んだブロック）を先におさえ、残りを全体で同じ割合に縮める
+    if t1 > tmax {
+        for q in vel.chunks_exact_mut(3) {
+            let d = [q[0] - un[0], q[1] - un[1], q[2] - un[2]];
+            let l = dot(d, d).sqrt();
+            if l > tmax {
+                for a in 0..3 {
+                    q[a] = un[a] + d[a] * tmax / l;
+                }
+            }
+        }
+    }
+    let e1 = sum(vel, un).0;
+    if e1 > emax {
+        let k = (emax / e1).sqrt();
+        for q in vel.chunks_exact_mut(3) {
+            for a in 0..3 {
+                q[a] = un[a] + (q[a] - un[a]) * k;
+            }
+        }
+    }
+}
+
+pub(crate) fn rigid_contacts(pos: &mut [f64], prev: &[f64], t: &Topo, mut pts: Vec<RContact>, h: f64) -> Vec<RUsed> {
     // 深い所から 32 点まで
     let mut order: Vec<usize> = (0..pts.len()).collect();
     order.sort_by(|&a, &b| pts[b].1.partial_cmp(&pts[a].1).unwrap_or(std::cmp::Ordering::Equal));

@@ -112,7 +112,8 @@ pub struct CliffHouse {
     pub lo: i64,
     pub stories: i64,
     pub wall: String,
-    pub door: (i64, i64),
+    /// 扉の向き（通りに面していない家は None）
+    pub door: Option<(i64, i64)>,
     pub balcony: bool,
     pub church: bool,
     /// 坑道の入り口（崖の鉱山町）。山の中へ進む向き (x, z)

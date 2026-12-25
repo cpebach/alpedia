@@ -70,17 +70,19 @@ pub fn put(city: &mut City, vox: Vec<Vox>, base: V3, fr: M3, b: i64, radius: f64
     });
 }
 
-/// 扉の前の階段：床 floor（惑星の中心から m）から、外（fr の +z）の地面まで 0.5 m ずつ下りる。front：真ん中から扉の外の面まで
+/// 扉の前の階段：床 floor（惑星の中心から m）から、外（fr の +z）の地面まで 0.4 m ずつ下りる。front：真ん中から扉の外の面まで
 pub fn front_steps(city: &mut City, pl: &Planet, base: V3, fr: M3, front: f64, half_w: f64, b: i64) {
-    const STEP: f64 = 0.5;
+    const STEP: f64 = 0.5; // 奥行きと、ブロックの大きさ
+    const RISE: f64 = 0.4;
+    const N: usize = 16;
     let at = |k: usize| madd(base, fr[2], front + (k as f64 + 0.5) * STEP);
-    let dirs: Vec<V3> = (0..12).map(|k| unit(sub(add(city.x, at(k)), pl.center))).collect();
+    let dirs: Vec<V3> = (0..N).map(|k| unit(sub(add(city.x, at(k)), pl.center))).collect();
     let (g, w) = ground(pl, &dirs);
-    for k in 0..12 {
+    for k in 0..N {
         let p = at(k);
         let gy = g[k].max(w[k]) - dot(sub(add(city.x, p), pl.center), dirs[k]); // 床から見た地面の高さ
-        let top = -((k + 1) as f64) * STEP;
-        if top <= gy + 0.1 {
+        let top = -((k + 1) as f64) * RISE;
+        if top <= gy + 0.05 {
             break;
         }
         let n = ((top - gy) / STEP).ceil() + 1.0;
@@ -110,5 +112,5 @@ pub fn stand(city: &mut City, pl: &Planet, rng: &mut Rng, p: V3, front: V3, look
     put(city, k.voxels(), base, fr, b, hw.max(hd) * 1.5 + 6.0, "店");
     citylife::signboard(city, base, fr, 1.4, hd, 2.6, b, role);
     citylife::furnish_shop(city, rng, base, fr, 2.0 * w as f64 - 0.5, 2.0 * d as f64 - 0.5, b, role, CEIL);
-    front_steps(city, pl, base, fr, hd, 1.0, b);
+    front_steps(city, pl, base, fr, hd, 1.0, -1);
 }

@@ -105,6 +105,11 @@ fn dev_states(c: &Construct) -> impl Iterator<Item = &Dict> {
     c.devs.iter().flatten().map(|d| &d.state)
 }
 
+/// OBJ の素材の名前（塗った素材の "#" は注釈の印なので使わない）
+fn mtl_name(m: &str) -> String {
+    m.replace('#', "_")
+}
+
 /// 構築物を出力する。戻り値：.obj のパス
 pub fn export_construct(c: &Construct, out_dir: &Path, name: &str, scripts_dir: Option<&Path>) -> Result<PathBuf, String> {
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
@@ -129,7 +134,7 @@ pub fn export_construct(c: &Construct, out_dir: &Path, name: &str, scripts_dir: 
             lines.push(format!("v {:.5} {:.5} {:.5}", v[0], v[1], v[2]));
         }
         for m in &used {
-            lines.push(format!("usemtl {m}"));
+            lines.push(format!("usemtl {}", mtl_name(m)));
             for (f, fm) in mesh.faces.iter().zip(&face_mat) {
                 if fm == m {
                     lines.push(format!("f {} {} {}", f[0] + 1, f[1] + 1, f[2] + 1));
@@ -142,8 +147,8 @@ pub fn export_construct(c: &Construct, out_dir: &Path, name: &str, scripts_dir: 
     write_text(&obj_path, &(lines.join("\n") + "\n"))?;
     let mut mtl: Vec<String> = vec![];
     for m in &used {
-        let col = c.reg.get("materials", m).and_then(|d| d.v3("color")).unwrap_or([0.7, 0.7, 0.7]);
-        mtl.push(format!("newmtl {m}"));
+        let col = c.reg.material_color(m);
+        mtl.push(format!("newmtl {}", mtl_name(m)));
         mtl.push(format!("Kd {:.3} {:.3} {:.3}", col[0], col[1], col[2]));
         mtl.push(String::new());
     }
@@ -155,7 +160,7 @@ pub fn export_construct(c: &Construct, out_dir: &Path, name: &str, scripts_dir: 
     meta.insert("obj".into(), Val::from(format!("{name}.obj")));
     meta.insert("voxel_size".into(), num(c.size));
     meta.insert("scale".into(), num(1.0));
-    meta.insert("materials".into(), Val::Object(used.iter().map(|m| (m.clone(), Val::from(m.clone()))).collect()));
+    meta.insert("materials".into(), Val::Object(used.iter().map(|m| (mtl_name(m), Val::from(m.clone()))).collect()));
     meta.insert("default_material".into(), Val::from(used.first().cloned().unwrap_or_else(|| "steel".into())));
     let vox: Vec<Val> = (0..c.n())
         .map(|i| {

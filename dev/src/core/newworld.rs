@@ -211,7 +211,7 @@ impl World {
                 }
             }
             if self.place_import(data, Some(pos), None).is_some() {
-                self.message("見本の「はじめのロケット」を置きました。座って Space で点火（F8 の設計図にもあります）");
+                self.message("見本の「はじめのロケット」を置きました。ジェットパック（F）で先端の操縦席へ上がって座り、1 で打ち上げ。軌道までの手順は F8 の設計図の説明に");
             }
             Ok(())
         })();

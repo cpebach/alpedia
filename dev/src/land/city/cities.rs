@@ -339,12 +339,12 @@ pub fn build_surface_city(city: &mut City, planet: &Planet, center_dir: V3, rng:
             let mut to_c = scl(sub(ce.c, city.x), -1.0);
             to_c = madd(to_c, fr[1], -dot(to_c, fr[1]));
             let cand = [dot(to_c, fr[2]), dot(to_c, fr[0]), -dot(to_c, fr[2]), -dot(to_c, fr[0])];
-            let mut k_ = 0;
-            for q in 1..4 {
-                if cand[q] > cand[k_] {
-                    k_ = q;
-                }
-            }
+            // 扉は街の真ん中の側。となりの区画が高くて、扉の前に階段が来る側は避ける（X-74）
+            let open = |q: usize| {
+                let (di, dj) = [(0, 1), (1, 0), (0, -1), (-1, 0)][q];
+                at.get(&(ce.key.0 + di, ce.key.1 + dj)).is_none_or(|&n| cells[n].top - ce.top <= STEP_UP)
+            };
+            let k_ = (0..4).rev().max_by(|a, b| open(*a).cmp(&open(*b)).then(cand[*a].total_cmp(&cand[*b]))).unwrap_or(0);
             let fz = [fr[2], fr[0], scl(fr[2], -1.0), scl(fr[0], -1.0)][k_];
             let fx = cross(fr[1], fz);
             let bfr = [fx, fr[1], fz];
@@ -577,10 +577,25 @@ impl CityManager {
         self.cities.iter().filter(|c| c.host == pi && c.kind == "surface").flat_map(|c| c.bores.iter().copied()).collect()
     }
 
+    /// 惑星 pi の鉱山の鉱脈（坑道のまわり。坑道の無い鉱山は立て坑の下。惑星ローカル。X-82）
+    fn lodes(&self, pi: usize, center: V3) -> Vec<crate::core::planet::Lode> {
+        let mut out = vec![];
+        for c in self.cities.iter().filter(|c| c.host == pi && c.kind == "surface" && c.stype == "mine") {
+            let ore = super::citylife::mine_ore(c).to_string();
+            out.extend(c.bores.iter().map(|b| (b.0, b.1, b.2, ore.clone())));
+            if c.bores.is_empty() {
+                let a = sub(c.x, center);
+                out.push((a, madd(a, unit(a), -25.0), 6.0, ore));
+            }
+        }
+        out
+    }
+
     /// 街のくり抜きを惑星に入れる（大都市圏は、線路のトンネルと合わせて入れ直す）
     fn dig(&self, world: &World) {
         for (pi, pl) in world.planets.iter().enumerate() {
             let v = self.bores(pi);
+            *pl.lodes.write().unwrap() = self.lodes(pi, pl.center);
             if !v.is_empty() {
                 let col = |f: fn(&(V3, V3, f64)) -> V3| v.iter().map(f).collect::<Vec<V3>>();
                 let _ = pl.set_bores(&col(|x| x.0), &col(|x| x.1), &v.iter().map(|x| x.2).collect::<Vec<f64>>());

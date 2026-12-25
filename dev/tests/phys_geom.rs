@@ -372,11 +372,11 @@ fn push_apart_separates_overlapping() {
     let d0 = norm(sub(center_of(&a.pos), center_of(&b.pos)));
     let (pa, pb) = (&mut a.pos, &mut b.pos);
     let mut items = [
-        PushItem { proxy: &a.proxy, pos: pa, vel: &vel, rigid: false },
-        PushItem { proxy: &b.proxy, pos: pb, vel: &vel, rigid: false },
+        PushItem { proxy: &a.proxy, pos: pa, vel: &vel, rigid: false, fixed: false },
+        PushItem { proxy: &b.proxy, pos: pb, vel: &vel, rigid: false, fixed: false },
     ];
     // 止まっている物どうしなので「触れている」にはならない（相対速度があるときだけ）
-    let (woke, touch, _ws) = phys::push_apart(&mut items, 2).unwrap();
+    let phys::PushOut { woke, touch, .. } = phys::push_apart(&mut items, 2).unwrap();
     assert!(woke.is_empty() && touch.iter().all(|&t| !t));
     let d1 = norm(sub(center_of(&a.pos), center_of(&b.pos)));
     assert!(d1 > d0 + 1e-4, "離れる向き {d0} → {d1}");

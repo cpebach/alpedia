@@ -33,6 +33,8 @@ pub mod tickjob;
 mod tests_core;
 
 pub use body::PlanetCtx;
+pub use contacts::{Outcome as PushOut, Push};
+pub use tick::{PUSH_SPEED, PUSH_SPEED_JOINT};
 pub use body_api::{nnls, push_apart, rigid_end, ArtSolveOut, ArtTopo, ArtTopoDesc, Body, BodyDesc, BoxContact, Proxy, PushItem, UsedContact};
 pub use geom_api::{
     block_ao, build_contacts, closest_on_shape, convex_hull, grade_path, label_empty, marching_cubes, nearest, noise, obj_parse,

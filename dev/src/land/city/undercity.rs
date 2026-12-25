@@ -8,6 +8,7 @@
 //! - 家・塔・街灯は崖の町と同じく 5×5 区画ごとに 1 つのブロックの構築物にまとめ、近くに来たときに置く。
 //!   通り・広場は箱。広場の角に店（商人）、通りに住民。
 
+use crate::core::paint::mats;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::core::buildkit::{anchored, Kit, LightOpt, Side, Vox};
@@ -28,7 +29,7 @@ pub const MAX_TOWNS: usize = 10;
 pub const LOT: i64 = 5;
 /// 何区画ごとに 1 つの構築物にするか
 pub const CLUSTER: i64 = 5;
-const WALLS: [&str; 6] = ["rock", "rock", "concrete", "clay", "hull_cream", "hull_dark"];
+const WALLS: [&str; 6] = ["rock", "rock", "concrete", "clay", mats::ALU_CREAM, mats::ALU_DARK];
 const STREET_C: V3 = [0.40, 0.38, 0.35];
 const PLAZA_C: V3 = [0.52, 0.48, 0.42];
 const LAMP_C: V3 = [1.0, 0.78, 0.45];
@@ -207,7 +208,7 @@ pub fn build(city: &mut City, pl: &Planet, cv: &Cavern, rng: &mut crate::util::r
     }
     // 広場の角に店、通り・広場に住民
     let wall = WALLS[rng.integers(0, WALLS.len() as i64) as usize];
-    let look = shopfront::Look { wall, floor: wall, lintel: "wood", roof: shopfront::Roof::Flat(if wall != "hull_dark" { "hull_dark" } else { "rock" }) };
+    let look = shopfront::Look { wall, floor: wall, lintel: "wood", roof: shopfront::Roof::Flat(if wall != mats::ALU_DARK { mats::ALU_DARK } else { "rock" }) };
     let base = [-lf, 0.14, -lf];
     shopfront::put(city, shopfront::shell(&look, 2, 2).voxels(), base, eye, 0, 10.0, "店");
     citylife::signboard(city, base, eye, 1.4, 2.5, 2.6, 0, "trader");
@@ -235,9 +236,10 @@ fn house(k: &mut Kit, x0: i64, z0: i64, stories: i64, wall: &str, door: (i64, i6
     let (fx0, fx1, fz0, fz1) = (x0 as f64, x1 as f64, z0 as f64, z1 as f64);
     let top = 3 * stories;
     let tf = top as f64;
-    k.shell(fx0, 0.0, fz0, fx1, tf - 1.0, fz1, wall, Side::Mat(wall.into()), Side::Wall);
+    // 床の板は扉の下（洞窟の床と同じ高さ）
+    k.shell(fx0, -1.0, fz0, fx1, tf - 1.0, fz1, wall, Side::Mat(wall.into()), Side::Wall);
     k.fill(fx0, tf, fz0, fx1, tf, fz1, wall);
-    k.fill(fx0 + 1.0, tf + 1.0, fz0 + 1.0, fx1 - 1.0, tf + 1.0, fz1 - 1.0, if wall != "hull_dark" { "hull_dark" } else { "rock" });
+    k.fill(fx0 + 1.0, tf + 1.0, fz0 + 1.0, fx1 - 1.0, tf + 1.0, fz1 - 1.0, if wall != mats::ALU_DARK { mats::ALU_DARK } else { "rock" });
     for f in 0..stories {
         let y = 1 + 3 * f;
         let yf = y as f64;
@@ -272,7 +274,7 @@ pub fn realize(_city: &City, bl: &BlockEntry) -> Option<(Vec<Vox>, V3, M3, f64, 
     }
     for &(i, j) in lamps {
         let (x, z) = (i * LOT - ox + 2, j * LOT - oz + 2); // 通りの区画の角寄り（真ん中は通れるように）
-        k.fill(x as f64, 0.0, z as f64, x as f64, 2.0, z as f64, "hull_dark");
+        k.fill(x as f64, 0.0, z as f64, x as f64, 2.0, z as f64, mats::ALU_DARK);
         k.light(x, 3, z, &lamp("街灯"));
     }
     if let Some(h) = tower.filter(|h| *h != 0) {
@@ -284,7 +286,6 @@ pub fn realize(_city: &City, bl: &BlockEntry) -> Option<(Vec<Vox>, V3, M3, f64, 
                 k.light(cx + dx, y, cz + dz, &lamp("塔の明かり"));
             }
         }
-        k.door((cx - 2) as f64, 0.0, (cz + 1) as f64, (cx - 2) as f64, 1.0, (cz + 1) as f64);
     }
     let v = k.voxels();
     if v.is_empty() {

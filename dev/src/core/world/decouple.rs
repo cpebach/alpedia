@@ -93,7 +93,7 @@ impl World {
         let Some(c) = self.constructs.get_mut(cid) else { return };
         let Some(parts) = fire_decouplers_in(c) else { return };
         for p in parts {
-            self.add_construct(p);
+            self.add_part(cid, p);
         }
         self.message("切り離しました");
     }

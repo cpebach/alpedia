@@ -12,7 +12,7 @@ use std::sync::Arc;
 use super::*;
 use crate::util::ValExt;
 use crate::core::hooks::Owner;
-use crate::phys::{BoxContact, BoxGroupIn, Body, BodyDesc, PlanetCtx, Proxy, PushItem, SleeperIn, TickJobIn, TickPartIn};
+use crate::phys::{BoxContact, BoxGroupIn, Body, BodyDesc, PlanetCtx, Proxy, PushItem, SleeperIn, TickJobIn, TickPartIn, PUSH_SPEED, PUSH_SPEED_JOINT};
 use crate::util::v3::{add, dot, scl, sub, M3};
 
 /// 同じ持ち主の MOD の箱の集まり（ext_colliders の続いた物）
@@ -353,6 +353,7 @@ impl Construct {
             if want {
                 self.phys.want_soft = true;
             }
+            self.phys.free.clone_from(&self.vel);
             if defer {
                 // 完全剛体で MOD の箱（街の建物など）に触れうるとき：箱との接触は集めて、地面と一緒に解く
                 let (owners, boxes) = self.collect_boxes(h);
@@ -376,12 +377,13 @@ impl Construct {
             let angles = self.rotor_angles();
             let p = &mut self.phys;
             let crest = if p.crest.is_empty() { None } else { Some(p.crest.as_mut_slice()) };
-            body.soft_begin(
+            p.touch = body.soft_begin(
                 self.pos.as_flattened_mut(), self.vel.as_flattened_mut(), p.prev.as_flattened_mut(), self.force.as_flattened(),
                 self.rest.as_flattened().as_flattened(), self.act_scale.as_flattened(), p.last_r.as_flattened_mut().as_flattened_mut(),
                 p.quat.as_flattened_mut(), planets, gscale, h, iters as i64, &angles, par, &cav, CONTACT_SOFT, crest,
             )?;
         }
+        self.phys.free.clone_from(&self.vel); // 当たる前の速度（X-78）
         for s in self.box_sets() {
             self.collide_boxes(&s, h, false);
         }
@@ -405,6 +407,8 @@ impl Construct {
             return Ok(false);
         }
         self.phys.nb_used = false;
+        let (touch, with) = (std::mem::take(&mut self.phys.touch), self.phys.with.take());
+        let (u, extra) = with.unwrap_or(([0.0; 3], 0.0));
         if self.mode == Mode::Rigid {
             let Some(rb) = &mut self.phys.rb else { return Ok(false) };
             let (r, x) = crate::phys::rigid_end(
@@ -412,6 +416,8 @@ impl Construct {
             )?;
             rb.r = [[r[0], r[1], r[2]], [r[3], r[4], r[5]], [r[6], r[7], r[8]]];
             rb.x = x;
+            let body = self.native_body()?;
+            body.cap_speed(self.vel.as_flattened_mut(), self.phys.free.as_flattened(), true, u, PUSH_SPEED + extra);
             return Ok(false);
         }
         let body = self.native_body()?;
@@ -424,6 +430,8 @@ impl Construct {
             self.pos.as_flattened(), self.vel.as_flattened_mut(), p.prev.as_flattened(), self.rest.as_flattened_mut().as_flattened_mut(),
             self.act_scale.as_flattened(), last_r, h, &angles, crest,
         )?;
+        let floor = if self.rotors.is_empty() { PUSH_SPEED } else { PUSH_SPEED_JOINT };
+        body.cap_speed(self.vel.as_flattened_mut(), self.phys.free.as_flattened(), touch || with.is_some(), u, floor + extra);
         let broke = !broken.is_empty() || !rot.is_empty();
         if broke {
             self.tick_broken(&broken, &rot);
@@ -548,6 +556,12 @@ impl Construct {
         }
         let moving = s.owner.is_moving();
         let vs: Vec<V3> = hit.iter().map(|&i| if moving { s.owner.point_velocity(self.pos[i]) } else { [0.0; 3] }).collect();
+        self.phys.touch = true;
+        if moving {
+            // 動いている街：いちばん速く動いている所から見て、当たった後の勢いを比べる
+            let v = vs.iter().copied().max_by(|a, b| dot(*a, *a).total_cmp(&dot(*b, *b))).unwrap_or([0.0; 3]);
+            self.phys.with = Some((v, crate::util::v3::norm(s.owner.ang_vel) * self.size * self.n() as f64));
+        }
         let vn: Vec<f64> = (0..hit.len()).map(|q| -dot(sub(self.vel[hit[q]], vs[q]), n[q])).collect();
         if vn.iter().any(|v| *v >= 7.0) {
             // 建物の損傷（いちばん強く当たった速さ）
@@ -737,7 +751,21 @@ impl Construct {
         let rigid = self.mode == Mode::Rigid;
         let Construct { pos, vel, phys, .. } = self;
         let proxy: &Proxy = &phys.nproxy.as_ref()?.1;
-        Some(PushItem { proxy, pos: pos.as_flattened_mut(), vel: vel.as_flattened(), rigid })
+        Some(PushItem { proxy, pos: pos.as_flattened_mut(), vel: vel.as_flattened(), rigid, fixed: false })
+    }
+
+    /// 構築物どうしの押し出しの結果（剛体の接触点・触れた相手の動き）を受け取る（X-78）
+    pub fn pushed(&mut self, pts: &[crate::phys::Push], with: Option<(V3, f64)>, h: f64) {
+        if with.is_some() {
+            self.phys.with = with;
+        }
+        if self.mode == Mode::Rigid && !pts.is_empty() {
+            if let Ok(body) = self.native_body() {
+                if let Err(e) = body.rigid_push(self.pos.as_flattened_mut(), self.phys.prev.as_flattened(), pts, h) {
+                    log::error!(target: "world", "押し出しに失敗（{}）: {e}", self.name);
+                }
+            }
+        }
     }
 
     /// 構築物を d だけ平行に動かす（頂点・前の位置・剛体の重心・関節の部分の重心。元の world.con_translate）

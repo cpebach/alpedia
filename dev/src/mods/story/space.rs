@@ -3,6 +3,7 @@
 //! 場所は amatsu の甲板の座標（`Deck::point(x, z, y)`：甲板の真ん中が原点、+Z が円筒の軸、+X が右、y は甲板の上の高さ）
 //! と、そこからの向き（`Deck::r` の列が 右・上・前）で決める。
 
+use crate::core::paint::mats;
 use std::collections::{BTreeSet, HashSet};
 
 use serde_json::json;
@@ -107,7 +108,7 @@ pub fn interceptor_voxels() -> Vec<Vox> {
     for x in 0..12 {
         for z in 0..24 {
             let edge = x == 0 || x == 11 || z == 0 || z == 23;
-            v.push(vx([x, 0, z], if edge { "hull_blue" } else { "hull_white" }, None));
+            v.push(vx([x, 0, z], if edge { mats::ALU_BLUE } else { mats::ALU_WHITE }, None));
         }
     }
     for x in 3..9 {
@@ -119,7 +120,7 @@ pub fn interceptor_voxels() -> Vec<Vox> {
                     continue;
                 }
                 let window = (y == 2 || y == 3) && ((z == 18 && (4..=7).contains(&x)) || ((x == 3 || x == 8) && (19..=21).contains(&z)));
-                let mat = if window { "glass" } else if y == 1 { "hull_blue" } else { "hull_white" };
+                let mat = if window { "glass" } else if y == 1 { mats::ALU_BLUE } else { mats::ALU_WHITE };
                 v.push(vx([x, y, z], mat, None));
             }
         }
@@ -251,7 +252,7 @@ pub fn robot_voxels(body: &str, trim: &str, pilot: bool, running: bool) -> Vec<V
         v.push(vx([1, 4, 2], body, None));
     }
     v.push(vx([1, 7, 2], "glass", None));
-    v.push(vx([1, 7, 3], if pilot { "hull_red" } else { "hull_orange" }, None)); // 頭と目
+    v.push(vx([1, 7, 3], if pilot { mats::ALU_RED } else { mats::ALU_ORANGE }, None)); // 頭と目
     // 腕：肩のアクチュエーター（出力は外向き）→ 3 ブロック下へ
     for (side, x0, d) in [("左", -1, 1), ("右", 3, 0)] {
         v.push(vx([x0, 5, 2], "steel", dev("actuator", d, Some(&format!("{side}腕")), Some(json!({"rot_speed": 90.0})))));
@@ -265,7 +266,7 @@ pub fn robot_voxels(body: &str, trim: &str, pilot: bool, running: bool) -> Vec<V
 
 /// キンギのロボット（黒と赤。肩にミサイル発射機）。シナリオが動かす
 pub fn krobot_voxels() -> Vec<Vox> {
-    let mut v: Vec<Vox> = robot_voxels("steel", "hull_red", false, false)
+    let mut v: Vec<Vox> = robot_voxels("steel", mats::ALU_RED, false, false)
         .into_iter()
         .filter(|x| x.2.as_ref().map_or(true, |d| d.s("def", "") != "computer"))
         .collect();
@@ -296,12 +297,12 @@ pub fn booth_voxels() -> Vec<Vox> {
     let mut v = vec![];
     for x in 0..8 {
         for z in 0..6 {
-            v.push(vx([x, 0, z], "hull_white", None));
-            v.push(vx([x, 5, z], if (2..=5).contains(&x) && (2..=3).contains(&z) { "glass" } else { "hull_white" }, None));
+            v.push(vx([x, 0, z], mats::ALU_WHITE, None));
+            v.push(vx([x, 5, z], if (2..=5).contains(&x) && (2..=3).contains(&z) { "glass" } else { mats::ALU_WHITE }, None));
             if x == 0 || x == 7 || z == 0 || z == 5 {
                 for y in 1..5 {
                     let corner = (x == 0 || x == 7) && (z == 0 || z == 5);
-                    let mat = if y == 1 || corner { "hull_blue" } else if y == 2 || y == 3 { "glass" } else { "hull_white" };
+                    let mat = if y == 1 || corner { mats::ALU_BLUE } else if y == 2 || y == 3 { "glass" } else { mats::ALU_WHITE };
                     v.push(vx([x, y, z], mat, None));
                 }
             }
@@ -315,7 +316,7 @@ pub fn unit_voxels() -> Vec<Vox> {
     let mut v = vec![];
     for x in 0..8 {
         for z in 0..8 {
-            v.push(vx([x, 0, z], if (x + z) % 2 == 1 { "steel" } else { "hull_white" }, None));
+            v.push(vx([x, 0, z], if (x + z) % 2 == 1 { "steel" } else { mats::ALU_WHITE }, None));
         }
     }
     let names = ["左後", "右後", "左前", "右前"];

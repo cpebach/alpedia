@@ -187,6 +187,10 @@ struct ArtState {
     lam: Vec<f64>,
 }
 
+/// もともと遅い物に許す、押し戻しの速さ (m/s)（X-78）。関節の動く物は、自分の力で動く分だけ大きく
+pub const PUSH_SPEED: f64 = 1.5;
+pub const PUSH_SPEED_JOINT: f64 = 12.0;
+
 fn limit_dv(vel: &mut [f64], v0: &[f64], cap: f64) {
     let nv = vel.len() / 3;
     let mut m: f64 = 0.0;
@@ -230,25 +234,28 @@ pub fn run(
     let mut pt = std::time::Instant::now();
     for step in 0..substeps {
         // ---- 前半（構築物ごとに並べて計算する。A-23） ----
-        let front: Vec<(bool, Vec<Hit>, Option<Vec<f64>>)> = jobs.par_iter_mut().zip(arts.par_iter_mut()).enumerate().map(|(k, (j, st))| {
+        let front: Vec<(bool, Vec<Hit>, Option<Vec<f64>>, bool, Vec<f64>)> = jobs.par_iter_mut().zip(arts.par_iter_mut()).enumerate().map(|(k, (j, st))| {
             let mut hits: Vec<Hit> = Vec::new();
             let mut want = false;
             // 当たりを調べない関節の物（レールの上の電車）は、ティックの初めに 1 回だけ、ティック分まとめて進める（A-55：大きな電車が重かった）
             let one = j.no_contact && matches!(j.part, Part::Art(_));
             if one && step > 0 {
-                return (false, hits, None);
+                return (false, hits, None, false, Vec::new());
             }
             let h = if one { h * substeps as f64 } else { h };
             let v0 = if j.settle_cap > 0.0 { Some(j.vel.to_vec()) } else { None };
             let t = j.t;
+            let mut touch = false;
             match &mut j.part {
                 Part::Soft(s) => {
-                    body::soft_begin(
+                    touch = body::soft_begin(
                         j.pos, j.vel, j.prev, j.force, s.rest, s.act_scale, s.last_r, s.quat, t, planets, scale, h, iters,
                         &s.angles, s.parallel, &j.cav, soft, s.crest,
                     );
                     for &g in &j.boxes {
+                        let p0 = j.pos.to_vec();
                         box_contacts(k, step, g, &groups[g], j.pos, j.prev, j.vel, t, false, &mut hits);
+                        touch |= p0[..] != j.pos[..];
                     }
                 }
                 Part::Rigid(rg) => {
@@ -294,32 +301,37 @@ pub fn run(
                     st.lam = lam;
                 }
             }
-            (want, hits, v0)
+            // 当たる前の速度（後半で、当たったあとの勢いと比べる。X-78）
+            let free = if matches!(j.part, Part::Art(_)) && j.no_contact { Vec::new() } else { j.vel.to_vec() };
+            (want, hits, v0, touch, free)
         }).collect();
         let mut v0s: Vec<Option<Vec<f64>>> = Vec::with_capacity(nj);
-        for (k, (w, hits, v0)) in front.into_iter().enumerate() {
+        let mut frees: Vec<(bool, Vec<f64>)> = Vec::with_capacity(nj);
+        for (k, (w, hits, v0, touch, free)) in front.into_iter().enumerate() {
             o.want_soft[k] |= w;
             o.hits.extend(hits);
             v0s.push(v0);
+            frees.push((touch, free));
         }
         crate::phys::prof::add(13, &mut pt);
         // ---- 構築物どうしの押し出し（順に解く） ----
-        let woke = {
+        let (woke, push, with) = {
             let mut items: Vec<contacts::Item> = Vec::with_capacity(nj + ns);
             for j in jobs.iter_mut() {
                 let none: &[f64] = &[];
                 items.push(contacts::Item { p: j.proxy, pos: &mut *j.pos, vel: &*j.vel, active: true, rigid: j.contact_rigid,
-                                            pts: if j.no_contact { Some(none) } else { None } });
+                                            pts: if j.no_contact { Some(none) } else { None }, fixed: false,
+                                            collect: matches!(j.part, Part::Rigid(_)) });
             }
             for (s, sp) in sleepers.iter_mut().zip(spts.iter()) {
-                items.push(contacts::Item { p: s.proxy, pos: &mut *s.pos, vel: s.vel, active: false, rigid: s.rigid, pts: Some(sp) });
+                items.push(contacts::Item { p: s.proxy, pos: &mut *s.pos, vel: s.vel, active: false, rigid: s.rigid, pts: Some(sp), fixed: s.fixed || !s.can_wake, collect: false });
             }
             let r = contacts::solve(&mut items, nj);
             for (q, (&t_, &w)) in r.touch.iter().zip(r.want_soft.iter()).enumerate() {
                 o.touch[q] |= t_;
                 o.want_soft[q] |= w;
             }
-            r.woke
+            (r.woke, r.push, r.with)
         };
         sleepers.par_iter_mut().zip(fixed0.par_iter()).for_each(|(s, f)| {
             if let Some(p0) = f {
@@ -332,11 +344,17 @@ pub fn run(
         let ends: Vec<Option<(usize, Vec<i64>, Vec<i64>)>> = jobs.par_iter_mut().zip(v0s.par_iter()).enumerate().map(|(k, (j, v0))| {
             let t = j.t;
             let mut out = None;
+            let (touch, free) = &frees[k];
             let one = j.no_contact && matches!(j.part, Part::Art(_));
             if one && step > 0 {
                 return out;
             }
             let h = if one { h * substeps as f64 } else { h };
+            if !push[k].is_empty() {
+                // 剛体：ほかの構築物との接触をまとめて解く（ブロックごとに押すと、全体の重さに負けて壁を通り抜けた）
+                let pts = push[k].iter().map(|&(i, d, n)| (i, d, n, [0.0; 3], -2)).collect();
+                body::rigid_contacts(j.pos, j.prev, t, pts, h);
+            }
             match &mut j.part {
                 Part::Soft(s) => {
                     let (br, rot) = body::soft_end(j.pos, j.vel, j.prev, s.rest, s.act_scale, s.last_r, t, h, &s.angles, s.crest);
@@ -353,6 +371,17 @@ pub fn run(
                     let st = &arts_r[k];
                     artstep::end(j.pos, j.vel, j.prev, t, a.at, a.x, a.r, a.vl, &st.defo, &st.cg, &st.cl, &st.cn, &st.lam, h);
                 }
+            }
+            let (u, extra) = with[k].unwrap_or(([0.0; 3], 0.0));
+            let hit = with[k].is_some();
+            match &j.part {
+                Part::Soft(_) => {
+                    let f = if t.rotors.is_empty() { PUSH_SPEED } else { PUSH_SPEED_JOINT };
+                    body::cap_speed(j.vel, free, &t.mass, *touch || hit, u, f + extra);
+                }
+                Part::Rigid(_) => body::cap_speed(j.vel, free, &t.mass, true, u, PUSH_SPEED + extra),
+                Part::Art(_) if hit => body::cap_speed(j.vel, free, &t.mass, true, u, PUSH_SPEED_JOINT + extra),
+                _ => {}
             }
             if let Some(v0) = v0 {
                 limit_dv(j.vel, v0, j.settle_cap);

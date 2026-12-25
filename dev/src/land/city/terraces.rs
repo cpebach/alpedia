@@ -33,7 +33,7 @@ pub struct Slab {
     pub z: (f64, f64),
     pub top: f64,
     pub bot: f64,
-    /// 上を歩く板か（手すり・壁は false）
+    /// 上を歩く板か（壁は false）
     pub walk: bool,
 }
 
@@ -50,6 +50,25 @@ impl Path {
     pub fn tops(&self, x: f64, z: f64) -> impl Iterator<Item = f64> + '_ {
         self.slabs.iter().filter(move |s| s.walk && s.x.0 <= x && x <= s.x.1 && s.z.0 <= z && z <= s.z.1).map(|s| s.top)
     }
+    /// となりの区画（向き d）との境目の真ん中の、扉を付けられる面：(高さ, 扉の前 1 m のうち低い所・高い所)。頭の上 2 m が空いている物だけ
+    pub fn thresholds(&self, d: (i64, i64)) -> Vec<(f64, f64, f64)> {
+        let stand = |q: f64, t: f64| -> Vec<f64> {
+            let q = LOT / 2.0 - q;
+            let (x, z) = if d.0 != 0 { (d.0 as f64 * q, t) } else { (t, d.1 as f64 * q) };
+            let over = |s: &&Slab| s.x.0 <= x && x <= s.x.1 && s.z.0 <= z && z <= s.z.1;
+            self.tops(x, z).filter(|y| !self.slabs.iter().filter(over).any(|s| s.bot < y + 2.0 && s.top > y + 0.05)).collect()
+        };
+        // 扉の幅（1 m）のどこからも、区画の内側へ 1 m 歩ける所だけ
+        let around: Vec<Vec<f64>> = [(0.2, -0.35), (0.2, 0.35), (0.35, 0.0), (0.55, 0.0), (0.9, 0.0)].map(|(q, t)| stand(q, t)).into();
+        stand(0.2, 0.0).into_iter().filter_map(|y| {
+            let mut r = (y, y, y);
+            for v in &around {
+                let h = *v.iter().filter(|h| (*h - y).abs() <= WALK).min_by(|a, b| (*a - y).abs().total_cmp(&(*b - y).abs()))?;
+                r = (y, r.1.min(h), r.2.max(h));
+            }
+            Some(r)
+        }).collect()
+    }
     /// となりの区画（向き d）との境目の、内側へ 0.25 m の所の面の高さ
     pub fn edge(&self, d: (i64, i64), t: f64) -> Vec<f64> {
         let q = LOT / 2.0 - 0.25;
@@ -63,7 +82,7 @@ fn rows(v: &Lot, k: usize) -> f64 {
 }
 
 /// 坂を下る列の区画：境目 z = -2.5 の高さから z = +2.5 の高さまで
-fn stair(v: &Lot, open: (bool, bool)) -> Path {
+fn stair(v: &Lot) -> Path {
     let (e0, e2) = (rows(v, 0), rows(v, 2));
     let h = LOT / 2.0;
     let mid = rows(v, 1);
@@ -91,7 +110,7 @@ fn stair(v: &Lot, open: (bool, bool)) -> Path {
         }).collect();
         return Path { slabs, cut: Some((e0.min(e2) + 1.4, mid.max(e0).max(e2))) };
     }
-    switchback(e0.min(e2), e0.max(e2), if e0 > e2 { 1.0 } else { -1.0 }, open)
+    switchback(e0.min(e2), e0.max(e2), if e0 > e2 { 1.0 } else { -1.0 })
 }
 
 /// x と z を入れ替えた区画・通り（坂が x の向きの所に、stair をそのまま使う）
@@ -103,8 +122,8 @@ fn turned(mut p: Path) -> Path {
     p
 }
 
-/// 高さ lo から hi までの折り返し階段。g：低い側が +z なら 1、-z なら -1。open：左・右のとなりが何も無いか
-pub fn switchback(lo: f64, hi: f64, g: f64, open: (bool, bool)) -> Path {
+/// 高さ lo から hi までの折り返し階段。g：低い側が +z なら 1、-z なら -1
+pub fn switchback(lo: f64, hi: f64, g: f64) -> Path {
     let h = LOT / 2.0;
     // 低い側の縁からの奥行き v0..v1 → z の範囲
     let zz = |v0: f64, v1: f64| { let (a, b) = (g * (h - v0), g * (h - v1)); (a.min(b), a.max(b)) };
@@ -122,12 +141,6 @@ pub fn switchback(lo: f64, hi: f64, g: f64, open: (bool, bool)) -> Path {
         let left = k % 2 == 0;
         let x = if left { (-h, -run) } else { (run, h) };
         add(x, zz(0.0, LOT), y, y - if k == 0 { 1.2 } else { SLAB }, true);
-        if k > 0 {
-            add(x, zz(0.0, 0.1), y + 0.9, y, false); // 谷側の手すり
-        }
-        if if left { open.0 } else { open.1 } {
-            add(if left { (-h, -h + 0.1) } else { (h - 0.1, h) }, zz(0.0, LOT), y + 0.9, y, false);
-        }
         if k == m {
             break;
         }
@@ -141,12 +154,9 @@ pub fn switchback(lo: f64, hi: f64, g: f64, open: (bool, bool)) -> Path {
             let a = -run + q as f64 * w;
             let x = if left { (a, a + w) } else { (-a - w, -a) };
             add(x, z, top, top - SLAB, true);
-            if outer {
-                add(x, zz(0.0, 0.1), top + 0.9, top, false);
-            }
         }
     }
-    add((-run, run), zz(h - 0.1, h + 0.1), hi + 0.9, lo - 0.6, false); // 真ん中の壁
+    add((-run, run), zz(h - 0.1, h + 0.1), hi, lo - 0.6, false); // 真ん中の壁
     Path { slabs: s, cut: Some((lo + 1.4, hi)) }
 }
 
@@ -279,13 +289,12 @@ pub fn lay(grown: &Grown, role: &HashMap<(i64, i64), &'static str>) -> HashMap<(
     let on = |k: &(i64, i64)| role.get(k).is_some_and(|r| *r != "house");
     let mut out: HashMap<(i64, i64), Path> = grown.keys.iter().filter(|k| on(k)).map(|k| {
         let v = &grown.map[k];
-        let none = |i: i64, j: i64| !role.contains_key(&(k.0 + i, k.1 + j));
         let p = if role[k] == "yard" {
             street(v)
         } else if column(k.0) || (v.hi - v.lo > STEEP && v.gz.abs() >= v.gx.abs()) {
-            stair(v, (none(-1, 0), none(1, 0)))
+            stair(v)
         } else if v.hi - v.lo > STEEP {
-            turned(stair(&turn(v), (none(0, -1), none(0, 1))))
+            turned(stair(&turn(v)))
         } else {
             street(v)
         };
@@ -297,8 +306,7 @@ pub fn lay(grown: &Grown, role: &HashMap<(i64, i64), &'static str>) -> HashMap<(
     };
     for k in grown.keys.iter().filter(|k| on(k) && role[k] != "yard" && !column(k.0) && grown.map[k].hi - grown.map[k].lo > STEEP) {
         let v = &grown.map[k];
-        let none = |i: i64, j: i64| !role.contains_key(&(k.0 + i, k.1 + j));
-        for p in [stair(v, (none(-1, 0), none(1, 0))), turned(stair(&turn(v), (none(0, -1), none(0, 1))))] {
+        for p in [stair(v), turned(stair(&turn(v)))] {
             if links(&out, *k, &p) > links(&out, *k, &out[k]) {
                 out.insert(*k, p);
             }
@@ -349,8 +357,8 @@ mod tests {
     fn switchbacks_climb_from_edge_to_edge() {
         for dh in [3.7, 5.0, 8.3, 14.0, 30.0] {
             for g in [1.0, -1.0] {
-                let p = switchback(2.0, 2.0 + dh, g, (true, true));
-                // 0.25 m の升目を歩く（手すり・壁と、頭の上 1.9 m の板は通れない）
+                let p = switchback(2.0, 2.0 + dh, g);
+                // 0.25 m の升目を歩く（壁と、頭の上 1.9 m の板は通れない）
                 let c = |i: i64| -2.375 + 0.25 * i as f64;
                 let free = |x: f64, z: f64, y: f64| !p.slabs.iter().any(|s| s.x.0 < x && x < s.x.1 && s.z.0 < z && z < s.z.1 && s.bot < y + 1.9 && s.top > y + 0.05);
                 let mut seen = std::collections::HashSet::new();

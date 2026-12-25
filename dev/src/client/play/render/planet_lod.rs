@@ -40,6 +40,9 @@ pub const MAX_FAR_DETAIL: f64 = 5000.0;
 /// 区画の数が距離の 2 乗で増え、2 km で 1 万 4 千を超えて重く、5 km では GPU のバッファーに入らなかった
 const FAR_DIV: f64 = 25.0;
 
+/// マスがこの大きさ（m）までの区画は、地面に開いたくり抜きの所を描かない
+const CUT_CELL: f64 = 8.0;
+
 pub type Mesh = (Vec<f32>, Vec<u32>);
 type Frame = ([f64; 3], [f64; 3], [f64; 3], f64, f64);
 
@@ -106,6 +109,15 @@ fn face_dir(f: u8, a: f64, b: f64) -> [f64; 3] {
     [d[0] / n, d[1] / n, d[2] / n]
 }
 
+/// 四角の 4 つの角 (0,0)・(1,0)・(0,1)・(1,1) の重み
+fn weights(a: f64, b: f64) -> [f64; 4] {
+    [(1.0 - a) * (1.0 - b), a * (1.0 - b), (1.0 - a) * b, a * b]
+}
+fn blend(c: &[[f64; 3]; 4], a: f64, b: f64) -> [f64; 3] {
+    let w = weights(a, b);
+    [0, 1, 2].map(|k| (0..4).map(|q| c[q][k] * w[q]).sum())
+}
+
 fn node_range(k: Key) -> (f64, f64, f64) {
     let s = 2.0 / (1u32 << k.1) as f64;
     (-1.0 + k.2 as f64 * s, -1.0 + k.3 as f64 * s, s)
@@ -158,13 +170,42 @@ impl Lod {
             let dirs = &all[n * per * 3..(n + 1) * per * 3];
             let rr = &r[n * per..(n + 1) * per];
             let cc: Vec<[f64; 3]> = col[n * per..(n + 1) * per].to_vec();
-            let ch = self.build(k, dirs, rr, &cc);
+            let cut = self.cuts(planet, k, dirs, rr);
+            let ch = self.build(k, dirs, rr, &cc, cut.as_deref());
             self.chunks.insert(k, Arc::new(ch));
             self.built += 1;
         }
     }
 
-    fn build(&self, k: Key, dirs: &[f64], r: &[f64], col: &[[f64; 3]]) -> Chunk {
+    /// くり抜き（駅・切り通し）が地面に開いている所（X-71）：マスごとに、4 × 4 に割った小さなマスのうち描かない物の印
+    fn cuts(&self, planet: &Planet, k: Key, dirs: &[f64], r: &[f64]) -> Option<Vec<u16>> {
+        let (a0, b0, s) = node_range(k);
+        let size = s * std::f64::consts::FRAC_PI_4 * self.radius;
+        if size / G as f64 > CUT_CELL {
+            return None;
+        }
+        let cd = face_dir(k.0, a0 + s * 0.5, b0 + s * 0.5);
+        let m = G + 3;
+        let mid = r[(G / 2 + 1) * m + G / 2 + 1];
+        let (lo, hi) = r.iter().fold((f64::MAX, f64::MIN), |x, y| (x.0.min(*y), x.1.max(*y)));
+        if planet.bore_caps([cd[0] * mid, cd[1] * mid, cd[2] * mid], size + hi - lo).is_empty() {
+            return None;
+        }
+        let p = |i: usize, j: usize| -> [f64; 3] { let q = (i + 1) * m + j + 1; [0, 1, 2].map(|a| dirs[q * 3 + a] * (r[q] - 0.6)) };
+        let mut pts = Vec::with_capacity(G * G * 16);
+        for i in 0..G {
+            for j in 0..G {
+                let c = [p(i, j), p(i + 1, j), p(i, j + 1), p(i + 1, j + 1)];
+                for n in 0..16 {
+                    pts.push(blend(&c, ((n / 4) as f64 + 0.5) / 4.0, ((n % 4) as f64 + 0.5) / 4.0));
+                }
+            }
+        }
+        let hit = planet.in_bores(&pts);
+        hit.iter().any(|x| *x).then(|| hit.chunks_exact(16).map(|c| c.iter().enumerate().fold(0u16, |a, (n, x)| a | (*x as u16) << n)).collect())
+    }
+
+    fn build(&self, k: Key, dirs: &[f64], r: &[f64], col: &[[f64; 3]], cut: Option<&[u16]>) -> Chunk {
         let (_, _, s) = node_range(k);
         let m = G + 3;
         let p = |i: usize, j: usize| -> [f64; 3] {
@@ -211,7 +252,25 @@ impl Lod {
         let id = |i: usize, j: usize| (i * n1 + j) as u32;
         for i in 0..G {
             for j in 0..G {
-                tris.extend_from_slice(&[id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j), id(i + 1, j + 1), id(i, j + 1)]);
+                let mask = cut.map_or(0, |c| c[i * G + j]);
+                if mask == 0 {
+                    tris.extend_from_slice(&[id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j), id(i + 1, j + 1), id(i, j + 1)]);
+                } else if mask != u16::MAX {
+                    // 一部だけ開いている：4 × 4 に割って、開いた所を除く
+                    let c = [id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)].map(|q| q as usize * 12);
+                    let base = (verts.len() / 12) as u32;
+                    for n in 0..25 {
+                        let w = weights((n / 5) as f64 / 4.0, (n % 5) as f64 / 4.0);
+                        for a in 0..12 {
+                            let x: f64 = (0..4).map(|q| verts[c[q] + a] as f64 * w[q]).sum();
+                            verts.push(x as f32);
+                        }
+                    }
+                    for n in (0..16u32).filter(|n| mask >> n & 1 == 0) {
+                        let q = base + n / 4 * 5 + n % 4;
+                        tris.extend_from_slice(&[q, q + 5, q + 6, q, q + 6, q + 1]);
+                    }
+                }
             }
         }
         // スカート：縁の頂点を下へ垂らした頂点と、縁との間の帯
@@ -221,7 +280,7 @@ impl Lod {
             (0..n1).map(|i| (i, 0)).collect(),
             (0..n1).map(|i| (i, G)).collect(),
         ];
-        for e in edges.iter() {
+        for (side, e) in edges.iter().enumerate() {
             let base = (verts.len() / 12) as u32;
             for &(i, j) in e {
                 let q = (i + 1) * m + (j + 1);
@@ -230,6 +289,11 @@ impl Lod {
                 push(&mut verts, [pp[0] - d[0] * skirt, pp[1] - d[1] * skirt, pp[2] - d[2] * skirt], nrms[i * n1 + j], col[q]);
             }
             for t in 0..e.len() - 1 {
+                // くり抜きが開いている所には垂らさない（線路の上に板が立つ。X-71）
+                let (i, j) = [(0, t), (G - 1, t), (t, 0), (t, G - 1)][side];
+                if cut.is_some_and(|c| c[i * G + j] != 0) {
+                    continue;
+                }
                 let (a, b) = (id(e[t].0, e[t].1), id(e[t + 1].0, e[t + 1].1));
                 let (sa, sb) = (base + t as u32, base + t as u32 + 1);
                 // 両面から見えるように 2 向き

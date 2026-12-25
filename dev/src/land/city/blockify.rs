@@ -9,6 +9,7 @@
 //!   プレイヤーが手を加えた建物は残す。壊されて無くなった建物は作り直さない。
 //! - 作るのはホストだけ。作った物・残した物・無くなった物は settings["city_blocks"] に保存。
 
+use crate::core::paint::mats;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -32,16 +33,16 @@ pub const FAR: f64 = 1800.0;
 pub const CHECK: f64 = 1.0;
 pub const CHECK_BUSY: f64 = 0.2;
 pub const PER_CHECK: usize = 2;
-pub const TOWER_MATS: [&str; 5] = ["hull_dark", "hull_navy", "hull_black", "concrete", "hull_teal"];
+pub const TOWER_MATS: [&str; 5] = [mats::ALU_DARK, mats::ALU_NAVY, mats::ALU_BLACK, "concrete", mats::ALU_TEAL];
 pub const WALL_MAT: &str = "concrete";
 pub const STAIR_MAT: &str = "concrete";
 pub const FURN_BRIGHT: f64 = 1.3;
 
 /// 家具の素材：箱の色にいちばん近い物
-pub const FURN_MATS: [(&str, V3); 12] = [("wood", [0.6, 0.42, 0.25]), ("hull_dark", [0.22, 0.23, 0.26]), ("hull_white", [0.93, 0.94, 0.95]),
-    ("carpet_red", [0.62, 0.12, 0.14]), ("carpet_blue", [0.2, 0.28, 0.55]), ("hull_navy", [0.14, 0.2, 0.4]), ("concrete", [0.66, 0.66, 0.64]),
-    ("hull_black", [0.1, 0.1, 0.12]), ("hull_teal", [0.2, 0.62, 0.62]), ("hull_gold", [0.86, 0.68, 0.25]), ("bar_red", [0.85, 0.2, 0.15]),
-    ("hull_green", [0.3, 0.75, 0.35])];
+pub const FURN_MATS: [(&str, V3); 12] = [("wood", [0.6, 0.42, 0.25]), (mats::ALU_DARK, [0.22, 0.23, 0.26]), (mats::ALU_WHITE, [0.93, 0.94, 0.95]),
+    (mats::CLOTH_RED, [0.62, 0.12, 0.14]), (mats::CLOTH_BLUE, [0.2, 0.28, 0.55]), (mats::ALU_NAVY, [0.14, 0.2, 0.4]), ("concrete", [0.66, 0.66, 0.64]),
+    (mats::ALU_BLACK, [0.1, 0.1, 0.12]), (mats::ALU_TEAL, [0.2, 0.62, 0.62]), (mats::ALU_GOLD, [0.86, 0.68, 0.25]), (mats::WOOD_RED, [0.85, 0.2, 0.15]),
+    (mats::ALU_GREEN, [0.3, 0.75, 0.35])];
 
 pub fn furn_mat(color: V3) -> &'static str {
     let c = [(color[0] * FURN_BRIGHT).clamp(0.0, 1.0), (color[1] * FURN_BRIGHT).clamp(0.0, 1.0), (color[2] * FURN_BRIGHT).clamp(0.0, 1.0)];

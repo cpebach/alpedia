@@ -13,11 +13,11 @@ use super::w::{dim, rgb, ub, ut, GREY};
 use super::{cfg_key, key_name};
 
 /// 操作の名前と表示（並べる順）
-pub const ACTIONS: [(&str, &str); 22] = [
+pub const ACTIONS: [(&str, &str); 23] = [
     ("forward", "前へ"), ("back", "後ろへ"), ("left", "左へ"), ("right", "右へ"),
     ("jump", "ジャンプ・上昇"), ("down", "下降"), ("jetpack", "ジェットパック"),
     ("interact", "使う・座る／降りる"), ("edit_script", "機器の設定・プログラム"),
-    ("rotate", "置く向きを変える"), ("new_construct", "空中に置く"), ("inventory", "持ち物"),
+    ("rotate", "置く向きを変える"), ("new_construct", "空中に置く"), ("inventory", "持ち物"), ("paint_menu", "塗る色を選ぶ"),
     ("third_person", "視点（一人称／三人称）"), ("camera_mode", "カメラモード"), ("save", "保存"), ("export", "OBJ 出力"), ("import", "読み込み"),
     ("city_marker", "目印（街）"), ("map", "マップ（地図・軌道）"), ("story_menu", "ストーリーの章"),
     ("toggle_help", "この画面"), ("debug_hud", "開発用の表示"),
@@ -27,6 +27,8 @@ pub const ACTIONS: [(&str, &str); 22] = [
 pub const OTHER: &str = "・マウス：視点
 ・左クリック：壊す・掘る
 ・右クリック：置く
+・ホイールクリック：塗る（押したままなぞれる）
+・左 Shift＋ホイールクリック：色を取る
 ・ホイール・1〜9：アイテムバーの選択
 ・Esc：一時停止メニュー
 ・Alt を押している間：

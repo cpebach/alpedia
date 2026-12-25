@@ -450,7 +450,7 @@ fn rail_train_follows_crests_sags_and_curves() {
     add_rails(&mut w, "own", &tr, 0.0);
     // 普通の電車と、個室・売店・展望デッキのある長距離列車（X-69）
     use alpedia::land::megalopolis::build;
-    for vox in [build::train("hull_red", 3), build::long_train("hull_red")] {
+    for vox in [build::train(alpedia::core::paint::mats::ALU_RED, 3), build::long_train(alpedia::core::paint::mats::ALU_RED)] {
         let (end, lift, side) = run_train(&mut w, &tr, 14.0, &vox);
         w.constructs.shift_remove("mt-t");
         run_for(&mut w, 1.5); // 同じ ID で次の編成を置いても、前の編成の車輪の記録を使わない
@@ -476,7 +476,7 @@ fn rail_train_keeps_its_track_at_level_crossings() {
     add_rails(&mut w, "own", &tr, 0.0);
     add_rails(&mut w, "a", &line(110.0, 13.0, -60.0, 60.0), 0.05);
     add_rails(&mut w, "b", &line(190.0, 33.0, -60.0, 60.0), 0.05);
-    let (end, _, side) = run_train(&mut w, &tr, 12.0, &alpedia::land::megalopolis::build::train("hull_red", 3));
+    let (end, _, side) = run_train(&mut w, &tr, 12.0, &alpedia::land::megalopolis::build::train(alpedia::core::paint::mats::ALU_RED, 3));
     assert!(end > tr.length - 50.0, "終わりの近くまで走る {end}");
     assert!(side < 0.3, "交わる線へ乗り移らない {side:.2}");
 }

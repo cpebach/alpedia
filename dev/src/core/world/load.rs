@@ -178,6 +178,7 @@ impl World {
             let pos = pd.v3("position").unwrap_or([0.0; 3]);
             let mut p = Planet::make(&base, pos, &ov).map_err(err)?;
             p.load_craters(pd.get("craters").unwrap_or(&Val::Null));
+            p.load_felled(pd.get("felled").unwrap_or(&Val::Null));
             w.planets.push(p);
         }
         w.setup_orbits(&entries);

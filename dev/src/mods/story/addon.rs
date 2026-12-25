@@ -11,6 +11,7 @@
 //! そのまわりの艦隊（space.rs）。人物は登場人物の MOD（「cast」）、ミサイル・砲塔はシナリオ再現ブロックの MOD（「weapons」）。
 //! マルチプレイでは、ホストが進み方を決めて参加者へ送る（net_state）。
 
+use crate::core::paint::mats;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -390,7 +391,7 @@ impl StoryAddon {
         pl.pos = p;
         pl.vel = [0.0; 3];
         pl.up = up;
-        let items = [("material", "steel"), ("material", "hull_white"), ("material", "rock"), ("material", "glass"), ("material", "wood"),
+        let items = [("material", "steel"), ("material", mats::ALU_WHITE), ("material", "rock"), ("material", "glass"), ("material", "wood"),
                      ("device", "pipe"), ("device", "valve"), ("device", "thruster"), ("device", "tank")];
         pl.hotbar = Some(items.iter().map(|(k, id)| Some(if *k == "material" { Item::Material(id.to_string()) } else { Item::Device(id.to_string()) }))
             .collect()); // 機器は章が進むと使えるようになる（それまで薄く出る）

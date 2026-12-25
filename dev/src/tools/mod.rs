@@ -25,7 +25,7 @@ pub const TOOLS: [(&str, &str, ToolFn); 4] = [
     ("make-sounds", "効果音（sauce/sounds/*.wav）を作る", sounds::run),
     ("make-plant-textures", "草・木の絵（sauce/textures/plants.png）を作る", plant_textures::run),
     ("make-water-textures", "滝の絵（sauce/textures/waterfall.png）を作る", water_textures::run),
-    ("package", "配布用のパッケージ（packages/windows/Alpedia）を作る。--zip・--test", package::run),
+    ("package", "配布用の zip（packages/windows/dist）を作る。--zip・--test", package::run),
 ];
 
 /// 名前で道具を探して動かす

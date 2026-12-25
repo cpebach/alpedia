@@ -11,6 +11,7 @@
 //!    縁の点のまわりを広場にし、残りの区画に家（壁の殻・平らな屋根・窓・扉。教会は青い丸屋根）。家の下は坂の低い所まで土台で埋める。
 //!    家は 5×5 区画ごとにまとめて 1 つのブロックの構築物にし、近くに来たときに作る（realize）。通り・階段・広場は箱。
 
+use crate::core::paint::mats;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
@@ -71,9 +72,9 @@ struct Style {
     k_side: f64,
 }
 
-const SANTORINI_WALLS: [&str; 10] = ["hull_white", "hull_white", "hull_white", "hull_white", "hull_white", "hull_white", "hull_white", "hull_white",
-    "hull_cream", "bar_white"];
-const CUENCA_WALLS: [&str; 7] = ["hull_cream", "hull_white", "hull_yellow", "hull_blue", "clay", "hull_cream", "hull_pink"];
+const SANTORINI_WALLS: [&str; 10] = [mats::ALU_WHITE, mats::ALU_WHITE, mats::ALU_WHITE, mats::ALU_WHITE, mats::ALU_WHITE, mats::ALU_WHITE, mats::ALU_WHITE, mats::ALU_WHITE,
+    mats::ALU_CREAM, mats::WOOD_WHITE];
+const CUENCA_WALLS: [&str; 7] = [mats::ALU_CREAM, mats::ALU_WHITE, mats::ALU_YELLOW, mats::ALU_BLUE, "clay", mats::ALU_CREAM, mats::ALU_PINK];
 
 fn style_of(s: &str) -> Style {
     if s == "santorini" {
@@ -785,7 +786,7 @@ fn adit_voxels(k: &mut Kit, ox: i64, oz: i64, base: i64, low: i64, door: (i64, i
 
 /// 家 1 軒（Kit のセル）。ox, oz：区画の角（クラスターの原点から）、base：床の高さ、low：土台の下
 #[allow(clippy::too_many_arguments)]
-fn house_voxels(k: &mut Kit, ox: i64, oz: i64, base: i64, low: i64, stories: i64, wall: &str, rng: &mut Rng, style: &str, door: (i64, i64),
+fn house_voxels(k: &mut Kit, ox: i64, oz: i64, base: i64, low: i64, stories: i64, wall: &str, rng: &mut Rng, style: &str, door: Option<(i64, i64)>,
                 balcony: bool, church: bool) {
     let s = LOT as i64;
     let (x0, x1, z0, z1) = (ox as f64, (ox + s - 1) as f64, oz as f64, (oz + s - 1) as f64);
@@ -794,14 +795,16 @@ fn house_voxels(k: &mut Kit, ox: i64, oz: i64, base: i64, low: i64, stories: i64
         k.fill(x0, low as f64, z0, x1, bf - 1.0, z1, wall); // 土台（坂の低い所まで）
     }
     let top = (base + 3 * stories) as f64;
-    k.shell(x0, bf, z0, x1, top - 1.0, z1, wall, Side::Mat(wall.into()), Side::Wall);
+    // 床の板は扉の下（扉と同じ高さに置くと、床が扉の下半分をふさぐ）
+    k.shell(x0, bf - 1.0, z0, x1, top - 1.0, z1, wall, Side::Mat(wall.into()), Side::Wall);
+    k.clear(x0 + 1.0, bf, z0 + 1.0, x1 - 1.0, top - 2.0, z1 - 1.0);
     let roof = if style == "santorini" { wall } else { "clay" };
     k.fill(x0, top, z0, x1, top, z1, roof);
     if style == "cuenca" {
         k.fill(x0 + 1.0, top + 1.0, z0 + 1.0, x1 - 1.0, top + 1.0, z1 - 1.0, roof);
     }
     // 窓（階ごと）と扉
-    let accent = if style == "santorini" { "hull_blue" } else { "wood" };
+    let accent = if style == "santorini" { mats::ALU_BLUE } else { "wood" };
     for f in 0..stories {
         let y = (base + 1 + 3 * f) as f64;
         for xx in [x0 + 1.0, x1 - 1.0] {
@@ -809,12 +812,12 @@ fn house_voxels(k: &mut Kit, ox: i64, oz: i64, base: i64, low: i64, stories: i64
             k.paint("glass", xx, y, z1, xx, y, z1, None);
         }
     }
-    let (dx, dz) = door;
+    let (dx, dz) = door.unwrap_or((0, 0));
     if dz != 0 {
         let zz = if dz > 0 { z1 } else { z0 };
         k.door(x0 + 2.0, bf, zz, x0 + 2.0, bf + 1.0, zz);
         k.fill(x0 + 1.0, bf + 2.0, zz, x0 + 3.0, bf + 2.0, zz, accent);
-    } else {
+    } else if dx != 0 {
         let xx = if dx > 0 { x1 } else { x0 };
         k.door(xx, bf, z0 + 2.0, xx, bf + 1.0, z0 + 2.0);
         k.fill(xx, bf + 2.0, z0 + 1.0, xx, bf + 2.0, z0 + 3.0, accent);
@@ -828,13 +831,18 @@ fn house_voxels(k: &mut Kit, ox: i64, oz: i64, base: i64, low: i64, stories: i64
     }
     if church {
         let (cx, cz) = (x0 + 2.0, z0 + 2.0);
-        k.dome(cx, top + 1.0, cz, 2.0, "hull_blue", 1.0);
-        k.fill(cx, top + 4.0, cz, cx, top + 5.0, cz, "hull_white");
+        k.dome(cx, top + 1.0, cz, 2.0, mats::ALU_BLUE, 1.0);
+        k.fill(cx, top + 4.0, cz, cx, top + 5.0, cz, mats::ALU_WHITE);
     }
     if rng.random() < 0.3 {
         k.light(ox + 2, base + 2, oz + 2, &LightOpt { name: Some("家の明かり".into()), ..Default::default() });
     }
 }
+
+/// 扉の下の面と、その前の通りの段差の上限（歩いて越えられる）
+const DOOR_STEP: f64 = 0.62;
+/// 家の中を削る半径（内のり 3 × 3 m の角まで。壁 1 m の中に収まる）
+pub const ROOM_R: f64 = 2.12;
 
 /// 場の良さ 1 あたりの、落差に換算した点（m）
 const SUIT: f64 = 12.0;
@@ -942,6 +950,8 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
     city.stairs = vec![];
     let pit = if site.mine { pit_of(pl, city, fr, r0, &grown, &mut role) } else { None };
     let ways = paths(city, pl, fr, r0, &grown, &role, style);
+    // 店の区画（広場の隅）。店の建物でふさがるので、こちらを向く扉は付けない
+    let shop_at = (nl / 2 - 1, nl / 2 - 1);
     // 家：5×5 区画ごとにまとめる
     let houses: Vec<(i64, i64)> = grown.keys.iter().filter(|k| role[k] == "house").cloned().collect();
     let n_church = (houses.len() / 60).max(1);
@@ -952,22 +962,24 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
     // 崖の面の、通りに面した区画の 1 割ほどは坑道の入り口（鉱山の町）
     let adit_max = if site.mine { (houses.len() / 25).max(2) } else { 0 };
     let mut halls: Vec<V3> = vec![];
+    let mut bores_at_doors = vec![];
     for (hn, &(i, j)) in houses.iter().enumerate() {
         let v = &grown.map[&(i, j)];
         let nb: Vec<((i64, i64), Option<&str>)> = NB4.iter().map(|&(di, dj)| ((di, dj), role.get(&(i + di, j + dj)).copied())).collect();
-        // 扉は通り・階段・広場に面した側（無ければ下り坂の側 +z）
-        let mut door = nb.iter().find(|(_, rl)| matches!(rl, Some("street" | "stair" | "plaza"))).map_or((0, 1), |x| x.0);
-        let lo_ = v.lo.floor() as i64 - 1;
-        let mut base = (v.hi + 0.1).ceil() as i64;
         // 扉の前の通りの高さ（折り返し階段なら踊り場のどれか）のうち、y にいちばん近いもの
         let level = |d: (i64, i64), y: f64| {
             let p = ways.get(&(i + d.0, j + d.1))?;
-            p.edge((-d.0, -d.1), 0.0).into_iter().filter(|h| *h > v.lo + 0.4 && *h < v.hi + 1.0).min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))
+            // 床は 1 m 刻み。扉の前との段差が WALK までの所だけ
+            p.thresholds((-d.0, -d.1)).into_iter().map(|(_, a, b)| (((a + b) / 2.0).round(), a, b)).filter(|(h, a, b)| h - a <= DOOR_STEP && b - h <= DOOR_STEP)
+                .map(|x| x.0).filter(|h| *h > v.lo - 2.0 && *h < v.hi + 3.0).min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))
         };
-        if v.hi - v.lo > LOT {
-            // 崖の面：低い側に建て、背中は崖に埋める（段々に重なる。土台の柱にしない）。床は扉の前の通りに合わせる
-            base = level(door, v.lo + 1.5).map_or((v.lo + 1.5).ceil(), f64::round) as i64;
-        }
+        // 崖の面：低い側に建て、背中は崖に埋める（段々に重なる。土台の柱にしない）。ほかは区画のいちばん高い所
+        let want = if v.hi - v.lo > LOT { v.lo + 1.5 } else { v.hi + 0.1 };
+        // 扉は通り・階段・広場に面した側。床は扉の前の通りの高さに合わせる（合わせないと入れない）
+        let face = nb.iter().filter(|x| matches!(x.1, Some("street" | "stair" | "plaza")) && (i + x.0 .0, j + x.0 .1) != shop_at).filter_map(|x| Some((x.0, level(x.0, want)?)))
+            .min_by(|a, b| (a.1 - want).abs().total_cmp(&(b.1 - want).abs()));
+        let mut door = face.map(|x| x.0);
+        let mut base = face.map_or(want.ceil(), |x| x.1.round()) as i64;
         let mut stories = rng.integers(st.stories.0, st.stories.1 + 1);
         if style == "cuenca" && v.edge {
             stories += 1;
@@ -990,7 +1002,7 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
                 if halls.iter().any(|q| norm(sub(*q, end)) < 9.0) {
                     continue;
                 }
-                (door, base, adit) = (*d, h.round() as i64, Some(dir));
+                (door, base, adit) = (Some(*d), h.round() as i64, Some(dir));
                 let up = unit(end);
                 city.bores.extend(t.windows(2).map(|w| (w[0], w[1], ADIT_R)));
                 city.bores.push((madd(end, up, 1.2), madd(end, up, 1.3), 3.6));
@@ -1007,6 +1019,24 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
                 break;
             }
         }
+        // 家の中と扉の前に出る地面を削る
+        let (x, z) = mid(i, j);
+        let at = |x: f64, z: f64| unit(sub(add(add(city.x, scl(fr[0], x)), scl(fr[2], z)), pc));
+        if let (None, Some((dx, dz))) = (adit, door) {
+            let (dx, dz) = (dx as f64, dz as f64);
+            let q: Vec<V3> = [(2.8, -0.6), (2.8, 0.6), (3.6, -0.6), (3.6, 0.6)].iter().map(|(a, t)| at(x + dx * a + dz * t, z + dz * a + dx * t)).collect();
+            if ground(pl, &q).0.iter().any(|g| g - r0 > base as f64 + 0.3) {
+                let d = at(x + dx * 3.1, z + dz * 3.1);
+                bores_at_doors.push((scl(d, r0 + base as f64 + 1.8), scl(d, r0 + base as f64 + 2.0), 1.75));
+            }
+        }
+        if adit.is_none() && door.is_some() && v.hi > base as f64 {
+            let d = at(x, z);
+            let a = base as f64 + 0.9;
+            let b = v.hi.min((base + 3 * stories) as f64 - 1.5).max(a + 0.1);
+            city.bores.push((scl(d, r0 + a), scl(d, r0 + b), ROOM_R));
+        }
+        let lo_ = (v.lo.floor() as i64 - 1).min(base - 2);
         let balcony = adit.is_none() && style == "cuenca" && v.edge && nb[2].1.is_none();
         let wall = st.walls[rng.integers(0, st.walls.len() as i64) as usize].to_string();
         let seed = rng.integers(0, 1 << 30);
@@ -1024,6 +1054,7 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
             seed,
         });
     }
+    city.bores.extend(bores_at_doors);
     for (a, b) in galleries {
         mine::frames(city, pl, &mine::along(&[a, b], 5.0, 8.0));
     }
@@ -1051,12 +1082,12 @@ pub fn build(city: &mut City, pl: &Planet, site: &Site, rng: &mut Rng) -> bool {
         harbor(city, pl, fr, &grown);
     }
     // 広場に店と住民
-    let k0 = (nl / 2 - 1, nl / 2 - 1);
+    let k0 = shop_at;
     let (x, z) = mid(k0.0, k0.1);
     let wall = st.walls[rng.integers(0, st.walls.len() as i64) as usize];
     // 町の家と同じ作り：白い壁に平らな屋根と青い横木、または瓦の屋根
     let look = if style == "santorini" {
-        shopfront::Look { wall, floor: wall, lintel: "hull_blue", roof: Roof::Flat(wall) }
+        shopfront::Look { wall, floor: wall, lintel: mats::ALU_BLUE, roof: Roof::Flat(wall) }
     } else {
         shopfront::Look { wall, floor: "wood", lintel: "wood", roof: Roof::Tier("clay") }
     };
@@ -1090,7 +1121,7 @@ pub fn realize(city: &City, bl: &BlockEntry) -> Option<(Vec<Vox>, V3, M3, f64, S
         let hz = round_i((h.j as f64 * LOT - HALF) - oz);
         let mut rng = Rng::new(h.seed);
         if let Some(dir) = h.adit {
-            adit_voxels(&mut k, hx, hz, h.base - y0, h.lo.min(h.base - 1) - y0, h.door, dir);
+            adit_voxels(&mut k, hx, hz, h.base - y0, h.lo.min(h.base - 1) - y0, h.door.unwrap_or((0, 1)), dir);
             continue;
         }
         house_voxels(&mut k, hx, hz, h.base - y0, h.lo - y0, h.stories, &h.wall, &mut rng, style, h.door, h.balcony, h.church);

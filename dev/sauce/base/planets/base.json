@@ -1,6 +1,10 @@
 [
-  {"id": "earth", "name": "アース", "terrain": "earth", "vegetation": true, "rivers": 1.0, "radius": 20000, "surface_gravity": 9.81, "color": [0.36, 0.55, 0.26], "texture": "textures/ground.png", "noise_amp": 600, "noise_freq": 3.0, "seed": 3, "dig_resource": "ore", "sea_level": 0.0, "mountain_height": 900.0, "hill_height": 32.0, "caves": 900, "ponds": 1200, "cave_resource": "rich_ore", "cave_resource_dist": 3.0, "cave_resource_color": [0.55, 0.38, 0.8], "relief": 1.0,
-   "deposits": [{"resource": "sulfur", "color": [0.86, 0.78, 0.2], "freq": 300, "threshold": 0.68, "min_height": 300, "near_volcano": true}],
+  {"id": "earth", "name": "アース", "terrain": "earth", "vegetation": true, "rivers": 1.0, "radius": 20000, "surface_gravity": 9.81, "color": [0.36, 0.55, 0.26], "texture": "textures/ground.png", "noise_amp": 600, "noise_freq": 3.0, "seed": 3, "dig_resource": "ground", "sea_level": 0.0, "mountain_height": 900.0, "hill_height": 32.0, "caves": 900, "ponds": 1200, "cave_resource": "rich_ore", "cave_resource_dist": 3.0, "cave_resource_color": [0.55, 0.38, 0.8], "relief": 1.0,
+   "deposits": [{"resource": "sulfur", "color": [0.86, 0.78, 0.2], "freq": 300, "threshold": 0.68, "min_height": 300, "near_volcano": true},
+     {"resource": "ore", "color": [0.45, 0.25, 0.17], "strength": 0.6, "freq": 250, "threshold": 0.63},
+     {"resource": "bauxite", "color": [0.74, 0.34, 0.2], "strength": 0.6, "freq": 230, "threshold": 0.72},
+     {"resource": "copper_ore", "color": [0.25, 0.56, 0.48], "strength": 0.6, "freq": 270, "threshold": 0.71},
+     {"resource": "limestone", "color": [0.88, 0.86, 0.79], "strength": 0.6, "freq": 220, "threshold": 0.68}],
    "volcanoes": {"count": 8, "radius": [1800, 3200], "height": [500, 900], "crater": 0.15, "depth": 0.2},
    "landmarks": [
      {"kind": "tepui", "name": "テーブル状の山（カナイマのようなテプイ）", "radius": 1700, "height": 230},

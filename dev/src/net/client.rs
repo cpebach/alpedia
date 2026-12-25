@@ -741,6 +741,10 @@ impl ClientSession {
                 continue;
             }
             let pl = &mut world.planets[k as usize];
+            if let Some(f) = cr.get("felled") {
+                pl.load_felled(f);
+                continue;
+            }
             let from = (cr.i("from", 0).max(0) as usize).min(pl.craters.len());
             pl.craters.truncate(from);
             for x in cr.list("list") {

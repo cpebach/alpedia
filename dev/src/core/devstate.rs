@@ -79,7 +79,9 @@ pub const COMMON: &[F] = &[opt("error", Str), opt("error_line", Int), opt("displ
 pub fn schema(dtype: &str) -> Option<Vec<F>> {
     Some(match dtype {
         // 推進機：lit＝燃えている。ignite＝点火の頼み。firing / throttle＝いまの出力 0〜1。manual＝操縦席のホットバーで噴射を ON にした（A-27）
-        "thruster" => vec![f("lit", Bool, Def::B(false)), tmp("ignite", Bool), tmp("firing", Float), tmp("throttle", Float), opt("manual", Bool)],
+        "thruster" => vec![f("lit", Bool, Def::B(false)), tmp("ignite", Bool), tmp("firing", Float), tmp("throttle", Float), opt("manual", Bool),
+                           // limit＝出力の上限 0.01〜1（無ければ 1）
+                           opt("limit", Float)],
         "tank" => vec![f("contents", Dict, Def::PDictCopy("contents"))],
         "pipe" => vec![],
         // バルブ：open＝開き具合 0〜1。set＝E で開け直すときの開き具合
@@ -96,7 +98,8 @@ pub fn schema(dtype: &str) -> Option<Vec<F>> {
                         // torque＝回転・ヒンジのトルクの上限（N·m。無いか負なら上限なし、0 は自由に回る。A-52）
                         opt("torque", Float)],
         "processor" => vec![f("progress", Float, Def::F(0.0)), f("enabled", Bool, Def::B(true)), opt("next", Int),
-                         f("store", Dict, Def::EmptyDict), tmp("working", Bool)],
+                         // recipe＝P で選んだレシピの番号（無ければ自動）
+                         opt("recipe", Int), f("store", Dict, Def::EmptyDict), tmp("working", Bool)],
         // 操縦席：hotbar＝座っている間のホットバー（9 個の欄。A-27）
         "seat" => vec![opt("hotbar", List)],
         "anchor" => vec![],

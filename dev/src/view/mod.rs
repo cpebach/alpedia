@@ -26,7 +26,7 @@
 //! - 窓の外の画（ムービーの道具）：`set_target`・`set_dof`・`read_target`
 //! - ノード：`node_new`・`node_mat`・`node_pos`・`node_show`・`node_tint`・`node_parent`・`node_remove`
 //! - メッシュ：`mesh_new`・`mesh_set`・`mesh_props`・`mesh_add`・`mesh_tex`・`mesh_overlay`・`mesh_cutoff`・
-//!   `mesh_fade`・`mesh_wind`・`mesh_terrain`・`mesh_flow`・`mesh_holo`・`mesh_remove`・`debug_meshes`
+//!   `mesh_fade`・`mesh_wind`・`mesh_terrain`・`mesh_water`・`mesh_flow`・`mesh_holo`・`mesh_remove`・`debug_meshes`
 //! - テクスチャ：`tex_load`・`tex_bytes`・`tex_rgba`・`tex_update`・`tex_size`（画素は RGBA・上の行から）
 //! - 文字：`font_load`・`font_bytes`・`has_font`・`font_line_height`・`text_mesh`
 //! - 骨で曲げる形（VRM）：`skin_geom`・`skin_part`・`skin_pose`・`skin_part_remove`・`skin_geom_remove`

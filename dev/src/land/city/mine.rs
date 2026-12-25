@@ -6,6 +6,7 @@
 //!
 //! くり抜きは惑星の SDF の「くり抜き」（線路のトンネル・地下街と同じ。A-24）。座標はどれも惑星ローカル。
 
+use crate::core::paint::mats;
 use crate::core::buildkit::{anchored, Kit, LightOpt, Vox};
 use crate::core::planet::Planet;
 use crate::util::v3::{M3, V3};
@@ -145,13 +146,13 @@ fn house(pl: &Planet, o: V3, f: M3, caps: &[Cap]) -> Option<(Vec<Vox>, i64, i64)
     // 間口 3 m・高さ 3 m と、太い木の枠
     k.clear(-1.0, 0.0, 0.0, 1.0, 2.0, 0.0);
     for x in [-2.0, 2.0] {
-        k.fill(x, 0.0, 0.0, x, 3.0, 0.0, "hull_dark");
+        k.fill(x, 0.0, 0.0, x, 3.0, 0.0, mats::ALU_DARK);
     }
-    k.fill(-2.0, 3.0, 0.0, 2.0, 3.0, 0.0, "hull_dark");
+    k.fill(-2.0, 3.0, 0.0, 2.0, 3.0, 0.0, mats::ALU_DARK);
     for x in [-1.0, 1.0] {
         k.fill(x, -1.0, -2.0, x, -1.0, 0.0, "steel"); // 線路
     }
-    roof(&mut k, -half - 1, half + 1, 5, -len, 0, "hull_dark");
+    roof(&mut k, -half - 1, half + 1, 5, -len, 0, mats::ALU_DARK);
     let lamp = LightOpt { color: Some([1.0, 0.8, 0.5]), name: Some("坑道の明かり".into()), ..Default::default() };
     k.light(-2, 4, 1, &lamp);
     k.light(2, 4, 1, &lamp);

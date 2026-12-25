@@ -88,7 +88,7 @@ mods/<MOD名>/
 | rebond / rebond_distance | 離れた頂点が近づくと再結合する（液体・粘土向け） |
 | color / texture | 見た目 |
 | opacity | 0〜1。1 未満なら半透明に描く（ガラスは 0.32。宇宙船の窓から外・中が見える） |
-| cost | サバイバル時の設置コスト {資源ID: 量} |
+| cost | サバイバル時の設置コスト {資源ID: 量}。`extends` で引き継いでも、書いた cost は足さずに置き換わる |
 
 液体は「stiffness と joint_stiffness が低い・break_distance が大きい・rebond が true」、
 硬くて脆い素材は「stiffness が高い・break_distance が小さい」で表現します。
@@ -102,7 +102,7 @@ pipe, valve（max_flow＝最大流量 kg/秒）, battery, generator（太陽光�
 actuator（配管と同じく燃料・物資を通す。結合している出力面の先へも通り、分離すると止まる）, processor（精錬機・加工機。
 recipes で入出力、capacity で中にためられる量。pipe_port で配管につながる）, seat, air_vent
 
-共通: `material`（外装素材）, `power`（none / manual / electric）, `power_use`（W）,
+共通: `material`（外側の素材）, `power`（none / manual / electric）, `power_use`（W）,
 `pipe_port`（配管に繋がるか）, `directional`（向きを持つか）, `cost`
 
 ## 惑星 (planets)

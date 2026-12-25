@@ -5,21 +5,21 @@
 | フォルダ | 中身 | 使うとき |
 |---|---|---|
 | `docs/` | 方針・報告書・開発の進め方 | 何を作っているか・どう作るかを見るとき |
-| `dev/` | 開発版のゲーム一式（Rust の本体・Python の入口・MOD・セーブ・テスト） | ゲームを直す・試すとき（`dev/start.bat` で起動） |
-| `packages/` | 配る用のパッケージ版（OS ごと） | Python なしで遊ぶ・ほかの人に渡すとき |
+| `dev/` | ゲーム一式（Rust のソース・MOD・セーブ・テスト） | 遊ぶとき・直すとき（`dev/start.bat` で起動） |
+| `packages/` | 配布用の zip を作る所（OS ごと） | ほかの人に渡すとき（Rust も Python も無しで遊べる zip） |
 | `movies/` | シナリオのムービーを描く道具 | ムービーを作り直すとき（`movies/README.md`） |
 
-- 遊び方・操作・仕組みの説明：`dev/README.md`（パッケージ版にも同じものが入ります）
+- 遊び方・操作・仕組みの説明：`dev/README.md`
 - MOD の作り方：`dev/mods/README.md`
 - 開発の流れ（起動・テスト・Rust・パッケージ作り）：`docs/開発の進め方.md`
-- `Claude outputs/` は Claude が作った画像などの置き場です（ゲームには使いません）。
+- クローンして、公開している物と同じゲームを作る：`packages/windows/README.md` の「同じ物を作る」
 
 ## docs/
 
 | ファイル | 中身 |
 |---|---|
 | `方針.txt` | 最初に決めたゲームの方針 |
-| `開発の進め方.md` | フォルダの役割、開発版の起動・テスト、Rust の物理コアとパッケージの作り直し方 |
+| `開発の進め方.md` | フォルダの役割、起動・テスト、配布用の zip の作り方 |
 | `ストーリー台本.md` | シナリオモード「それでも」：章・目標と判定・セリフ・ムービー・舞台（移植・更新のときの見比べ用） |
 | `キャラクター・勢力設定 ブラッシュアップ版.pdf` 等 | 登場人物・勢力の設定 |
 | `Alpedia_Phase1_Report.pdf` | フェーズ1 報告書 |
@@ -33,5 +33,5 @@
 
 | フォルダ | 中身 |
 |---|---|
-| `windows/` | Windows 版。`windows/Alpedia/Alpedia.exe` で起動。作り直しは `windows/パッケージを作る.bat`（`windows/README.md`） |
+| `windows/` | Windows 版。`windows/配布用zipを作る.bat` で `windows/dist/Alpedia-win64.zip` を作る（`windows/README.md`） |
 | `linux/` | 予定地（まだありません） |

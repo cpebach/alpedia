@@ -13,7 +13,7 @@ struct Model {
     model: mat4x4<f32>,
     tint: vec4<f32>,      // 色を掛ける（ノードの色）
     flags: vec4<f32>,     // x：2枚目のテクスチャを使う、y：テクスチャを使う、z：不透明さがこれ未満は描かない、w：この距離より遠いと不透明に（ガラス）
-    extra: vec4<f32>,     // x：立体映像（ホログラム）の描き方（-1 で地形：頂点の不透明さが高さ m）、y：時刻、z：風で揺らす強さ（m。草木）、w：絵を流す速さ（滝）
+    extra: vec4<f32>,     // x：立体映像（ホログラム）の描き方（-1 で地形：頂点の不透明さが高さ m、-2 で水面：不透明さが水の深さ m、-3 で水中から見た水面）、y：時刻、z：風で揺らす強さ（m。草木）、w：絵を流す速さ（滝）
 };
 @group(1) @binding(0) var<uniform> mdl: Model;
 
@@ -87,6 +87,11 @@ fn strata(h: f32, j: f32) -> vec2<f32> {
 fn fog_of(c: vec4<f32>, wpos: vec3<f32>) -> vec4<f32> {
     if (cam.fog.a > 0.0) {
         let d = length(wpos - cam.eye.xyz);
+        if (cam.fog.a > 0.01) {
+            // 水の中（X-72）：近くは澄んで、細かい海底の終わる所より手前で水の色だけになる
+            let k = d * cam.fog.a;
+            return vec4<f32>(mix(c.rgb, cam.fog.rgb, 1.0 - exp(-k * k)), c.a);
+        }
         let f = 1.0 - exp(-d * cam.fog.a);
         return vec4<f32>(mix(c.rgb, cam.fog.rgb, clamp(f, 0.0, 0.85)), c.a);
     }
@@ -95,6 +100,18 @@ fn fog_of(c: vec4<f32>, wpos: vec3<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_main(i: VOut) -> @location(0) vec4<f32> {
+    if (mdl.extra.x < -1.5) {
+        // 水面（X-72）：頂点の不透明さは水の深さ（m）。目からの光が水の中を通る長さが長いほど底が見えない。
+        // 海底の細かい格子の外（惑星の内側）が透けて見えないように、深い所・浅い角度で見る所は不透明になる
+        let n = normalize(cross(dpdx(i.wpos), dpdy(i.wpos)));
+        let e = normalize(cam.eye.xyz - i.wpos);
+        var a = 0.62;
+        if (mdl.extra.x > -2.5) {
+            let path = max(i.raw.a, 0.0) / max(abs(dot(n, e)), 0.04);
+            a = 1.0 - (1.0 - a) * exp(-path * 0.14);
+        }
+        return fog_of(vec4<f32>(i.col.rgb, a), i.wpos);
+    }
     if (mdl.extra.x < -0.5) {
         // 地形（A-35）：急な所（崖）は高さに沿ってテクスチャを貼り（縦に引き伸ばさない）、地層の縞を描く。
         // 地表の格子は高さの格子なので、崖は 1 マスが縦に長い。頂点の色・テクスチャの座標をそのまま使うと伸びる

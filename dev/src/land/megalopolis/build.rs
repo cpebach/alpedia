@@ -2,6 +2,7 @@
 //!
 //! どれも (セル, 素材, 機器) のリスト。建物のセルは足もとの真ん中が (0, 0, 0)（x：横、y：上、z：前）。
 
+use crate::core::paint::mats;
 use indexmap::IndexMap;
 use serde_json::json;
 
@@ -17,9 +18,9 @@ use super::forms;
 use super::np::{add, cross, dot, norm, scl, sub, unit};
 use super::plan::{self as P, Building, Site};
 
-pub const TOWER_SKINS: [(&str, &str, &str); 4] = [("glass", "steel", "hull_dark"), ("glass", "hull_navy", "hull_black"), ("glass", "aluminum", "hull_dark"),
-                                                  ("glass", "hull_teal", "steel")];
-pub const LINE_COLORS: [&str; 6] = ["hull_teal", "hull_red", "hull_yellow", "hull_green", "hull_blue", "hull_orange"];
+pub const TOWER_SKINS: [(&str, &str, &str); 4] = [("glass", "steel", mats::ALU_DARK), ("glass", mats::ALU_NAVY, mats::ALU_BLACK), ("glass", "aluminum", mats::ALU_DARK),
+                                                  ("glass", mats::ALU_TEAL, "steel")];
+pub const LINE_COLORS: [&str; 6] = [mats::ALU_TEAL, mats::ALU_RED, mats::ALU_YELLOW, mats::ALU_GREEN, mats::ALU_BLUE, mats::ALU_ORANGE];
 
 fn door() -> Val {
     json!({"def": "door", "dir": 4})
@@ -58,13 +59,13 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
         let mut k = Kit::new();
         if st == "tank" {
             let rad = 2.max(nx / 2) as f64;
-            k.cylinder(0.0, 0.0, 0.0, rad, ny, "hull_white", true);
-            k.dome(0.0, ny as f64, 0.0, rad, "hull_white", 1.0);
+            k.cylinder(0.0, 0.0, 0.0, rad, ny, mats::ALU_WHITE, true);
+            k.dome(0.0, ny as f64, 0.0, rad, mats::ALU_WHITE, 1.0);
             return (k.voxels(), s, "タンク");
         }
         let rad = 1.max(nx / 2) as f64;
         k.cylinder(0.0, 0.0, 0.0, rad, ny, "concrete", true);
-        k.paint("hull_red", -rad - 1.0, ny as f64 - 6.0, -rad - 1.0, rad + 1.0, ny as f64 - 4.0, rad + 1.0, None);
+        k.paint(mats::ALU_RED, -rad - 1.0, ny as f64 - 6.0, -rad - 1.0, rad + 1.0, ny as f64 - 4.0, rad + 1.0, None);
         return (k.voxels(), s, "煙突");
     }
     let (x0, z0) = (-(nx / 2), -(nz / 2));
@@ -123,7 +124,7 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
             name = sk.3;
         }
         "factory" => {
-            rf = "hull_dark";
+            rf = mats::ALU_DARK;
             for (k, c) in cs.iter().enumerate() {
                 let wall_ = c.sx || c.sz;
                 let corner = c.sx && c.sz;
@@ -134,11 +135,11 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
         }
         _ => {
             // 古い倉庫はれんが
-            let m = if b.era == 0 { "clay" } else { ["hull_navy", "hull_dark", "aluminum"][r.integers(0, 3) as usize] };
+            let m = if b.era == 0 { "clay" } else { [mats::ALU_NAVY, mats::ALU_DARK, "aluminum"][r.integers(0, 3) as usize] };
             for x in mat.iter_mut() {
                 *x = m;
             }
-            rf = "hull_dark";
+            rf = mats::ALU_DARK;
             name = "倉庫";
         }
     }
@@ -180,14 +181,14 @@ pub fn building(b: &Building) -> (Vec<Vox>, f64, &'static str) {
     (v, s, name)
 }
 
-pub const ROOFS: [&str; 4] = ["hull_dark", "hull_navy", "hull_black", "clay"];
+pub const ROOFS: [&str; 4] = [mats::ALU_DARK, mats::ALU_NAVY, mats::ALU_BLACK, "clay"];
 
 /// 戸建て・町家をまとめた物。セル [0, 0, 0] の角が足もとの真ん中。中は空で、入口は閉まっている
 fn houses(b: &Building) -> Vec<Vox> {
     let mut v: IndexMap<[i64; 3], &str> = IndexMap::new();
     let bottom = b.houses.iter().map(|h| h.low).min().unwrap_or(0) - 2;
     for h in &b.houses {
-        let wall = if h.old { ["wood", "wood", "hull_cream", "clay"] } else { ["hull_white", "hull_cream", "concrete", "aluminum"] }[(h.seed % 4) as usize];
+        let wall = if h.old { ["wood", "wood", mats::ALU_CREAM, "clay"] } else { [mats::ALU_WHITE, mats::ALU_CREAM, "concrete", "aluminum"] }[(h.seed % 4) as usize];
         let roof = ROOFS[(h.seed / 4 % if h.old { 3 } else { 4 }) as usize];
         let (x1, z1) = (h.x + h.nx - 1, h.z + h.nz - 1);
         for x in h.x..=x1 {
@@ -494,11 +495,11 @@ pub fn gate(width: f64, depth: f64, closed: bool) -> Vec<Vox> {
     v.push(([1, GATE_Y, 0], "steel".into(), Some(json!({"def": "hinge", "dir": 4, "name": "遮断機",
         "state": {"hinge": 2, "angle": 0.0, "angle_target": if closed { 0.0 } else { GATE_OPEN }, "rot_speed": 25.0}}))));
     for z in 1..=(width / GATE_S).round() as i64 {
-        v.push(([1, GATE_Y, z], if (z - 1) / 3 % 2 == 0 { "hull_yellow" } else { "hull_black" }.into(), None));
+        v.push(([1, GATE_Y, z], if (z - 1) / 3 % 2 == 0 { mats::ALU_YELLOW } else { mats::ALU_BLACK }.into(), None));
     }
     // 警報機：柱と 2 つの赤い明かり、いちばん上に × の印
     for y in GATE_Y + 1..GATE_Y + 9 {
-        v.push(([1, y, -2], if y / 2 % 2 == 0 { "hull_yellow" } else { "hull_black" }.into(), None));
+        v.push(([1, y, -2], if y / 2 % 2 == 0 { mats::ALU_YELLOW } else { mats::ALU_BLACK }.into(), None));
     }
     v.push(([1, GATE_Y, -2], "steel".into(), None));
     for x in [0, 2] {
@@ -506,7 +507,7 @@ pub fn gate(width: f64, depth: f64, closed: bool) -> Vec<Vox> {
             "state": {"enabled": closed, "color": [1.0, 0.1, 0.05], "blink": 1.0}}))));
     }
     for (x, y) in [(1, 9), (0, 10), (2, 10), (1, 11), (0, 12), (2, 12), (1, 10), (1, 12)] {
-        v.push(([x, GATE_Y + y, -2], if x == 1 { "hull_black" } else { "hull_yellow" }.into(), None));
+        v.push(([x, GATE_Y + y, -2], if x == 1 { mats::ALU_BLACK } else { mats::ALU_YELLOW }.into(), None));
     }
     let y0 = -((depth / GATE_S).ceil() as i64) - 2;
     crate::core::buildkit::anchored_inside(&v, &[[0, y0, -2], [2, y0, -2], [0, y0, 0], [2, y0, 0]])
@@ -666,14 +667,14 @@ pub fn station(sh: StationShape) -> Vec<Vox> {
         let (xa, xb) = if side > 0 { (inner, 8.0) } else { (-8.0, -inner) };
         let edge = if side > 0 { xa } else { xb };
         k.fill(xa, 0.0, 0.0, xb, 0.0, l - 1.0, "concrete");
-        k.paint("hull_yellow", edge, 0.0, 0.0, edge, 0.0, l - 1.0, None);
+        k.paint(mats::ALU_YELLOW, edge, 0.0, 0.0, edge, 0.0, l - 1.0, None);
         let x = if side > 0 { xb - 1.0 } else { xa + 1.0 };
         let mut z = 4;
         while z < len {
             k.fill(x, 1.0, z as f64, x, 4.0, z as f64, "steel");
             z += 12;
         }
-        k.fill(xa, 5.0, 0.0, xb, 5.0, l - 1.0, "hull_dark");
+        k.fill(xa, 5.0, 0.0, xb, 5.0, l - 1.0, mats::ALU_DARK);
         // 斜面の駅：谷側のホームを斜めの支えで張り出す（高い柱の上に載せない）
         if sh.ledge == side {
             let mut z = 2;
@@ -713,13 +714,13 @@ fn station_building(k: &mut Kit, l: f64, m: f64) {
         k.paint("glass", x, 4.0, 2.0, x, 7.0, l - 3.0, None);
         for zc in [20.0, m, l - 21.0] {
             k.door(x, 1.0, zc - 3.0, x, 3.0, zc + 3.0);
-            k.paint("hull_yellow", x, 4.0, zc - 3.0, x, 4.0, zc + 3.0, None);
+            k.paint(mats::ALU_YELLOW, x, 4.0, zc - 3.0, x, 4.0, zc + 3.0, None);
         }
     }
-    k.fill(-w, h, 0.0, w, h, l - 1.0, "hull_dark");
+    k.fill(-w, h, 0.0, w, h, l - 1.0, mats::ALU_DARK);
     let (hz, th) = (STATION_TOWER.0 as f64, STATION_TOWER.1 as f64);
     let (z0, z1) = ((m - hz).max(1.0), (m + hz).min(l - 2.0));
-    k.shell(-w, h + 1.0, z0, w, h + th, z1, "hull_cream", Side::Mat("concrete".into()), Side::Mat("hull_dark".into()));
+    k.shell(-w, h + 1.0, z0, w, h + th, z1, mats::ALU_CREAM, Side::Mat("concrete".into()), Side::Mat(mats::ALU_DARK.into()));
     let mut y = h + 2.0;
     while y < h + th {
         k.paint("glass", -w, y, z0 + 1.0, -w, y, z1 - 1.0, None);
@@ -728,7 +729,7 @@ fn station_building(k: &mut Kit, l: f64, m: f64) {
         k.paint("glass", -w + 1.0, y, z1, w - 1.0, y, z1, None);
         y += 2.0;
     }
-    k.paint("hull_teal", -w, h + th - 2.0, z0, w, h + th - 2.0, z1, None);
+    k.paint(mats::ALU_TEAL, -w, h + th - 2.0, z0, w, h + th - 2.0, z1, None);
 }
 
 /// 駅の真ん中の点 P・上 U・線路の向き T・長さ len m → (原点, 回転)
@@ -774,14 +775,14 @@ pub fn car(color: &str, lead: bool, tail: bool) -> Vec<Vox> {
     for z in 0..nz {
         for x in 0..nx {
             v.insert([x, 1, z], "steel".into());
-            v.insert([x, ny - 1, z], "hull_white".into());
+            v.insert([x, ny - 1, z], mats::ALU_WHITE.into());
         }
         for y in 2..ny - 1 {
             for x in [0, nx - 1] {
                 if doors.contains(&z) && y < ny - 2 {
                     continue;
                 }
-                let m = if (4..=5).contains(&y) { "glass" } else if y <= 3 { color } else { "hull_white" };
+                let m = if (4..=5).contains(&y) { "glass" } else if y <= 3 { color } else { mats::ALU_WHITE };
                 v.insert([x, y, z], m.into());
             }
         }
@@ -926,7 +927,7 @@ pub fn long_car(color: &str, j: i64) -> Vec<Vox> {
                     put(&mut v, [1, y, z], "wood", None);
                 }
                 put(&mut v, [1, 7, z], "wood", None);
-                put(&mut v, [1, 6, z], ["hull_red", "hull_yellow", "hull_green", "hull_blue"][(z % 4) as usize], None);
+                put(&mut v, [1, 6, z], [mats::ALU_RED, mats::ALU_YELLOW, mats::ALU_GREEN, mats::ALU_BLUE][(z % 4) as usize], None);
             }
             put(&mut v, [1, 4, 14], "steel", Some(json!({"def": "computer", "dir": 0, "name": KIOSK})));
             for z in [20, 23, 26, 32, 35] {
@@ -940,7 +941,7 @@ pub fn long_car(color: &str, j: i64) -> Vec<Vox> {
             for z in [10, 19, 27, 31] {
                 for x in 1..nx - 1 {
                     for y in 2..ny - 1 {
-                        put(&mut v, [x, y, z], "hull_cream", None);
+                        put(&mut v, [x, y, z], mats::ALU_CREAM, None);
                     }
                 }
             }
@@ -953,9 +954,9 @@ pub fn long_car(color: &str, j: i64) -> Vec<Vox> {
                 // ベッドは扉から遠い側、席は扉の側
                 let (far, near) = if dz == a { (b - 1, a + 2) } else { (a + 1, b - 2) };
                 let step = if dz == a { -1 } else { 1 };
-                put(&mut v, [1, 2, far], "cloth_white", Some(json!({"def": "bed", "dir": 2, "name": format!("個室{}のベッド", i + 1)})));
+                put(&mut v, [1, 2, far], "cloth", Some(json!({"def": "bed", "dir": 2, "name": format!("個室{}のベッド", i + 1)})));
                 for h in 1..if i == 2 { 3 } else { 4 } {
-                    put(&mut v, [1, 2, far + step * h], "cloth_white", None);
+                    put(&mut v, [1, 2, far + step * h], "cloth", None);
                 }
                 put(&mut v, [nx - 2, 2, near], "steel", seat(4));
             }
@@ -1025,7 +1026,7 @@ pub fn pier(n_len: i64, depths: &[f64], berths: (i32, i32), tip: f64) -> Vec<Vox
     }
     for z in 2..10 {
         for x in 0..PIER_W {
-            v.insert([x, 4, z], "hull_white");
+            v.insert([x, 4, z], mats::ALU_WHITE);
         }
     }
     for z in [2, 9] {
@@ -1059,7 +1060,7 @@ pub fn pier(n_len: i64, depths: &[f64], berths: (i32, i32), tip: f64) -> Vec<Vox
     }
     for b in berths.0..=berths.1 {
         for x in [1, PIER_W - 2] {
-            v.insert([b as i64 * step + x, 1, n_len - 1], "hull_black");
+            v.insert([b as i64 * step + x, 1, n_len - 1], mats::ALU_BLACK);
         }
     }
     let mut out: Vec<Vox> = v.into_iter().map(|(c, m)| (c, m.to_string(), None)).collect();
@@ -1109,38 +1110,38 @@ pub fn ferry() -> Vec<Vox> {
     for z in 0..nz {
         let bow = 0.max(z - (nz - 8)) / 2;
         let (x0, x1) = (bow, nx - 1 - bow);
-        fill(x0 + 1, 0, z, x1 - 1, 0, z, "hull_black");
+        fill(x0 + 1, 0, z, x1 - 1, 0, z, mats::ALU_BLACK);
         for x in [x0, x1] {
-            fill(x, 0, z, x, 0, z, "hull_black");
-            fill(x, 1, z, x, 1, z, "hull_red");
+            fill(x, 0, z, x, 0, z, mats::ALU_BLACK);
+            fill(x, 1, z, x, 1, z, mats::ALU_RED);
         }
         fill(x0, dk, z, x1, dk, z, "wood");
         for x in [x0, x1] {
-            fill(x, dk + 1, z, x, dk + 1, z, "hull_white");
+            fill(x, dk + 1, z, x, dk + 1, z, mats::ALU_WHITE);
         }
     }
-    fill(1, 1, 0, nx - 2, 1, 0, "hull_red");
-    fill(4, 1, nz - 1, nx - 5, 1, nz - 1, "hull_red");
-    fill(1, dk + 1, 0, 3, dk + 1, 0, "hull_white");
-    fill(nx - 4, dk + 1, 0, nx - 2, dk + 1, 0, "hull_white");
+    fill(1, 1, 0, nx - 2, 1, 0, mats::ALU_RED);
+    fill(4, 1, nz - 1, nx - 5, 1, nz - 1, mats::ALU_RED);
+    fill(1, dk + 1, 0, 3, dk + 1, 0, mats::ALU_WHITE);
+    fill(nx - 4, dk + 1, 0, nx - 2, dk + 1, 0, mats::ALU_WHITE);
     // 客室の外の壁と、天井（展望デッキの床）
     for x in [1, nx - 2] {
-        fill(x, dk + 1, za, x, up - 1, zb, "hull_white");
+        fill(x, dk + 1, za, x, up - 1, zb, mats::ALU_WHITE);
         fill(x, dk + 2, za + 2, x, dk + 2, zb - 2, "glass");
     }
     for z in [za, zb] {
-        fill(1, dk + 1, z, nx - 2, up - 1, z, "hull_white");
+        fill(1, dk + 1, z, nx - 2, up - 1, z, mats::ALU_WHITE);
         fill(2, dk + 2, z, nx - 3, dk + 2, z, "glass");
     }
     fill(1, up, za, nx - 2, up, zb, "wood");
     // 廊下（真ん中の 2 m）と個室の壁
     for z in FERRY_ROOMS.into_iter().chain([zb - 2]) {
-        fill(2, dk + 1, z, nx - 3, up - 1, z, "hull_cream");
+        fill(2, dk + 1, z, nx - 3, up - 1, z, mats::ALU_CREAM);
     }
     for x in [c - 2, c + 1] {
-        fill(x, dk + 1, FERRY_ROOMS[0], x, up - 1, zb - 2, "hull_cream");
+        fill(x, dk + 1, FERRY_ROOMS[0], x, up - 1, zb - 2, mats::ALU_CREAM);
     }
-    fill(c - 1, dk, za, c, dk, zb, "carpet_blue");
+    fill(c - 1, dk, za, c, dk, zb, mats::CLOTH_BLUE);
     k.clear((c - 1) as f64, (dk + 1) as f64, za as f64, c as f64, (dk + 2) as f64, zb as f64);
     k.clear((c - 1) as f64, (up - 1) as f64, (za + 1) as f64, c as f64, (up - 1) as f64, (zb - 1) as f64);
     let light = |k: &mut Kit, x: i64, y: i64, z: i64| {
@@ -1156,13 +1157,13 @@ pub fn ferry() -> Vec<Vox> {
             let x = |a: i64| if side == 0 { 2 + a } else { nx - 3 - a };
             let no = i * 2 + side as usize + 1;
             let y = dk + 1;
-            let floor = |k: &mut Kit| { k.fill(x(0).min(x(2)) as f64, dk as f64, (z + 1) as f64, x(0).max(x(2)) as f64, dk as f64, (z + 4) as f64, "carpet_red"); };
+            let floor = |k: &mut Kit| { k.fill(x(0).min(x(2)) as f64, dk as f64, (z + 1) as f64, x(0).max(x(2)) as f64, dk as f64, (z + 4) as f64, mats::CLOTH_RED); };
             floor(&mut k);
             for h in 0..2 {
                 k.put(x(3), y + h, z + 1, "steel", Some(json!({"def": "door", "dir": if side == 0 { 0 } else { 1 }, "name": format!("個室{no}の扉")})));
             }
-            k.put(x(0), y, z + 4, "cloth_white", Some(json!({"def": "bed", "dir": 2, "name": format!("個室{no}のベッド")})));
-            k.put(x(0), y, z + 3, "cloth_white", None);
+            k.put(x(0), y, z + 4, "cloth", Some(json!({"def": "bed", "dir": 2, "name": format!("個室{no}のベッド")})));
+            k.put(x(0), y, z + 3, "cloth", None);
             k.put(x(2), y, z + 4, "wood", None);
             seat(&mut k, x(2), y, z + 3, 4);
             light(&mut k, x(1), up, z + 2);
@@ -1174,7 +1175,7 @@ pub fn ferry() -> Vec<Vox> {
         for y in [dk + 1, dk + 3] {
             k.put(2, y, z, "wood", None);
         }
-        k.put(2, dk + 2, z, ["hull_red", "hull_yellow", "hull_green", "hull_blue", "hull_orange"][(z - 10) as usize], None);
+        k.put(2, dk + 2, z, [mats::ALU_RED, mats::ALU_YELLOW, mats::ALU_GREEN, mats::ALU_BLUE, mats::ALU_ORANGE][(z - 10) as usize], None);
     }
     k.put(5, dk + 2, 12, "steel", Some(json!({"def": "computer", "dir": 0, "name": KIOSK})));
     for z in [10, 12, 14] {
@@ -1211,14 +1212,14 @@ pub fn ferry() -> Vec<Vox> {
             k.fill(x as f64, (up + 1) as f64, z as f64, x as f64, (up + 3) as f64, z as f64, "steel");
         }
     }
-    k.fill(2.0, (up + 4) as f64, 17.0, (nx - 3) as f64, (up + 4) as f64, 24.0, "hull_white");
+    k.fill(2.0, (up + 4) as f64, 17.0, (nx - 3) as f64, (up + 4) as f64, 24.0, mats::ALU_WHITE);
     // 煙突・操舵室
-    k.fill((c - 1) as f64, (up + 1) as f64, 28.0, c as f64, (up + 4) as f64, 29.0, "hull_red");
-    k.fill((c - 1) as f64, (up + 4) as f64, 28.0, c as f64, (up + 4) as f64, 29.0, "hull_black");
-    k.shell(4.0, up as f64, 32.0, (nx - 5) as f64, (up + 4) as f64, 37.0, "hull_white", Side::Mat("wood".into()), Side::Mat("hull_white".into()));
+    k.fill((c - 1) as f64, (up + 1) as f64, 28.0, c as f64, (up + 4) as f64, 29.0, mats::ALU_RED);
+    k.fill((c - 1) as f64, (up + 4) as f64, 28.0, c as f64, (up + 4) as f64, 29.0, mats::ALU_BLACK);
+    k.shell(4.0, up as f64, 32.0, (nx - 5) as f64, (up + 4) as f64, 37.0, mats::ALU_WHITE, Side::Mat("wood".into()), Side::Mat(mats::ALU_WHITE.into()));
     k.paint("glass", 4.0, (up + 2) as f64, 32.0, (nx - 5) as f64, (up + 3) as f64, 37.0, None);
     k.clear((c - 1) as f64, (up + 1) as f64, 32.0, c as f64, (up + 2) as f64, 32.0);
-    k.fill(5.0, (up + 1) as f64, 36.0, (nx - 6) as f64, (up + 1) as f64, 36.0, "hull_dark");
+    k.fill(5.0, (up + 1) as f64, 36.0, (nx - 6) as f64, (up + 1) as f64, 36.0, mats::ALU_DARK);
     // 案内：休憩室の前の壁・展望デッキ
     k.put(c + 3, dk + 2, FERRY_ROOMS[0], "steel", Some(json!({"def": "computer", "dir": 5, "name": "船内の案内"})));
     k.put(c, up + 3, 28, "steel", Some(json!({"def": "computer", "dir": 5, "name": "展望デッキの案内"})));
@@ -1248,11 +1249,6 @@ pub fn stair(run: f64, legs: &[(i64, i64)]) -> Vec<Vox> {
             v.insert([x, y, j], "concrete");
             if y > 0 {
                 v.insert([x, y - 1, j], "concrete");
-            }
-        }
-        if j % 2 == 0 {
-            for x in [0, w - 1] {
-                v.insert([x, y + 2, j], "steel");
             }
         }
     }

@@ -19,6 +19,7 @@ pub mod space;
 pub mod orbit;
 pub mod places;
 pub mod seatbar;
+pub mod flight;
 pub mod decouple;
 pub mod players;
 

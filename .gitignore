@@ -1,20 +1,17 @@
+# 作るとできる物・遊ぶと増える物だけを外す。ゲームを作るのに要る物は、全部リポジトリに入れる（X-85）
 __pycache__/
 *.pyc
-*.unitypackage.gz
-# 開発版の実行で増えるもの（セーブ・ログ・作った物理コア・ビルドの途中）
+# 遊ぶと増える物
 dev/saves/
 dev/logs/
+dev/photos/
+# ビルドした物
 dev/target/
 dev/cache/
-
-# パッケージ版（作った物・ダウンロードの置き場）
-packages/windows/Alpedia/
 packages/windows/dist/
-_repo_export.tar
-dev/photos/
-# エンドロールのロゴの絵（各社の意向を確かめるまでリポジトリに入れない。一覧は dev/mods/story/credits/README.md）
-dev/mods/story/credits/*.png
 # ムービーの描いたままの出力（ゲームに入れる物は圧縮して dev/mods/story/movies へ）
 movies/output/0*.mp4
 movies/output/1*.mp4
 movies/output/stills/
+# Claude Code の作業用
+.claude/worktrees/
