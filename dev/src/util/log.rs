@@ -124,6 +124,16 @@ pub fn stamp() -> String {
     format!("{y:04}{mo:02}{d:02}-{h:02}{m:02}{s:02}")
 }
 
+/// 落ちた（panic した）理由と場所をログにも残す（X-92）
+fn log_panics() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!(target: "panic", "{info}\n{}", std::backtrace::Backtrace::force_capture());
+        log::logger().flush();
+        prev(info);
+    }));
+}
+
 /// ログを始める（2 回目からは何もしない）。file = false ならファイルに書かない（テスト用）
 pub fn setup(level: &str, file: bool) {
     static DONE: std::sync::Once = std::sync::Once::new();
@@ -159,6 +169,9 @@ pub fn setup(level: &str, file: bool) {
         let lg = Logger { files: Mutex::new(files), level: lv };
         if log::set_boxed_logger(Box::new(lg)).is_ok() {
             log::set_max_level(lv);
+        }
+        if file {
+            log_panics();
         }
     });
 }

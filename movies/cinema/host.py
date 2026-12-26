@@ -15,10 +15,10 @@ DEV = Path(__file__).resolve().parents[2] / "dev"
 
 def exe():
     """ビルドした movie_host（いちばん新しい物）。"""
-    c = [p for d in ("ci", "release", "debug") for p in (DEV / "target" / d / "examples").glob("movie_host*")
+    c = [p for d in ("debug", "release") for p in (DEV / "target" / d / "examples").glob("movie_host*")
          if p.name in ("movie_host", "movie_host.exe")]
     if not c:
-        raise SystemExit("描くプログラムがありません。dev で次を実行してください：\n  cargo build --profile ci --example movie_host")
+        raise SystemExit("描くプログラムがありません。dev で次を実行してください：\n  cargo build --example movie_host")
     return max(c, key=lambda p: p.stat().st_mtime)
 
 

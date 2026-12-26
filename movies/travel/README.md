@@ -17,8 +17,8 @@
 ## 作り方
 
 ```
-cd dev && cargo build --profile ci --example travel_film
-cp target/ci/examples/travel_film.exe target/ci/examples/tf.exe
+cd dev && cargo build --example travel_film
+cp target/debug/examples/travel_film.exe target/debug/examples/tf.exe
 cd ../movies/travel
 python portrait.py work/face --size 640
 python build.py voice

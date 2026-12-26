@@ -619,12 +619,13 @@ impl Construct {
         let parallel = self.n() >= PARALLEL_MIN_VOXELS;
         let part_kind = self.mode;
         let angles = self.rotor_angles();
-        let (want, spd) = self.rot_targets();
-        let (ext_want, ext_speed) = self.ext_targets();
         if part_kind == Mode::Art {
+            // 角度・伸びを読む前に作り直す（ブロックを消した直後は、覚えている機器の番号が古い。X-92）
             self.art_fresh();
             self.phys.art.as_ref()?.topo.as_ref()?;
         }
+        let (want, spd) = self.rot_targets();
+        let (ext_want, ext_speed) = self.ext_targets();
         if part_kind == Mode::Rigid {
             self.phys.rb.as_ref()?;
         }

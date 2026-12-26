@@ -205,7 +205,8 @@ pub struct MegaSystem {
     /// 編成の構築物の ID → 編成の番号
     pub cars: HashMap<String, usize>,
     lost: HashMap<String, f64>,
-    bats: HashMap<String, Vec<usize>>,
+    /// 編成の電池：(構築物の版, 機器の番号)
+    bats: HashMap<String, (u64, Vec<usize>)>,
     /// 編成：(路線の番号, 時刻のずれ)
     pub trains: Vec<(usize, f64)>,
     pub route_tracks: Vec<RouteTracks>,
@@ -731,12 +732,12 @@ impl MegaSystem {
             let (li, off) = self.trains[k];
             let rt = &self.route_tracks[li];
             let st = rt.tl.state(t + off);
-            let need = self.bats.get(&cid).map_or(true, |b| b.last().map_or(false, |&i| i >= c.devs.len()));
+            let need = self.bats.get(&cid).map_or(true, |b| b.0 != c.version); // ブロックを消すと番号がずれる（X-92）
             if need {
                 let b: Vec<usize> = (0..c.devs.len()).filter(|&i| c.devs[i].as_ref().map_or(false, |d| d.def == "battery")).collect();
-                self.bats.insert(cid.clone(), b);
+                self.bats.insert(cid.clone(), (c.version, b));
             }
-            for &i in &self.bats[&cid] {
+            for &i in &self.bats[&cid].1 {
                 if let Some(d) = c.devs[i].as_mut() {
                     d.state.insert("charge".into(), json!(cap));
                 }

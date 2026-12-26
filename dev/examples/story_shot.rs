@@ -1,5 +1,5 @@
 //! ストーリーの章を開いて、画面を何枚か PNG に撮る（セリフの欄・章の文字カット・ムービーの見た目の確かめ）。
-//! `cargo run --profile ci --example story_shot -- <章の番号 0〜> <出力の頭> [秒,秒,…] [choice]`
+//! `cargo run --example story_shot -- <章の番号 0〜> <出力の頭> [秒,秒,…] [choice]`
 //! 章 0 は始めから（ムービーが流れる。環境変数 ALPEDIA_AUTOKEYS="40:escape" で飛ばせる）。
 //! 確かめ用のワールドを作り、終わったら消す。choice：終章の前の選ぶ画面を出す（章の番号はロボットの章）。
 use alpedia::client::app::App;

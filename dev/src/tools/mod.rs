@@ -5,7 +5,7 @@
 //!     alpedia-tools make-plant-textures    草・木の絵 sauce/textures/plants.png
 //!     alpedia-tools make-water-textures    滝の絵 sauce/textures/waterfall.png
 //!     alpedia-tools make-story-doc         ストーリーの台本の文書 docs/ストーリー台本.md
-//!     alpedia-tools package [--zip] [--test]  配布用のパッケージ packages/windows/Alpedia（package.rs）
+//!     alpedia-tools package [--zip] [--test]  配布用の zip packages/windows/dist（package.rs）
 //! ```
 //!
 //! 絵と音の道具は `--out <フォルダ>` で書く所を変えられる（確かめるときに本物を上書きしないように）。

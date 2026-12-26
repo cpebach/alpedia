@@ -5,8 +5,8 @@
 | フォルダ | 中身 | 使うとき |
 |---|---|---|
 | `docs/` | 方針・報告書・開発の進め方 | 何を作っているか・どう作るかを見るとき |
-| `dev/` | ゲーム一式（Rust のソース・MOD・セーブ・テスト） | 遊ぶとき・直すとき（`dev/start.bat` で起動） |
-| `packages/` | 配布用の zip を作る所（OS ごと） | ほかの人に渡すとき（Rust も Python も無しで遊べる zip） |
+| `dev/` | ゲーム一式（Rust のソース・MOD・セーブ・テスト） | 開発するとき（`dev/start.bat` で起動して確かめる） |
+| `packages/` | 配布用の zip を作る所（OS ごと） | 遊ぶ人に渡すとき（Rust も Python も無しで遊べる zip。GitHub の Releases に上げる） |
 | `movies/` | シナリオのムービーを描く道具 | ムービーを作り直すとき（`movies/README.md`） |
 
 - 遊び方・操作・仕組みの説明：`dev/README.md`

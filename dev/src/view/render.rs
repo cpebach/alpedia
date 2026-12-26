@@ -2,7 +2,7 @@
 
 use wgpu::util::DeviceExt;
 
-use super::gfx::{bound_of, frustum_planes, outside, Gfx, Job, DrawCmd, PipeKey, MODEL_STRIDE};
+use super::gfx::{bound_of, draw_sky, frustum_planes, outside, Gfx, Job, DrawCmd, PipeKey, MODEL_STRIDE};
 use super::window::View;
 
 impl View {
@@ -156,6 +156,7 @@ impl View {
         cam[16..19].copy_from_slice(eye);
         cam[19] = t0.elapsed().as_secs_f32();
         cam[20..24].copy_from_slice(fog);
+        cam[24..27].copy_from_slice(&clear.map(|x| x as f32));
         g.queue.write_buffer(&g.cam_buf, 0, bytemuck::cast_slice(&cam));
         // 画面の上（overlay）：縦の高さが 1、真ん中が原点、x 右・y 上
         let (tw, th) = target.as_ref().map(|t| (t.w, t.h)).unwrap_or((g.config.width, g.config.height));
@@ -218,7 +219,7 @@ impl View {
                 queue: g.queue.clone(),
                 config: g.config.clone(),
                 depth: g.depth.clone(),
-                clear: [clear[0], clear[1], clear[2]],
+                sky: (g.sky.clone(), g.cam_bg.clone()),
                 model_bg: mbg,
                 draws,
             };
@@ -252,14 +253,13 @@ impl View {
         };
         let mut enc = g.device.create_command_encoder(&Default::default());
         {
-            let lin = |x: f64| x;
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: lin(clear[0]), g: lin(clear[1]), b: lin(clear[2]), a: 1.0 }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -271,7 +271,7 @@ impl View {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            rp.set_bind_group(0, &g.cam_bg, &[]);
+            draw_sky(&mut rp, &g.sky, &g.cam_bg);
             let mbg = &g.model_buf.as_ref().unwrap().2;
             for (q, &(k, _, _)) in draw.iter().enumerate() {
                 let m = &meshes[k];

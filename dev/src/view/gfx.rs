@@ -212,7 +212,7 @@ pub(super) struct Job {
     pub(super) queue: wgpu::Queue,
     pub(super) config: wgpu::SurfaceConfiguration,
     pub(super) depth: wgpu::TextureView,
-    pub(super) clear: [f64; 3],
+    pub(super) sky: (wgpu::RenderPipeline, wgpu::BindGroup),
     pub(super) model_bg: wgpu::BindGroup,
     pub(super) draws: Vec<DrawCmd>,
 }
@@ -305,7 +305,7 @@ pub(super) fn run_job(j: Job) {
                 view: &view,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color { r: j.clear[0], g: j.clear[1], b: j.clear[2], a: 1.0 }),
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -317,6 +317,7 @@ pub(super) fn run_job(j: Job) {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+        draw_sky(&mut rp, &j.sky.0, &j.sky.1);
         for d in &j.draws {
             rp.set_pipeline(&d.pipe);
             rp.set_bind_group(0, &d.cam, &[]);
@@ -331,6 +332,14 @@ pub(super) fn run_job(j: Job) {
     frame.present();
 }
 
+/// 背景（空）を画面いっぱいの三角形で塗る。塗りつぶし（LoadOp::Clear）の色に頼らない：Intel の内蔵 GPU の全画面で、
+/// 塗りつぶしただけの所（空）が黒く映ることがある（X-95）
+pub(super) fn draw_sky(rp: &mut wgpu::RenderPass<'_>, pipe: &wgpu::RenderPipeline, cam: &wgpu::BindGroup) {
+    rp.set_pipeline(pipe);
+    rp.set_bind_group(0, cam, &[]);
+    rp.draw(0..3, 0..1);
+}
+
 pub(super) struct Gfx {
     pub(super) window: Arc<Window>,
     pub(super) surface: Arc<wgpu::Surface<'static>>,
@@ -340,6 +349,7 @@ pub(super) struct Gfx {
     pub(super) depth: wgpu::TextureView,
     pub(super) shader: wgpu::ShaderModule,
     pub(super) layout: wgpu::PipelineLayout,
+    pub(super) sky: wgpu::RenderPipeline,       // 背景（空）
     pub(super) pipes: HashMap<PipeKey, wgpu::RenderPipeline>,
     pub(super) cam_buf: wgpu::Buffer,
     pub(super) cam_bg: wgpu::BindGroup,
@@ -516,6 +526,33 @@ impl Gfx {
             bind_group_layouts: &[&cam_bgl, &model_bgl, &tex_bgl],
             push_constant_ranges: &[],
         });
+        let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sky"),
+            bind_group_layouts: &[&cam_bgl],
+            push_constant_ranges: &[],
+        });
+        let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky"),
+            layout: Some(&sky_layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_sky"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_sky"),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
         let cam_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: CAM_SIZE,
@@ -566,7 +603,7 @@ impl Gfx {
         let spare: Vec<Slot> = (0..MAX_INFLIGHT).map(|_| mk_slot()).collect();
         let rt = if std::env::var_os("ALPEDIA_NO_RENDER_THREAD").is_some() { None } else { RenderThread::start() };
         Ok(Gfx {
-            window, surface: Arc::new(surface), device, queue, config, depth, shader, layout, pipes: HashMap::new(), cam_buf, cam_bg, ui_buf, ui_bg, model_bgl,
+            window, surface: Arc::new(surface), device, queue, config, depth, shader, layout, sky, pipes: HashMap::new(), cam_buf, cam_bg, ui_buf, ui_bg, model_bgl,
             model_buf: None, tex_bgl, sampler_lin, sampler_near, sampler_clamp, white, tex_bg: HashMap::new(), dof: None, spare, rt,
         })
     }

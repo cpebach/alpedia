@@ -74,7 +74,7 @@ jobs:
           echo "PYTHONHOME=$pythonLocation" >> "$GITHUB_ENV"
 
       - name: 作る
-        run: cargo test --locked --profile ci --no-run $ARGS
+        run: cargo test --locked --no-run $ARGS
 
       - name: テスト
-        run: cargo test --locked --profile ci --no-fail-fast $ARGS -- --test-threads=2
+        run: cargo test --locked --no-fail-fast $ARGS -- --test-threads=2

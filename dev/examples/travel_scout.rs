@@ -1,5 +1,5 @@
 //! 旅の動画（movies/travel）の下見：シード値の世界の、町・大都市・線路・フェリー・名所を書き出す。
-//! `cargo run --release --example travel_scout -- ワールドのフォルダ シード値`
+//! `cargo run --example travel_scout -- ワールドのフォルダ シード値`
 use alpedia::core::world::World;
 use alpedia::util::v3;
 use alpedia::util::{Dict, Val};

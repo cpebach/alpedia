@@ -216,6 +216,10 @@
 | X-89 | 2026-12-26 | ストーリー | 句読点の少ない長いセリフが、欄からはみ出したり変な所で折れたりする | 助詞の後ろや漢字・かなの変わり目で折り返し、欄の高さを行の数に合わせた。ムービーの間はセリフを待たせる。章の題は画面いっぱいの文字カットにした。章の記録・選ぶ画面も長い文に合わせた。見た目は `cargo run --example story_shot` で撮れる | `dev/src/mods/story/client.rs`, `panel.rs`, `choice.rs`, `dev/examples/story_shot.rs` |
 | X-90 | 2026-12-26 | 道具 | `alpedia-tools make-story-doc` が動かない（道具の一覧に入っていなかった） | 一覧に入れ、`docs/ストーリー台本.md` を作り直した | `dev/src/tools/mod.rs`, `story_doc.rs` |
 | X-91 | 2026-12-26 | テスト | `layered_towns` の `seed_3` がときどき落ちる | 同じ種を使う 2 つのテストが同じ一時フォルダを同時に消し合っていた。呼ぶたびに別のフォルダにした | `dev/tests/layered_towns.rs` |
+| X-92 | 2026-12-26 | 電車・物理 | 走っている電車の中でブロックを消すとゲームが落ちる。関節つき剛体の計算が、消す前の機器の番号で角度を読み、ブロックの数を超えていた。落ちた理由もログに残らなかった | 形が変わったら、角度・伸びを読む前に関節の情報を作り直す。電車の電池の番号も、形が変わったら調べ直す（番号がずれて充電されなくなるところだった）。落ちた理由と場所をログに書く | `dev/src/core/construct/tick.rs`, `dev/src/land/megalopolis/system.rs`, `dev/src/util/log.rs`, `dev/tests/construct_step.rs`, `dev/tests/megalopolis.rs` |
+| X-93 | 2026-12-26 | 配布 | zip を作るバッチは `packages/windows` にあるのに、作る途中の中身は `dev/target/package/Alpedia` に残り、遊ぶ場所とまぎらわしかった | 途中の中身も `packages/windows/dist/Alpedia` に作り、zip ができたら消すようにした | `dev/src/tools/package.rs`, `dev/src/tools/mod.rs`, `packages/windows/配布用zipを作る.bat`, `packages/windows/README.md` |
+| X-94 | 2026-12-26 | 管理・配布 | ビルドが `dev`・`ci`・`release` の 3 つに分かれ、`start.bat` は配布用と同じ `release` で動いていて、開発用と配布用の区別が分かりにくかった | 開発・テスト・`start.bat` は `cargo build`、配布用の zip は `cargo build --release` の 2 つにまとめ、`ci` をやめた（`ci` の速さは `cargo build` に引き継いだ）。`dev` は開発する場所、遊ぶのは配布用の zip だけ、と文書にも書いた | `dev/Cargo.toml`, `dev/start.bat`, `.github/workflows/ci.yml`, `docs/開発の進め方.md`, 各 README, `movies/` |
+| X-95 | 2026-12-26 | 画面 | フルスクリーンにすると空が黒くなる。空だけは図形ではなく、画面の塗りつぶし（クリア）の色で出していた。Intel の内蔵 GPU の全画面で、塗りつぶしただけの所が正しく映らないためと見ている（画面の写しには写らないので、写しでは確かめられない） | 空を、画面を覆う三角形として描くようにした（色は同じ）。実際の全画面で、空が青く見えることを確かめた | `dev/src/view/gfx.rs`, `dev/src/view/render.rs`, `dev/src/view/shader.wgsl` |
 ## 更新の記録
 
 | 日付 | 内容 |
@@ -325,3 +329,7 @@
 | 2026-12-25 | クローンした人が、公開している物と同じゲームを作れるようにした（X-85）。済んだ作業の物を片付けた（G-07） |
 | 2026-12-25 | ジェットパックの音を小さくし、フェードイン・フェードアウトするようにした（X-86） |
 | 2026-12-26 | ストーリーを新しい台本に替え（X-87）、ムービー 11 本を新しい演出で作り直した（X-88）。セリフの欄と章の題の見せ方を直した（X-89）。台本の文書を作る道具を直した（X-90）。`layered_towns` のテストがときどき落ちるのを直した（X-91） |
+| 2026-12-26 | 走っている電車の中でブロックを消すと落ちるのを直し、落ちた理由をログに残すようにした（X-92） |
+| 2026-12-26 | 配布用の zip を作る所を `packages/windows` にまとめた（X-93） |
+| 2026-12-26 | ビルドを開発用と配布用の 2 つにまとめた（X-94） |
+| 2026-12-26 | フルスクリーンで空が黒くなるのを直した（X-95） |

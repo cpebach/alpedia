@@ -51,18 +51,21 @@ libc = "0.2"
 # Python 3.10 以上のどれでも使える形（python3.dll につなぐ）
 abi3 = ["pyo3/abi3-py310"]
 
+# ビルドは 2 つだけ（X-94）
+# 配布用（cargo build --release → target/release）：packages/windows の zip に入れる物。作るのに時間をかけて速くする
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 1
 
+# 開発用（cargo build・cargo test・start.bat → target/debug）：動きは配布用と同じ。全体を見渡す最適化を省いて早く作る。
+# 物理と惑星の計算が重いので最適化はかける。落ちたときに場所（ファイルと行）が分かるように、行の情報だけ残す
 [profile.dev]
-opt-level = 1
+opt-level = 3
+codegen-units = 16
+debug = "line-tables-only"
+debug-assertions = false
+overflow-checks = false
 
 [profile.dev.package."*"]
-opt-level = 3
-
-[profile.ci]
-inherits = "release"
-lto = false
-codegen-units = 16
+debug = false

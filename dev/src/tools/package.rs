@@ -5,7 +5,7 @@
 //! ```
 //!
 //! 先に `cargo build --release` で `target/release/alpedia.exe` を作っておく。zip にする前の中身は
-//! `dev/target/package/Alpedia/` に作る（毎回作り直す。遊ぶ場所ではない。遊ぶのは dev の `start.bat`）：
+//! `packages/windows/dist/Alpedia/` に作り、zip ができたら消す（X-93）：
 //!
 //! ```text
 //!     Alpedia/
@@ -50,8 +50,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let o = parse(args)?;
     let dev = paths::root().to_path_buf();
     let win = dev.parent().ok_or("dev の上のフォルダがありません")?.join("packages").join("windows");
-    let work = dev.join("target").join("package");
-    let out = work.join("Alpedia");
+    let dist = win.join("dist");
+    let out = dist.join("Alpedia");
     let exe = dev.join("target").join("release").join("alpedia.exe");
     if !exe.is_file() {
         return Err(format!("{} がありません。先に dev で cargo build --release をしてください", exe.display()));
@@ -83,18 +83,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
         empty_user_dirs(&out)?;
     }
     if o.zip {
-        let dist = win.join("dist");
-        fs::create_dir_all(&dist).map_err(|e| e.to_string())?;
         let z = dist.join("Alpedia-win64.zip");
         let _ = fs::remove_file(&z);
         let st = Command::new("tar")
             .arg("-a").arg("-c").arg("--options").arg("hdrcharset=UTF-8").arg("-f").arg(&z)
-            .arg("-C").arg(&work).arg("Alpedia")
+            .arg("-C").arg(&dist).arg("Alpedia")
             .status().map_err(|e| format!("tar を動かせません：{e}"))?;
         if !st.success() {
             return Err("zip を作れませんでした（tar）".into());
         }
         say(&format!("zip：{}", z.display()));
+        // 遊べるフォルダが dev のほかに残らないように、zip にした中身は消す
+        clear(&out)?;
     }
     say("できました");
     Ok(())

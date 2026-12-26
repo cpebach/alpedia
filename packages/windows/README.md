@@ -1,8 +1,8 @@
 # Alpedia の配布用 zip（Windows 64bit）
 
-ほかの人に渡すための zip を作る所です。もらった人は、Rust や Python を入れずに遊べます。
+遊ぶ人に渡すための zip を作る所です。もらった人は、Rust や Python を入れずに遊べます。
 
-**自分で遊ぶのは `alpedia/dev` の `start.bat`** です。セーブ・設定もそこだけにあります（前はここにも `Alpedia` フォルダを置いていましたが、`dev` にまとめました）。
+遊ぶための物はこの zip だけです。`alpedia/dev` は開発する場所で、`start.bat` は開発中の物を動かして確かめるためのものです（セーブ・設定も zip の物とは別です）。
 
 ## zip を作る
 
@@ -10,7 +10,7 @@
 
 1. `dev` で `cargo build --release --locked`
 2. `alpedia-tools package --test --zip`（中身は `dev/src/tools/package.rs`）
-   - zip にする前の中身を `dev/target/package/Alpedia/` に作る（作るたびに作り直すので、ここでは遊ばない）
+   - zip にする前の中身を `dist/Alpedia/` に作る（zip ができたら自動で消すので、ここでは遊ばない）
    - 画面なしで起動のテストをしてから、zip にする
 
 **`sauce/`・`mods/` は、git に登録した物だけが入ります。** 自分で足した VRM など手元だけの物を、間違えて配らないためです。入れなかった物は、作るときに名前が出ます。

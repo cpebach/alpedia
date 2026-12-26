@@ -177,3 +177,21 @@ fn update_mode_goes_rigid_when_calm() {
     c.rails_step(0.1, &planets, 1.0, 4);
     assert!(c.center_of_mass()[1] < y0, "重力で落ちる");
 }
+
+/// 動いているヒンジのある物のブロックを消しても、次のティックで古い番号を読まない（X-92。走る電車のブロックを消すと落ちた）
+#[test]
+fn removing_a_block_while_jointed_does_not_panic() {
+    let reg = registry();
+    let (_, planets) = sphere(1000.0);
+    // ヒンジを並びの最後に置く（前のブロックを消すと、覚えている番号が範囲の外になる）
+    let mut v = vox(&[[0, 0, 0], [0, 0, 1], [0, 0, 3]], "steel");
+    v.push(VoxelIn { cell: [0, 0, 2], mat: "steel".into(), dev: dev("hinge", 4) });
+    let mut c = make(&reg, &v);
+    assert_eq!(c.rotors.len(), 1, "ヒンジがつながっている");
+    c.enter_art();
+    let mut g = alpedia::core::construct::tick::BoxGroups::default();
+    assert!(c.tick_job(&mut g, &planets).is_some());
+    c.remove_voxels(&[0]);
+    assert!(c.tick_job(&mut g, &planets).is_some());
+    assert_eq!(c.phys.art.as_ref().unwrap().devs, vec![2], "番号を付け直す");
+}

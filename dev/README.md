@@ -7,8 +7,8 @@ Python を使うのは、ゲーム内のコンピューターのプログラム�
 ## 起動
 
 1. Rust と Python を入れる（Python はゲーム内のプログラムを動かすのに使う。3.10 以上。公開している物と同じ版は `packages/windows/README.md` の「同じ物を作る」）
-2. このフォルダで `cargo build --release`（`target\release\alpedia.exe` ができる）
-3. `start.bat` をダブルクリック（ソースが変わっていれば自動で作り直してから起動します。または `cargo run --release`）
+2. このフォルダで `cargo build`（`target\debug\alpedia.exe` ができる）
+3. `start.bat` をダブルクリック（ソースが変わっていれば自動で作り直してから起動します。または `cargo run`）。遊ぶ人に渡す zip は `packages/windows` で作ります
 
 起動するとメニュー画面が出ます（初回はシナリオのワールド `scenario` が自動で作られます。シナリオはメニューの「シナリオ」から、いつでも新しく始められます）。
 
@@ -246,7 +246,7 @@ WASD・Space・Shift などは、コンピューターのプログラム（ス�
 
 ```
 src/      Rust のソース（下の「コード構成」）
-tests/    自動テスト（cargo test --release）
+tests/    自動テスト（cargo test）
 examples/ 画面・ムービーの動作確認
 target/   ビルドした物（cargo build が作る）
 saves/    セーブデータ
@@ -677,7 +677,7 @@ Windows では起動時に、このゲームだけ省電力の速度制限（Eco
   必要なものだけ使います。書き方は `mods/README.md`。
 - 機器の状態（`state`）に入れてよい項目と型は `src/core/devstate.rs` の表で決まっています。読み込み時に形をそろえ、
   計算中だけの項目（推進機の噴射量など）は保存しません。セーブの各ファイルの形は `src/core/savefmt.rs` で調べます（違う所はログに出ます）。
-- 自動テスト: `cargo test --release`（物理・スクリプト・無線・保存・MOD・通信・シナリオの通し）。
+- 自動テスト: `cargo test`（物理・スクリプト・無線・保存・MOD・通信・シナリオの通し）。
 - 保存（A-25）：MOD が近づくと置き直す構築物のうち手を加えていない物（大都市圏の建物・線路・駅・電車・フェリー、街の建物）は保存しない
   （MOD の `save_skip(world)` が返す ID。近づけばまた作る）。world.json に一覧用の要約（`summary`：構築物の数）を書き、
   ワールドの選択画面は constructs.json を開かずにそれを出す（大きなワールドがあっても一覧が重くならない）。

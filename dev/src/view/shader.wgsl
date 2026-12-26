@@ -4,7 +4,7 @@ struct Camera {
     view_proj: mat4x4<f32>,
     eye: vec4<f32>,       // xyz：目の位置（描く座標）、w：時刻（秒）
     fog: vec4<f32>,       // rgb：空気遠近の色（空の色）、a：1 m あたりの濃さ（0 で無し。画面の上の板は 0）
-    pad0: vec4<f32>,
+    sky: vec4<f32>,       // rgb：背景（空）の色
     pad1: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> cam: Camera;
@@ -96,6 +96,17 @@ fn fog_of(c: vec4<f32>, wpos: vec3<f32>) -> vec4<f32> {
         return vec4<f32>(mix(c.rgb, cam.fog.rgb, clamp(f, 0.0, 0.85)), c.a);
     }
     return c;
+}
+
+// 背景（空）：画面を覆う三角形 1 枚（X-95）
+@vertex
+fn vs_sky(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);
+}
+
+@fragment
+fn fs_sky() -> @location(0) vec4<f32> {
+    return vec4<f32>(cam.sky.rgb, 1.0);
 }
 
 @fragment

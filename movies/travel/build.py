@@ -157,7 +157,7 @@ def render(argv):
     ids = shots()
     if opt("--only"):
         ids = [i for i in ids if i in opt("--only").split(",")]
-    exe = os.environ.get("TRAVEL_EXE", HERE + "/../../dev/target/ci/examples/tf.exe")
+    exe = os.environ.get("TRAVEL_EXE", HERE + "/../../dev/target/debug/examples/tf.exe")
     n = int(opt("--jobs", "3"))
     still = "--stills" in argv
     dst = RUN + ("/stills" if still else "/clips")
@@ -177,7 +177,7 @@ def render(argv):
 
 def mapdata():
     """右上の地図：線路・航路の形（work/route.json）と、まわりの地形（work/probe_map.json）"""
-    exe = os.environ.get("TRAVEL_EXE", HERE + "/../../dev/target/ci/examples/tf.exe")
+    exe = os.environ.get("TRAVEL_EXE", HERE + "/../../dev/target/debug/examples/tf.exe")
     sc = {"world": WORK + "/world", "seed": 7, "cast": {"n": "nemuri"}, "graphics": {}, "shots": []}
 
     def probe(q):

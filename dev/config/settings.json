@@ -7,7 +7,7 @@
   },
   "graphics": {
     "fov": 80,
-    "terrain_patch_cells": 32,
+    "terrain_patch_cells": 192,
     "terrain_patch_step": 1.0,
     "view_distance": 3000,
     "terrain_far_detail": 360,

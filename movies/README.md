@@ -7,7 +7,7 @@
 
 ```
 cd dev
-cargo build --profile ci --example movie_host   # 描く係（窓は出ない）。はじめと、ゲームの描画を変えたときだけ
+cargo build --example movie_host   # 描く係（窓は出ない）。はじめと、ゲームの描画を変えたときだけ
 cd ../movies
 python render.py all --check                     # 演出の決まり（下）に外れたカットがないか
 python render.py 08_duel --sheet                 # 全カットの一覧の絵 → output/stills/08_duel_0.jpg（20〜40 秒）
