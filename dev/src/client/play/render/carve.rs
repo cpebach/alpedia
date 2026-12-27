@@ -254,7 +254,7 @@ impl CarveView {
             let lam = dot(nn, s_).clamp(0.0, 1.0);
             let rr = &mut v[i * 12..i * 12 + 12];
             for c in 0..3 {
-                rr[3 + c] = nn[c] as f32;
+                rr[3 + c] = (nn[c] * (1.0 - deep)) as f32; // 深い所は昼夜で変わらない
                 rr[6 + c] = (sh[c] * (1.0 - deep) + col[i][c] * (0.62 + 0.18 * lam) * deep) as f32;
             }
             rr[9] = 1.0;
@@ -489,10 +489,12 @@ fn far_tubes(pl: &Planet, local: [f64; 3], rng: f64) -> Option<(Vec<f32>, Vec<u3
     for i in 0..nv {
         let nn = nrm[i];
         let lam = dot(nn, s_).clamp(0.0, 1.0);
+        // 切り通し・入口（浅い所）は昼夜で明るさが変わり、トンネルの奥（深い所）は変わらない
+        let open = (1.0 - (-hv[i] - 6.0) / 8.0).clamp(0.0, 1.0);
         let rr = &mut v[i * 12..i * 12 + 12];
         for c in 0..3 {
             rr[c] = pos[i][c] as f32;
-            rr[3 + c] = nn[c] as f32;
+            rr[3 + c] = (nn[c] * open) as f32;
             rr[6 + c] = (col[i][c] * (0.62 + 0.18 * lam)) as f32;
         }
         rr[9] = 1.0;
@@ -570,9 +572,6 @@ fn lake_quads(pl: &Planet, o: [f64; 3], ch: f64) -> (Vec<[f64; 3]>, Vec<f32>, Ve
                 let q = at(x + dx, z + dz);
                 vs.push(q);
                 let mut r12 = [0f32; 12];
-                for c in 0..3 {
-                    r12[3 + c] = u[c] as f32;
-                }
                 // 暗い洞窟の中の水：青緑（天井の明かりが映ったように、少しまだら）
                 let gl = 0.9 + 0.1 * (((q[0] * 0.7).sin() + (q[2] * 0.6).cos()) * 0.5);
                 r12[6] = (0.09 * gl) as f32;

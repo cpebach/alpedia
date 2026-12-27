@@ -17,6 +17,7 @@ pub mod interact;
 pub mod query;
 pub mod space;
 pub mod orbit;
+pub mod sun;
 pub mod places;
 pub mod seatbar;
 pub mod flight;
@@ -38,7 +39,7 @@ use crate::core::planet::Planet;
 use crate::core::player::Player;
 use crate::core::registry::Registry;
 use crate::land::{city::CitySystem, megalopolis::MegaSystem};
-use crate::util::{Dict, Val};
+use crate::util::{v3, Dict, Val};
 
 /// マルチプレイの役（ホスト・参加者）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +171,20 @@ pub fn asteroids() -> Vec<Val> {
         serde_json::json!({"def": "asteroid", "position": [37500, 52500, 97500], "craters": [],
                            "override": {"name": "小惑星C", "seed": 23, "radius": 550}}),
     ]
+}
+
+/// 太陽の、アースから見た距離（m）と 1 周の秒数。1 周＝アースの 1 公転＝1 日（アースは自転しない）。
+/// 周期を短くしすぎると、アースが月（60 km 先）をつなぎとめておける範囲（ヒル半径。60 分で約 75 km）が月より狭くなる
+pub const SUN_DIST: f64 = 4.0e6;
+pub const SUN_PERIOD: f64 = 3600.0;
+
+/// 太陽。読み込みのとき、恒星の無いワールドの天体の最後に足す（core/world/load.rs）。
+/// アースを親にした円軌道だが、天動説ではない（core/world/orbit.rs の「座標の考え方」）。
+/// 始めは午前（昼の景色の陰影と同じ向き）。軸はほぼ水平：出現地点（北極 +Y）にも昼と夜が来るように
+pub fn sun() -> Val {
+    let d = v3::scl(v3::unit([0.35, 0.85, 0.4]), SUN_DIST);
+    serde_json::json!({"def": "sun", "position": d, "craters": [],
+                       "orbit": {"around": 0, "axis": [-0.4, -0.15, 0.35], "period": SUN_PERIOD}})
 }
 
 /// 新しいワールドの天体：選んだ惑星＋月＋小惑星 3 つ

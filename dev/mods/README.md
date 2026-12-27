@@ -112,6 +112,11 @@ radius, surface_gravity, noise_amp, noise_freq, seed, color, texture, dig_resour
 ワールドへの配置は `saves/<ワールド>/world.json` の `"planets"` に
 `{"def": "<惑星ID>", "position": [x, y, z]}` を追加します。
 
+惑星（月ではない物）を足すときは、**太陽のまわりを回らせます**：`"orbit": {"around": "sun"}` を付け、`planets` の中で太陽
+（`{"def": "sun", …}`）より後に並べます。アースは座標の原点に置いてあるだけなので、アースから見るとトロコイド的な軌道になります
+（`"around"` を省くとアースのまわりの円軌道＝月の動きになるので、惑星には使いません。くわしくは本体の README の「座標の考え方」）。
+恒星は定義に `"star": true`（光を出す。`surface_gravity` は 0）。
+
 ## プレイヤー (players)
 
 color, model（.obj）, height, radius, walk_speed, jump_speed, jetpack_accel, reach。

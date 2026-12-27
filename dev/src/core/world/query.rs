@@ -126,7 +126,7 @@ impl World {
             }
         }
         for (pi, pl) in self.planets.iter().enumerate() {
-            if v3::dist(o, pl.center) > pl.bound + max_dist {
+            if pl.star || v3::dist(o, pl.center) > pl.bound + max_dist {
                 continue;
             }
             if let Some((t, p1)) = pl.raycast(o, d, max_dist) {

@@ -8,6 +8,7 @@ use winit::window::CursorGrabMode;
 
 use super::app::{App, Event};
 use super::gfx::{Font, Mesh, Node, RenderThread, SkinGeom, SkinPart, Target, Tex, IDENT};
+use super::light::Light;
 use super::ViewResult;
 
 /// 画面（窓 1 つと、その中の場面）。もとの Python の `alpedia_view.View`。
@@ -36,6 +37,7 @@ pub struct View {
     pub(super) near: f32,
     /// 目の位置（描く座標）・空気遠近の色と濃さ（1 m あたり）・起動してからの時刻（風で草木を揺らす）
     pub(super) eye: [f32; 3],
+    pub(super) light: Option<Light>,     // 昼夜の光（無ければ焼き込んだ陰影のまま）
     pub(super) fog: [f32; 4],
     pub(super) t0: std::time::Instant,
 }
@@ -73,6 +75,7 @@ impl View {
             dof: [10.0, 0.0, 0.0],
             eye: [0.0; 3],
             fog: [0.0; 4],
+            light: None,
             t0: std::time::Instant::now(),
             near: 0.1,
         };
@@ -241,6 +244,16 @@ impl View {
     /// 空気遠近：遠くの物を色 (r, g, b) に寄せる。density は 1 m あたりの濃さ（0 で無し）
     pub fn set_fog(&mut self, r: f64, g: f64, b: f64, density: f64) {
         self.fog = [r as f32, g as f32, b as f32, density.max(0.0) as f32];
+    }
+
+    /// 昼夜の光（None なら頂点の色に焼き込んだ陰影のまま。ムービーの道具・太陽の無いワールド）
+    pub fn set_light(&mut self, l: Option<Light>) {
+        self.light = l;
+    }
+
+    /// 人物の陰影（トゥーン調）の光の向き（世界の向き。昼夜の光が無ければ None）
+    pub fn figure_light(&self) -> Option<[f64; 3]> {
+        self.light.map(|l| l.figure)
     }
 
     /// 描く先を、窓の代わりに width×height の画（窓の外）にする（0 で窓に戻す）。ムービーの道具が使う。

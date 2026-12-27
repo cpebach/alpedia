@@ -21,7 +21,7 @@
 //! # API の早見
 //! - 窓・入力：[`View::new`]・[`View::pump`]・`size`・`set_size`・`set_title`・`set_icon`・`set_icon_rgba`・
 //!   `set_fullscreen`・`fullscreen`・`grab`
-//! - フレーム：`set_clear`・`camera`・`set_fog`・`render`・`screenshot`・`culled_count`・`set_culling`・
+//! - フレーム：`set_clear`・`camera`・`set_fog`・`set_light`・`render`・`screenshot`・`culled_count`・`set_culling`・
 //!   `set_render_thread`・`render_thread`・`render_prof`
 //! - 窓の外の画（ムービーの道具）：`set_target`・`set_dof`・`read_target`
 //! - ノード：`node_new`・`node_mat`・`node_pos`・`node_show`・`node_tint`・`node_parent`・`node_remove`
@@ -40,6 +40,7 @@
 mod app;
 mod audio;
 mod gfx;
+mod light;
 mod render;
 mod scene;
 mod skin;
@@ -48,6 +49,7 @@ mod window;
 
 pub use app::Event;
 pub use audio::Audio;
+pub use light::Light;
 pub use scene::MeshInfo;
 pub use window::View;
 

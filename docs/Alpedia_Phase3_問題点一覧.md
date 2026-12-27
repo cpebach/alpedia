@@ -220,6 +220,8 @@
 | X-93 | 2026-12-26 | 配布 | zip を作るバッチは `packages/windows` にあるのに、作る途中の中身は `dev/target/package/Alpedia` に残り、遊ぶ場所とまぎらわしかった | 途中の中身も `packages/windows/dist/Alpedia` に作り、zip ができたら消すようにした | `dev/src/tools/package.rs`, `dev/src/tools/mod.rs`, `packages/windows/配布用zipを作る.bat`, `packages/windows/README.md` |
 | X-94 | 2026-12-26 | 管理・配布 | ビルドが `dev`・`ci`・`release` の 3 つに分かれ、`start.bat` は配布用と同じ `release` で動いていて、開発用と配布用の区別が分かりにくかった | 開発・テスト・`start.bat` は `cargo build`、配布用の zip は `cargo build --release` の 2 つにまとめ、`ci` をやめた（`ci` の速さは `cargo build` に引き継いだ）。`dev` は開発する場所、遊ぶのは配布用の zip だけ、と文書にも書いた | `dev/Cargo.toml`, `dev/start.bat`, `.github/workflows/ci.yml`, `docs/開発の進め方.md`, 各 README, `movies/` |
 | X-95 | 2026-12-26 | 画面 | フルスクリーンにすると空が黒くなる。空だけは図形ではなく、画面の塗りつぶし（クリア）の色で出していた。Intel の内蔵 GPU の全画面で、塗りつぶしただけの所が正しく映らないためと見ている（画面の写しには写らないので、写しでは確かめられない） | 空を、画面を覆う三角形として描くようにした（色は同じ）。実際の全画面で、空が青く見えることを確かめた | `dev/src/view/gfx.rs`, `dev/src/view/render.rs`, `dev/src/view/shader.wgsl` |
+| X-96 | 2026-12-27 | 電車・電気 | 電車の電池を、毎回プログラムが満タンにしていた（電気が無から出ていた） | 屋根を太陽光パネルにし（1 編成で約 0.9〜1.0 MW。走る電気は最大約 33 kW）、電池を満たす処理をなくした。パネルを全部外して電池が空になると走らない。機器が約 600 個増えても重くならないよう、種類ごとの機器の番号は控えを使う。フェリー・分岐器・踏切の電池は今までどおり満たしている | `dev/src/land/megalopolis/build.rs`, `dev/src/land/megalopolis/system.rs`, `dev/src/core/devices.rs` |
+| X-97 | 2026-12-27 | 天体・見た目 | 太陽が無く、光の向きが決まっていて、いつもどこでも昼だった | 太陽を天体として足し、アースから見た円軌道で動かす（1 日 60 分）。光の当たる面だけが昼になる（描くときにシェーダーで計算。月の満ち欠け・日食・朝焼けと夕焼けも出る）。座標はアースを原点に置いているだけ（天動説ではない）と、ほかの惑星は太陽を親にしてトロコイド的な軌道にすることを README とコードに書き、テストにした。太陽光パネルは夜も発電する（今までどおり） | `dev/src/core/world/sun.rs`, `dev/src/core/world/orbit.rs`, `dev/src/view/shader.wgsl`, `dev/src/view/light.rs`, `dev/src/client/play/view.rs`, `dev/tests/sun.rs` |
 ## 更新の記録
 
 | 日付 | 内容 |
@@ -333,3 +335,5 @@
 | 2026-12-26 | 配布用の zip を作る所を `packages/windows` にまとめた（X-93） |
 | 2026-12-26 | ビルドを開発用と配布用の 2 つにまとめた（X-94） |
 | 2026-12-26 | フルスクリーンで空が黒くなるのを直した（X-95） |
+| 2026-12-27 | 電車の屋根を太陽光パネルにし、電池を無から満たすのをやめた（X-96） |
+| 2026-12-27 | 太陽を天体として足し、光の当たる面だけが昼になるようにした（X-97） |

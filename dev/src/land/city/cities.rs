@@ -629,6 +629,9 @@ impl CityManager {
         let mut used: HashSet<String> = HashSet::new();
         let gs = crate::util::ValExt::f(&w.settings, "gravity_scale", 1.0);
         for (pi, pl) in w.planets.iter().enumerate() {
+            if pl.star {
+                continue; // 太陽に街は作らない
+            }
             let seed = Self::seed_key(pl);
             let mut rng = rng_of(&format!("cities|{seed}"));
             let (mut spacing, rad, n_orbit): (Option<f64>, Option<(f64, f64)>, usize) = if pl.radius >= 3000.0 {

@@ -527,12 +527,11 @@ impl StoryClient {
         let mut v: Vec<f32> = Vec::with_capacity(boxes.len() * 24 * 12);
         for (c, a, size, col) in &boxes {
             let e = [size * 0.5; 3];
-            let (vq, nq) = box_quads(*c, a, e);
+            let (vq, _) = box_quads(*c, a, e); // 目印：光る物なので法線は 0
             for f in 0..6 {
                 for q in 0..4 {
                     let p = vq[f][q];
-                    let n = nq[f];
-                    v.extend_from_slice(&[p[0] as f32, p[1] as f32, p[2] as f32, n[0] as f32, n[1] as f32, n[2] as f32, col[0], col[1], col[2], alpha, 0.0, 0.0]);
+                    v.extend_from_slice(&[p[0] as f32, p[1] as f32, p[2] as f32, 0.0, 0.0, 0.0, col[0], col[1], col[2], alpha, 0.0, 0.0]);
                 }
             }
         }

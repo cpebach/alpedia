@@ -762,7 +762,7 @@ pub fn car_signs() -> [(i64, [i64; 3]); 2] {
     [(0, [0, CAR_N.1 - 3, CAR_N.2 / 2]), (1, [CAR_N.0 - 1, CAR_N.1 - 3, CAR_N.2 / 2 + 1])]
 }
 
-/// 車両。y=0 は車輪の段、床が y=1。車輪はローターの先（駆動輪。A-55）
+/// 車両。y=0 は車輪の段、床が y=1。車輪はローターの先（駆動輪。A-55）。屋根は太陽光パネルで、走る電気はここから取る（X-96）
 pub fn car(color: &str, lead: bool, tail: bool) -> Vec<Vox> {
     let (nx, ny, nz) = CAR_N;
     let mut v: IndexMap<[i64; 3], String> = IndexMap::new();
@@ -775,7 +775,7 @@ pub fn car(color: &str, lead: bool, tail: bool) -> Vec<Vox> {
     for z in 0..nz {
         for x in 0..nx {
             v.insert([x, 1, z], "steel".into());
-            v.insert([x, ny - 1, z], mats::ALU_WHITE.into());
+            v.insert([x, ny - 1, z], "aluminum".into());
         }
         for y in 2..ny - 1 {
             for x in [0, nx - 1] {
@@ -799,7 +799,10 @@ pub fn car(color: &str, lead: bool, tail: bool) -> Vec<Vox> {
     for (_, cell) in car_signs() {
         v.shift_remove(&cell);
     }
-    let mut out: Vec<Vox> = v.into_iter().map(|(c, m)| (c, m, None)).collect();
+    let mut out: Vec<Vox> = v.into_iter().map(|(c, m)| {
+        let d = (c[1] == ny - 1).then(|| json!({"def": "solar_panel", "dir": 2}));
+        (c, m, d)
+    }).collect();
     for (d, cell) in car_signs() {
         out.push((cell, "steel".into(), Some(json!({"def": "computer", "dir": d, "name": "車内の案内"}))));
     }

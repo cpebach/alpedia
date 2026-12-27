@@ -4,8 +4,12 @@ struct Camera {
     view_proj: mat4x4<f32>,
     eye: vec4<f32>,       // xyz：目の位置（描く座標）、w：時刻（秒）
     fog: vec4<f32>,       // rgb：空気遠近の色（空の色）、a：1 m あたりの濃さ（0 で無し。画面の上の板は 0）
-    sky: vec4<f32>,       // rgb：背景（空）の色
-    pad1: vec4<f32>,
+    sky: vec4<f32>,       // rgb：背景（空）の色、w：地平線が水平から下に見える分（sin）
+    sun: vec4<f32>,       // xyz：太陽の位置（描く座標）、w：太陽の半径（0 なら昼夜なし：焼き込んだ陰影のまま）
+    baked: vec4<f32>,     // xyz：頂点の色に焼き込んだ陰影の光の向き、w：焼き込んだ環境光の明るさ
+    night: vec4<f32>,     // rgb：夜の明るさ、w：空に太陽を描く濃さ（水の中は 0）
+    up: vec4<f32>,        // xyz：目の所の上、w：目の所の空気の濃さ（0〜1）
+    balls: array<vec4<f32>, 4>, // 光をさえぎる天体：xyz 中心（描く座標）、w 半径（0 で無し）
 };
 @group(0) @binding(0) var<uniform> cam: Camera;
 
@@ -37,6 +41,44 @@ struct VOut {
     @location(3) wpos: vec3<f32>,     // 描く座標の位置（空気遠近）
 };
 
+// 点 p から見た、太陽の向き s と天体のふちの間の角度（負なら隠れている）。core/world/sun.rs の sun_gap と同じ
+fn sun_gap(p: vec3<f32>, s: vec3<f32>) -> f32 {
+    var g = 3.14;
+    for (var i = 0; i < 4; i++) {
+        let b = cam.balls[i];
+        if (b.w <= 0.0) {
+            break;
+        }
+        let v = b.xyz - p;
+        let d = max(length(v), 1e-3);
+        g = min(g, acos(clamp(dot(v, s) / d, -1.0, 1.0)) - asin(min(b.w / d, 1.0)));
+    }
+    return g;
+}
+
+// 昼夜：頂点の色に焼き込んだ陰影（決まった向きの光）を、今の太陽の光に置き換える倍率。
+// 法線の長さが 0：光る物・日の当たらない所（そのまま）、0〜1：その割合だけ、3：陰影を自分で付けた物（昼夜の明るさだけ）
+fn relight(p: vec3<f32>, nrm: vec3<f32>) -> vec3<f32> {
+    let l = length(nrm);
+    if (cam.sun.w <= 0.0 || l < 0.01) {
+        return vec3<f32>(1.0);
+    }
+    let s = normalize(cam.sun.xyz - p);
+    let g = sun_gap(p, s);
+    let day = smoothstep(-0.15, 0.12, g);
+    if (l > 2.5 && mdl.extra.z <= 0.0) {
+        return mix(cam.night.rgb, vec3<f32>(1.0), day);
+    }
+    let n = normalize((mdl.model * vec4<f32>(nrm, 0.0)).xyz);
+    let amb = cam.baked.w;
+    let old = amb + (1.0 - amb) * clamp(dot(n, cam.baked.xyz), 0.0, 1.0);
+    // 日の出・日の入りの直射日光は赤い
+    let direct = smoothstep(-0.02, 0.05, g);
+    let red = mix(vec3<f32>(1.0, 0.62, 0.38), vec3<f32>(1.0), mix(1.0, smoothstep(0.02, 0.3, g), cam.up.w));
+    let lit = mix(cam.night.rgb, vec3<f32>(amb), day) + red * ((1.0 - amb) * direct * clamp(dot(n, s), 0.0, 1.0));
+    return mix(vec3<f32>(1.0), lit / old, min(l, 1.0));
+}
+
 @vertex
 fn vs_main(v: VIn) -> VOut {
     var o: VOut;
@@ -51,7 +93,7 @@ fn vs_main(v: VIn) -> VOut {
     }
     o.clip = cam.view_proj * vec4<f32>(wp, 1.0);
     o.wpos = wp;
-    o.col = vec4<f32>(v.col, v.alpha) * mdl.tint;
+    o.col = vec4<f32>(v.col * relight(wp, v.nrm), v.alpha) * mdl.tint;
     // 絵を流す（w：1 秒に何枚分。滝の水が下へ）
     o.uv = v.uv + vec2<f32>(0.0, fract(cam.eye.w * mdl.extra.w));
     o.raw = vec4<f32>(v.col, v.alpha);
@@ -93,20 +135,61 @@ fn fog_of(c: vec4<f32>, wpos: vec3<f32>) -> vec4<f32> {
             return vec4<f32>(mix(c.rgb, cam.fog.rgb, 1.0 - exp(-k * k)), c.a);
         }
         let f = 1.0 - exp(-d * cam.fog.a);
+        if (cam.sun.w > 0.0 && d > 30000.0) {
+            // 空の向こうの天体（月など）：空気の層は薄いので、かすまずに空の明るさに重なって見える（昼は白い月）
+            let far = cam.sky.rgb + c.rgb * (vec3<f32>(1.0) - cam.sky.rgb);
+            let near = mix(c.rgb, cam.fog.rgb, clamp(f, 0.0, 0.85));
+            return vec4<f32>(mix(near, far, smoothstep(30000.0, 45000.0, d)), c.a);
+        }
         return vec4<f32>(mix(c.rgb, cam.fog.rgb, clamp(f, 0.0, 0.85)), c.a);
     }
     return c;
 }
 
 // 背景（空）：画面を覆う三角形 1 枚（X-95）
+struct SkyOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) ray: vec3<f32>,      // 目からの向き（描く座標。長さは 1 でない）
+};
+
 @vertex
-fn vs_sky(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-    return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);
+fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
+    var o: SkyOut;
+    let q = vec2<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1));
+    o.clip = vec4<f32>(q, 0.0, 1.0);
+    // 行列の行（右・上・前。右と上は画角の倍率つき）から向きを戻す
+    let m = cam.view_proj;
+    let r = vec3<f32>(m[0].x, m[1].x, m[2].x);
+    let u = vec3<f32>(m[0].y, m[1].y, m[2].y);
+    let f = vec3<f32>(m[0].w, m[1].w, m[2].w);
+    o.ray = f + r * (q.x / max(dot(r, r), 1e-9)) + u * (q.y / max(dot(u, u), 1e-9));
+    return o;
 }
 
 @fragment
-fn fs_sky() -> @location(0) vec4<f32> {
-    return vec4<f32>(cam.sky.rgb, 1.0);
+fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
+    var c = cam.sky.rgb;
+    if (cam.sun.w > 0.0 && cam.night.w > 0.0) {
+        let ray = normalize(i.ray);
+        let v = cam.sun.xyz - cam.eye.xyz;
+        let d = max(length(v), 1.0);
+        let s = v / d;
+        // 太陽との角度（弦の長さから。acos は小さい角度で粗くなる）
+        let a = 2.0 * asin(min(length(ray - s) * 0.5, 1.0));
+        let air = cam.up.w;
+        let el = dot(cam.up.xyz, s) + cam.sky.w;
+        // 朝焼け・夕焼け：太陽のある側の地平線の近く
+        let band = exp(-abs(dot(ray, cam.up.xyz) + cam.sky.w) * 4.5);
+        let side = 0.25 + 0.75 * pow(max(dot(ray, s), 0.0), 2.0);
+        c = mix(c, vec3<f32>(0.95, 0.48, 0.22), exp(-el * el / 0.03) * band * side * air * 0.75);
+        // 太陽のまわりの光と、太陽の円
+        let rad = asin(min(cam.sun.w / d, 1.0));
+        let low = smoothstep(0.0, 0.3, el);
+        let tone = mix(vec3<f32>(1.0, 0.97, 0.88), mix(vec3<f32>(1.0, 0.62, 0.3), vec3<f32>(1.0, 0.96, 0.84), low), air);
+        c = c + tone * (exp(-max(a - rad, 0.0) * 14.0) * (0.12 + 0.3 * air)) * cam.night.w;
+        c = mix(c, tone * 1.05, (1.0 - smoothstep(rad * 0.94, rad * 1.03, a)) * cam.night.w);
+    }
+    return vec4<f32>(c, 1.0);
 }
 
 @fragment

@@ -186,7 +186,7 @@ impl MapScreen {
         if self.tab == Tab::Map {
             self.view = (self.view * if zoom_in { 0.7 } else { 1.43 }).clamp(self.min_view(play), PI);
         } else {
-            self.ozoom = (self.ozoom * if zoom_in { 1.43 } else { 0.7 }).clamp(0.05, 2000.0);
+            self.ozoom = (self.ozoom * if zoom_in { 1.43 } else { 0.7 }).clamp(0.005, 2000.0);
         }
     }
 
@@ -466,7 +466,7 @@ impl MapScreen {
             }));
         }
         let (a, bv) = self.obasis(v3of(&d["ref_normal"]));
-        // 大きさ：乗り物の軌道（同じ天体なら）か、子の公転、無ければ天体の 3 倍
+        // 大きさ：乗り物の軌道（同じ天体なら）か、子の公転（太陽は遠すぎるので数えない。縮小すれば見える）、無ければ天体の 3 倍
         let frad = fb.f("radius", 1.0);
         let mut ext = frad * 3.0;
         let craft_pts: Vec<V3> = cr.map(|c| c.list("pts").iter().map(v3of).collect()).unwrap_or_default();
@@ -474,7 +474,7 @@ impl MapScreen {
             let m = craft_pts.iter().map(|q| norm(*q)).fold(0.0, f64::max);
             ext = (frad * 1.3).max(m * 1.1);
         } else {
-            let kids: Vec<f64> = bodies.iter().filter(|x| x.i("parent", -1) == fi as i64).map(|x| x.f("orbit_r", 0.0)).collect();
+            let kids: Vec<f64> = bodies.iter().filter(|x| x.i("parent", -1) == fi as i64 && !x.b("star", false)).map(|x| x.f("orbit_r", 0.0)).collect();
             if !kids.is_empty() {
                 ext = kids.iter().cloned().fold(0.0, f64::max) * 1.15;
             }

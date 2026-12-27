@@ -109,6 +109,12 @@ impl View {
                 let nl = (o[3] * o[3] + o[4] * o[4] + o[5] * o[5]).sqrt();
                 let ndl = if nl > 1e-6 { (o[3] * sd[0] + o[4] * sd[1] + o[5] * sd[2]) / nl } else { 1.0 };
                 let kk = smoothstep(-0.1, 0.2, ndl);
+                // 長さ 3 の法線：陰影は付けてある（シェーダーは昼夜の明るさだけを掛ける。shader.wgsl の relight）
+                if nl > 1e-6 {
+                    for r in 0..3 {
+                        o[3 + r] *= 3.0 / nl;
+                    }
+                }
                 for c in 0..3 {
                     o[6 + c] = part.color[c] * (part.shade[c] + (1.0 - part.shade[c]) * kk);
                 }

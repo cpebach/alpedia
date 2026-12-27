@@ -62,12 +62,18 @@ pub fn world_axis(c: &Construct, i: usize, d: usize) -> V3 {
 
 /// その種類（定義の type）の機器のボクセル番号
 pub fn dev_ids(c: &Construct, kind: &str) -> Vec<usize> {
+    // 種類ごとの控え（by_type）が今の形の物なら、それを使う（機器の多い電車で毎回数えると重い。X-96）
+    if let Some((k, v)) = &c.devc.bytype {
+        if *k == (c.version, c.n()) {
+            return v.iter().find(|x| x.0 == kind).map_or_else(Vec::new, |x| x.1.clone());
+        }
+    }
     (0..c.devs.len()).filter(|&i| c.dev_type(i) == Some(kind)).collect()
 }
 
 /// アンカーで固定されているか
 pub fn anchored(c: &Construct) -> bool {
-    (0..c.devs.len()).any(|i| c.dev_type(i) == Some("anchor"))
+    !dev_ids(c, "anchor").is_empty()
 }
 
 /// 機器の定義の params（無ければ空）

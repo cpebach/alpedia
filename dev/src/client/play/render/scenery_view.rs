@@ -60,6 +60,8 @@ struct Item {
     mesh: DynMesh,
     idx: Vec<usize>,
     v: Vec<f32>,
+    /// 面の向き（光る物は v の法線を 0 にするので別に覚える）
+    n: Vec<[f32; 3]>,
     nf: usize,
     nb: usize,
     new: bool,
@@ -137,7 +139,7 @@ impl SceneView {
                     }
                 }
             }
-            items.push(Item { name: name.clone(), mesh, idx: idx.clone(), v, nf, nb, new: true, bright: if tk.is_some() { 1.35 } else { 1.15 } });
+            items.push(Item { name: name.clone(), mesh, idx: idx.clone(), n: v.chunks_exact(12).map(|r| [r[3], r[4], r[5]]).collect(), v, nf, nb, new: true, bright: if tk.is_some() { 1.35 } else { 1.15 } });
         }
         let mut sv = SceneView { id: s.id.clone(), items, edges: None, lights: None, blink_t: -1.0 };
         for i in 0..sv.items.len() {
@@ -210,7 +212,7 @@ impl SceneView {
                 for t in 0..3 {
                     r[t] = p[t] as f32;
                 }
-                r[4] = 1.0;
+                r[4] = 3.0; // 陰影なし（昼夜の明るさだけ）
                 r[6..10].copy_from_slice(&EDGE_RGBA);
             }
         }
@@ -242,8 +244,11 @@ impl SceneView {
             for q in 0..per {
                 let row = (bi * per + q) * 12;
                 let mut col = base;
+                let n = if glowing { [0.0; 3] } else { [0, 1, 2].map(|t| it.n[row / 12][t] as f64) };
+                for t in 0..3 {
+                    it.v[row + 3 + t] = n[t] as f32; // 光る物は 0（夜も同じ明るさ）
+                }
                 if !glowing {
-                    let n = [it.v[row + 3] as f64, it.v[row + 4] as f64, it.v[row + 5] as f64];
                     let lam = dot(n, sn).clamp(0.0, 1.0);
                     let kk = amb + (1.0 - amb) * lam;
                     col = std::array::from_fn(|t| base[t] * kk * it.bright);
@@ -286,6 +291,7 @@ impl SceneView {
                     for q in 0..per {
                         let row = (bi * per + q) * 12;
                         for j in 0..3 {
+                            it.v[row + 3 + j] = 0.0; // 光る物：夜も同じ明るさ
                             it.v[row + 6 + j] = cc[j].clamp(0.0, 1.0) as f32;
                         }
                     }

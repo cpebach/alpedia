@@ -444,8 +444,8 @@ fn fs_main(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
 
 pub(super) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub(super) const MODEL_STRIDE: u64 = 256;
-/// カメラの uniform：view_proj (64) ＋ 目の位置と時刻 (16) ＋ 空気遠近 (16) ＋ 予備 (32)
-pub(super) const CAM_SIZE: u64 = 128;
+/// カメラの uniform：view_proj (64) ＋ 目の位置と時刻 (16) ＋ 空気遠近 (16) ＋ 空の色 (16) ＋ 昼夜の光 (128)
+pub(super) const CAM_SIZE: u64 = 256;
 
 impl Gfx {
     pub(super) fn new(window: Arc<Window>, vsync: bool) -> Result<Gfx, String> {

@@ -133,6 +133,9 @@ impl ClientAddon for WeaponsClient {
             }
         }
         self.set(cx.gfx, 0, &solid);
+        for r in glow.chunks_exact_mut(12) {
+            r[3..6].fill(0.0); // 光：夜も同じ明るさ
+        }
         self.set(cx.gfx, 1, &glow);
     }
     fn destroy(&mut self, gfx: &mut Gfx, _hud: &mut Overlay) {

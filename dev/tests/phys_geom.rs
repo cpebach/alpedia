@@ -169,13 +169,15 @@ fn mesh_pack_matches_reference() {
                 let i = vi as usize;
                 let n = nn[i];
                 let kk = amb + (1.0 - amb) * dot(n, sun).clamp(0.0, 1.0);
+                let mut dark = 1.0; // 噴射の炎は法線を短くして、夜も光らせる（shader.wgsl の relight。X-97）
                 let mut col = [cols[3 * k] * kk, cols[3 * k + 1] * kk, cols[3 * k + 2] * kk];
                 if let Some(f) = fr {
                     let fl = f[owner[k] as usize];
                     let hot = [1.0, 0.75, 0.25];
+                    dark = 1.0 - fl;
                     col = [0, 1, 2].map(|a| col[a] * (1.0 - fl * 0.6) + hot[a] * fl);
                 }
-                let want = [vv[3 * i], vv[3 * i + 1], vv[3 * i + 2], n[0], n[1], n[2], col[0], col[1], col[2], 1.0,
+                let want = [vv[3 * i], vv[3 * i + 1], vv[3 * i + 2], n[0] * dark, n[1] * dark, n[2] * dark, col[0], col[1], col[2], 1.0,
                             uv[2 * k] as f64, uv[2 * k + 1] as f64];
                 for q in 0..12 {
                     assert!((o[12 * k + q] as f64 - want[q]).abs() < 1e-5);

@@ -161,7 +161,16 @@ impl World {
             return Err(LoadError { errors });
         }
         // 惑星
-        let entries: Vec<Val> = w.settings.list("planets").to_vec();
+        let mut entries: Vec<Val> = w.settings.list("planets").to_vec();
+        // 太陽（恒星）が無ければ最後に足す
+        let star = |e: &Val| reg.get("planets", e.s("def", "")).is_some_and(|d| d.b("star", false));
+        if !entries.is_empty() && !entries.iter().any(star) && reg.get("planets", "sun").is_some() {
+            let mut s = super::sun();
+            let c0 = entries[0].v3("position").unwrap_or([0.0; 3]);
+            let p = s.v3("position").unwrap_or([0.0; 3]);
+            s["position"] = serde_json::json!(crate::util::v3::add(c0, p));
+            entries.push(s);
+        }
         for pd in &entries {
             let id = pd.s("def", "");
             let base = reg.get("planets", id).cloned().unwrap_or(Val::Null);

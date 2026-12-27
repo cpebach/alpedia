@@ -327,9 +327,11 @@ impl ConstructView {
                 let n = b.nl[vi];
                 let nw = [dot(n, rm3[0]), dot(n, rm3[1]), dot(n, rm3[2])];
                 let mut col = shade_rs(s_, amb, nw, [g.cols[3 * j], g.cols[3 * j + 1], g.cols[3 * j + 2]]);
+                let mut dark = 1.0; // 昼夜で明るさの変わる割合（炎は夜も光る）
                 if let Some(fa) = &fl_all {
                     let fl = fa[g.owner[j] as usize];
                     let fire = [1.0, 0.75, 0.25];
+                    dark = 1.0 - fl.clamp(0.0, 1.0);
                     for k in 0..3 {
                         col[k] = col[k] * (1.0 - fl * 0.6) + fire[k] * fl;
                     }
@@ -338,7 +340,7 @@ impl ConstructView {
                 let p = b.local[vi];
                 for k in 0..3 {
                     r[k] = p[k] as f32;
-                    r[3 + k] = n[k] as f32;
+                    r[3 + k] = (n[k] * dark) as f32;
                     r[6 + k] = col[k] as f32;
                 }
                 r[9] = g.alpha as f32;

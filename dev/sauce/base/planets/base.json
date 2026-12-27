@@ -22,5 +22,6 @@
   {"id": "luna", "name": "ルナ", "radius": 5000, "surface_gravity": 1.6, "color": [0.6, 0.6, 0.62], "texture": "textures/rock.png", "noise_amp": 40, "noise_freq": 4.0, "seed": 7, "dig_resource": "rich_ore", "atmosphere_pressure": 0.0,
    "deposits": [{"resource": "rich_ore", "color": [0.55, 0.38, 0.8], "strength": 0.55, "freq": 30, "threshold": 0.62}]},
   {"id": "asteroid", "name": "小惑星", "radius": 400, "surface_gravity": 0.35, "color": [0.4, 0.36, 0.34], "texture": "textures/rock.png", "noise_amp": 30, "noise_freq": 1.6, "seed": 21, "lipschitz": 0.6, "dig_resource": "rich_ore", "atmosphere_pressure": 0.0,
-   "deposits": [{"resource": "rich_ore", "color": [0.58, 0.4, 0.85], "strength": 0.7, "freq": 7, "threshold": 0.6}]}
+   "deposits": [{"resource": "rich_ore", "color": [0.58, 0.4, 0.85], "strength": 0.7, "freq": 7, "threshold": 0.6}]},
+  {"id": "sun", "name": "太陽", "star": true, "radius": 80000, "surface_gravity": 0, "color": [1.0, 0.9, 0.6], "texture": null, "noise_amp": 0, "noise_freq": 1.0, "seed": 1, "atmosphere_pressure": 0.0}
 ]

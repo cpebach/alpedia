@@ -205,8 +205,6 @@ pub struct MegaSystem {
     /// 編成の構築物の ID → 編成の番号
     pub cars: HashMap<String, usize>,
     lost: HashMap<String, f64>,
-    /// 編成の電池：(構築物の版, 機器の番号)
-    bats: HashMap<String, (u64, Vec<usize>)>,
     /// 編成：(路線の番号, 時刻のずれ)
     pub trains: Vec<(usize, f64)>,
     pub route_tracks: Vec<RouteTracks>,
@@ -634,7 +632,6 @@ impl MegaSystem {
         world.constructs.shift_remove(cid);
         self.cars.remove(cid);
         self.lost.remove(cid);
-        self.bats.remove(cid);
     }
 
     /// 路線 li は長距離列車か（X-69）
@@ -716,32 +713,21 @@ impl MegaSystem {
         }
     }
 
-    /// 編成を時刻表どおりに走らせる（A-55）
+    /// 編成を時刻表どおりに走らせる（A-55）。電気は屋根の太陽光パネルと電池だけ（X-96）
     fn trains_move(&mut self, world: &mut World) {
         let t = world.time;
         let dt = self.dt;
         let pc = pc_of(world, self.planet.unwrap());
-        let cap = world.registry.device("battery").and_then(|d| d.get("params")).and_then(|p| p.get("capacity")).and_then(|v| v.as_f64()).unwrap_or(2e7);
         let list: Vec<(String, usize)> = self.cars.iter().map(|(k, v)| (k.clone(), *v)).collect();
         let mut cmds: Vec<(String, V3, f64, String)> = vec![];
         for (cid, k) in list {
-            let Some(c) = world.constructs.get_mut(&cid) else {
+            let Some(c) = world.constructs.get(&cid) else {
                 self.drop_train(world, &cid);
                 continue;
             };
             let (li, off) = self.trains[k];
             let rt = &self.route_tracks[li];
             let st = rt.tl.state(t + off);
-            let need = self.bats.get(&cid).map_or(true, |b| b.0 != c.version); // ブロックを消すと番号がずれる（X-92）
-            if need {
-                let b: Vec<usize> = (0..c.devs.len()).filter(|&i| c.devs[i].as_ref().map_or(false, |d| d.def == "battery")).collect();
-                self.bats.insert(cid.clone(), (c.version, b));
-            }
-            for &i in &self.bats[&cid].1 {
-                if let Some(d) = c.devs[i].as_mut() {
-                    d.state.insert("charge".into(), json!(cap));
-                }
-            }
             let tr = if st.dir > 0 { &rt.tr0 } else { &rt.tr1 };
             let xm = c.center_of_mass();
             let (sa, h, side) = tr.nearest(pc, xm);

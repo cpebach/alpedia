@@ -206,7 +206,7 @@ impl View {
                         let (u1, v1) = ((g.x + g.w) as f32 / ATLAS as f32, (g.y + g.h) as f32 / ATLAS as f32);
                         let n = (verts.len() / 12) as u32;
                         for (px, py, u, v) in [(x0, y0, u0, v1), (x1, y0, u1, v1), (x1, y1, u1, v0), (x0, y1, u0, v0)] {
-                            verts.extend_from_slice(&[px, py, 0.0, 0.0, 0.0, -1.0, color[0], color[1], color[2], color[3], u, v]);
+                            verts.extend_from_slice(&[px, py, 0.0, 0.0, 0.0, 0.0, color[0], color[1], color[2], color[3], u, v]);
                         }
                         idx.extend_from_slice(&[n, n + 1, n + 2, n, n + 2, n + 3]);
                     }

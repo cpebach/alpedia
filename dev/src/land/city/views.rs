@@ -359,7 +359,7 @@ impl CityView {
                 let row = &mut v[k * 12..k * 12 + 12];
                 for t in 0..3 {
                     row[t] = it.v[k][t] as f32;
-                    row[3 + t] = it.n[k][t] as f32;
+                    row[3 + t] = if it.lit { it.n[k][t] as f32 } else { 0.0 }; // ネオン・看板は夜も光る
                     row[6 + t] = col[t].clamp(0.0, 1.0) as f32;
                 }
                 row[9] = 1.0;

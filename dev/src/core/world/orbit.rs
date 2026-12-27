@@ -6,6 +6,12 @@
 //! そのため影響圏の中の速度は惑星に対する速度で、重力からは惑星の加速度を引く（body.rs の gravity・space.rs の grav_at）。
 //! 影響圏を出入りするときは、世界から見た速度が変わらないように惑星の速度を足し引きする。
 //!
+//! 座標の考え方：**アースを原点に置いているだけで、天動説ではない**。座標はアースといっしょに動き、向きは変わらない。
+//! 運動は相対的なので、アースが太陽のまわりを回ることと、太陽がアースのまわりを同じ周期で回ることは、見え方が同じ。
+//! - 月と太陽：アースから見て円なので、アースを親にした円軌道でよい。
+//! - **ほかの惑星を足すとき：親（"around"）は必ず太陽にする**。親の位置に足していくので、アースから見ると
+//!   「太陽の円＋惑星の円」＝トロコイド（近づいたときに戻って見える「逆行」もする）になる。アースを親にしてはいけない。
+//!
 //! 軌道マップ：KSP の軌道図のように、今の位置と速度から決まる軌道（円錐曲線）と、惑星の今の位置・公転の円を返す。
 //! 重力は全部の天体の和だが、軌道図は「いちばん効いている天体」1 つのまわりの二体問題として描く。
 
@@ -22,7 +28,8 @@ pub const UNKNOWN: i64 = -2;
 
 impl World {
     /// 読み込んだとき：settings の planets の "orbit" から公転を決める。
-    /// "orbit" が無いときは、最初の惑星以外は最初の惑星のまわりを回る（基準の時刻は今の時刻）。"orbit": false なら公転しない
+    /// "orbit" が無いときは、最初の惑星以外は最初の惑星のまわりを回る（基準の時刻は今の時刻）。"orbit": false なら公転しない。
+    /// "around"：親の番号か定義の id（例 "sun"。太陽のまわりの惑星）。"period"：1 周の秒数（恒星だけ）
     pub fn setup_orbits(&mut self, entries: &[Val]) {
         let time = self.time;
         let gs = self.gscale();
@@ -33,7 +40,17 @@ impl World {
                 continue;
             }
             let (parent, axis, t0): (usize, Option<V3>, f64) = if o.is_object() {
-                (o.i("around", 0).max(0) as usize, o.v3("axis"), o.f("t0", time))
+                let around = match o.get("around").and_then(|a| a.as_str()) {
+                    Some(id) => match self.planets[..i].iter().position(|p| p.id == id) {
+                        Some(k) => k,
+                        None => {
+                            log::warn!(target: "world", "{}: 公転の親 '{id}' が前に並んでいません", self.planets[i].name);
+                            continue;
+                        }
+                    },
+                    None => o.i("around", 0).max(0) as usize,
+                };
+                (around, o.v3("axis"), o.f("t0", time))
             } else if i == 0 {
                 continue;
             } else {
@@ -43,7 +60,11 @@ impl World {
                 continue; // 親は先に並んでいる惑星だけ
             }
             let (c0, gm, bound) = (self.planets[i].center0, self.planets[i].gm, self.planets[i].bound);
-            let (pc0, pgm) = (self.planets[parent].center0, self.planets[parent].gm);
+            let par = &self.planets[parent];
+            let (pc0, pgm) = (par.center0, if par.star { par.star_gm } else { par.gm });
+            // 太陽のまわりの惑星は、指定が無ければ太陽の見かけの公転（＝アースの公転）と同じ面を回る
+            let axis = axis.or(if par.star { par.orbit.map(|o| o.axis) } else { None });
+            let star = self.planets[i].star;
             let rel0 = v3::sub(c0, pc0);
             let r = v3::norm(rel0);
             if r < 1e-6 {
@@ -60,16 +81,28 @@ impl World {
                 }
             }
             let ax = v3::unit(ax);
-            let omega = (gs * (pgm + gm) / r.powi(3)).sqrt();
+            let period = o.get("period").and_then(crate::util::val::as_f64).filter(|p| star && *p > 0.0);
+            let omega = match period {
+                Some(p) => std::f64::consts::TAU / p,
+                None => (gs * (pgm + gm) / r.powi(3)).sqrt(),
+            };
             let soi = (r * (gm / pgm.max(1e-9)).powf(0.4)).max(bound + 100.0).min(r * 0.5);
             let pl = &mut self.planets[i];
-            pl.orbit = Some(Orbit { parent, axis: ax, omega, t0, rel0 });
-            pl.soi = soi;
+            pl.orbit = Some(Orbit { parent, axis: ax, omega, t0, rel0, period });
+            // 恒星は影響圏を持たない（近くの物を連れて動かない）
+            pl.soi = if star { 0.0 } else { soi };
+            if star {
+                pl.star_gm = omega * omega * r.powi(3) / gs.max(1e-9);
+            }
         }
         self.orbit_tick(false);
     }
 
-    /// 公転を今の時刻に進める。carry なら影響圏の中の物を惑星と一緒に動かす（step の始めに）
+    /// 公転を今の時刻に進める。carry なら影響圏の中の物を惑星と一緒に動かす（step の始めに）。
+    ///
+    /// 太陽の重力は計算に入れない：アースも、太陽のまわりの惑星も、その近くの物も、いっしょに太陽へ自由落下して
+    /// いるので、それぞれの天体に止まった座標では太陽の重力と座標の加速が打ち消し合う（残る潮汐力は省く）。
+    /// そのため、太陽と、太陽のまわりの惑星の加速度は 0 として扱う（速度はそのまま）
     pub fn orbit_tick(&mut self, carry: bool) {
         if !self.planets.iter().any(|p| p.orbit.is_some()) {
             return;
@@ -85,7 +118,8 @@ impl World {
                 Some(o) if o.parent < i => {
                     let (pc, pv, pa) = st[o.parent];
                     let (r, v, a) = o.at(time);
-                    (v3::add(pc, r), v3::add(pv, v), v3::add(pa, a))
+                    let free = self.planets[i].star || self.planets[o.parent].star;
+                    (v3::add(pc, r), v3::add(pv, v), if free { [0.0; 3] } else { v3::add(pa, a) })
                 }
                 _ => (old[i].center, [0.0; 3], [0.0; 3]),
             };
@@ -141,7 +175,7 @@ impl World {
     }
 
     /// 軌道マップの値。player（省略は今の操作の主）が座っていれば乗り物、そうでなければ本人の軌道。
-    /// {"bodies": [{"i", "name", "center", "radius", "soi", "parent", "orbit_r", "axis", "color", "path"}],
+    /// {"bodies": [{"i", "name", "star"（恒星か）, "center", "radius", "soi", "parent", "orbit_r", "axis", "color", "path"}],
     ///  "craft": {"frame", "name", "pos"（中心の天体から）, "vel", "alt", "speed", "a", "e", "ap", "pe"（地表からの高さ。遠点が無ければ null）,
     ///            "period", "t_ap", "t_pe", "inc"（度）, "normal", "pe_dir", "pts", "impact", "escape"} か null, "ref_normal"}
     pub fn orbit_map(&self, player: Option<usize>, n: usize) -> Val {
@@ -151,7 +185,7 @@ impl World {
         let mut bodies = vec![];
         for (i, pl) in self.planets.iter().enumerate() {
             let mut d = serde_json::json!({
-                "i": i, "name": pl.name, "center": v3_val(pd[i].center), "radius": num(pl.radius), "soi": num(pl.soi),
+                "i": i, "name": pl.name, "star": pl.star, "center": v3_val(pd[i].center), "radius": num(pl.radius), "soi": num(pl.soi),
                 "color": pl.defn.get("color").cloned().unwrap_or(serde_json::json!([0.6, 0.6, 0.65])),
             });
             let o = d.as_object_mut().unwrap();

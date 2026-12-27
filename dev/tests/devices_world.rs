@@ -390,7 +390,12 @@ fn run_train(w: &mut World, tr: &Track, v: f64, vox: &[alpedia::core::buildkit::
     let org = v3::add(xm, v3::mv(&rm, build::car_origin_local(1)));
     let mut c = alpedia::core::buildkit::construct_from_voxels(&w.registry, vox, org, &rm, build::CAR_S, "電車", Some("mt-t")).unwrap();
     c.no_contact = true;
+    // 電池は空から：走る電気は屋根の太陽光パネルだけ（X-96）
+    for d in c.devs.iter_mut().flatten().filter(|d| d.def == "battery") {
+        d.state.insert("charge".into(), json!(0.0));
+    }
     let cid = w.add_construct(c);
+    let (mut use_max, mut make) = (0.0f64, 0.0f64);
     let eye = v3::add(xm, [0.0, 30.0, 0.0]);
     let (mut lift, mut side, mut end) = (0.0f64, 0.0f64, 0.0f64);
     for n in 0..(40.0 / DT) as usize {
@@ -402,9 +407,6 @@ fn run_train(w: &mut World, tr: &Track, v: f64, vox: &[alpedia::core::buildkit::
         }
         let (_, _, tv) = tr.frame(pc, s);
         w.addon::<RailAddon>("rail").unwrap().cruise(&cid, tv, v, t);
-        for d in w.constructs.get_mut(&cid).unwrap().devs.iter_mut().flatten().filter(|d| d.def == "battery") {
-            d.state.insert("charge".into(), json!(1e7));
-        }
         let p = w.player_mut();
         p.flying = true;
         p.pos = eye;
@@ -414,6 +416,7 @@ fn run_train(w: &mut World, tr: &Track, v: f64, vox: &[alpedia::core::buildkit::
             continue; // 置いてから落ち着くまで
         }
         let c = &w.constructs[&cid];
+        (use_max, make) = (use_max.max(c.status.demand), c.status.production);
         for (i, _) in c.devs.iter().enumerate().filter(|d| d.1.as_ref().map_or(false, |d| d.def == "wheel")) {
             let (_, up, sd) = tr.nearest(pc, alpedia::core::devices::vox_center(c, i));
             lift = lift.max(up - 0.5); // 車輪の半径 0.5 m
@@ -421,7 +424,28 @@ fn run_train(w: &mut World, tr: &Track, v: f64, vox: &[alpedia::core::buildkit::
         }
     }
     println!("編成：{end:.0} / {:.0} m まで・浮き {lift:.2} m・横 {side:.2} m", tr.length);
+    let stored = w.constructs[&cid].status.stored;
+    println!("電気：発電 {:.0} kW・使う量は最大 {:.0} kW・終わりの電池 {:.1} MJ", make / 1e3, use_max / 1e3, stored / 1e6);
+    assert!(make == 0.0 || (make > use_max && stored > 0.0), "屋根の発電で足りる {make} {use_max} {stored}");
     (end, lift, side)
+}
+
+/// 電車の電気は屋根の太陽光パネルから来る：パネルを外して電池が空なら走らない（X-96）
+#[test]
+fn rail_train_needs_its_solar_roof() {
+    use alpedia::land::megalopolis::build;
+    let mut w = world("rail_solar", json!({"full_rigid": true}));
+    let (p, _) = ground(&w, 60.0);
+    let r0 = p[1] - w.planets[0].center[1];
+    let pts = (0..=20).map(|k| v3::scl(v3::unit([k as f64 * 15.0, r0, 0.0]), r0)).collect();
+    let tr = Track::new("mid", 0, pts, None, "").unwrap();
+    add_rails(&mut w, "own", &tr, 0.0);
+    let mut vox = build::train(alpedia::core::paint::mats::ALU_RED, 3);
+    for v in vox.iter_mut().filter(|v| v.2.as_ref().map_or(false, |d| d["def"] == "solar_panel")) {
+        v.2 = None;
+    }
+    let (end, _, _) = run_train(&mut w, &tr, 12.0, &vox);
+    assert!(end < 60.0, "電気が無いのに走る {end}");
 }
 
 /// 3 両の編成が、坂の変わり目（山・谷）と曲線を続けて通っても、車輪が線路から外れない（X-60）。

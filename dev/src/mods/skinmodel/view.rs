@@ -220,7 +220,7 @@ impl VrmBody {
         let a = v3::transpose(&rows);
         let m = self.model.v.pose(&rot, Some(hips), Some((&mut self.spring, a, place, dt)));
         // 光の向きを形の座標へ（行ベクトルにかける形の逆）
-        let sun = super::vrm::m3v(&rows, self.model.sun);
+        let sun = super::vrm::m3v(&rows, gfx.view.figure_light().unwrap_or(self.model.sun));
         gfx.view.skin_pose(&self.parts, &m, blink as f32, sun.map(|x| x as f32));
         let t = v3::sub(place, origin);
         gfx.set_mat(self.root, &[rows[0][0], rows[0][1], rows[0][2], 0.0, rows[1][0], rows[1][1], rows[1][2], 0.0, rows[2][0], rows[2][1],

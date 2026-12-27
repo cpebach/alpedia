@@ -52,7 +52,7 @@ impl View {
         lap(1, &mut self.rprof);
         // 半透明は後に（描く順 bin で）
         draw.sort_by_key(|&(k, _, _)| (self.meshes[k].overlay, self.meshes[k].blend || self.meshes[k].add, self.meshes[k].bin));
-        let View { app, meshes, textures, view_proj, clear, capture, target, dof, near, eye, fog, t0, rprof, .. } = self;
+        let View { app, meshes, textures, view_proj, clear, capture, target, dof, near, eye, fog, light, t0, rprof, .. } = self;
         let g = match app.gfx.as_mut() {
             Some(g) => g,
             None => return 0,
@@ -151,18 +151,22 @@ impl View {
             data[o + 96..o + 112].copy_from_slice(bytemuck::cast_slice(&m.extra));
         }
         g.queue.write_buffer(&g.model_buf.as_ref().unwrap().0, 0, &data);
-        let mut cam = [0f32; 32];
+        let mut cam = [0f32; 64];
         cam[..16].copy_from_slice(view_proj);
         cam[16..19].copy_from_slice(eye);
         cam[19] = t0.elapsed().as_secs_f32();
         cam[20..24].copy_from_slice(fog);
         cam[24..27].copy_from_slice(&clear.map(|x| x as f32));
+        if let Some(l) = light {
+            cam[27] = l.dip as f32;
+            cam[28..60].copy_from_slice(&l.pack());
+        }
         g.queue.write_buffer(&g.cam_buf, 0, bytemuck::cast_slice(&cam));
         // 画面の上（overlay）：縦の高さが 1、真ん中が原点、x 右・y 上
         let (tw, th) = target.as_ref().map(|t| (t.w, t.h)).unwrap_or((g.config.width, g.config.height));
         let aspect = tw as f32 / th.max(1) as f32;
         let ui: [f32; 16] = [2.0 / aspect, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0];
-        let mut uic = [0f32; 32];
+        let mut uic = [0f32; 64];
         uic[..16].copy_from_slice(&ui);
         g.queue.write_buffer(&g.ui_buf, 0, bytemuck::cast_slice(&uic));
         // テクスチャの組の bind group

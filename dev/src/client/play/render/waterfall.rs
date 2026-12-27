@@ -25,6 +25,8 @@ pub fn build(falls: &[[f64; 7]], sun: [f64; 3], amb: f64) -> ((Vec<f32>, Vec<i64
     let (mut v, mut t) = (vec![], vec![]);
     let (mut mv, mut mt) = (vec![], vec![]);
     let mut put = |v: &mut Vec<f32>, p: [f64; 3], n: [f64; 3], c: [f64; 3], a: f64, uv: (f64, f64)| {
+        // 陰影は上向きで付けてある：法線の長さ 3 は昼夜の明るさだけを掛ける印
+        let n = n.map(|x| x * 3.0);
         v.extend_from_slice(&[p[0] as f32, p[1] as f32, p[2] as f32, n[0] as f32, n[1] as f32, n[2] as f32,
                               c[0] as f32, c[1] as f32, c[2] as f32, a as f32, uv.0 as f32, uv.1 as f32]);
     };

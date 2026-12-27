@@ -437,7 +437,6 @@ pub fn quad_verts(x0: f64, y0: f64, x1: f64, y1: f64, c: Rgba, z: f64, uv: bool)
         r[0] = pts[k][0] as f32;
         r[1] = pts[k][1] as f32;
         r[2] = z as f32;
-        r[5] = -1.0;
         r[6..10].copy_from_slice(&c);
         if uv {
             r[10] = uvs[k][0];
@@ -459,7 +458,7 @@ pub fn quad(gfx: &mut Gfx, mesh: usize, x0: f64, y0: f64, x1: f64, y1: f64, c: R
 pub const BOX_FACES: [[usize; 4]; 6] = [[1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [0, 2, 3, 1]];
 pub const BOX_N: [[f64; 3]; 6] = [[1., 0., 0.], [-1., 0., 0.], [0., 1., 0.], [0., -1., 0.], [0., 0., 1.], [0., 0., -1.]];
 
-/// 箱（lo〜hi の立方体）の頂点（24 個）と三角形。陰影は面ごとに少し変える
+/// 箱（lo〜hi の立方体）の頂点（24 個）と三角形。陰影は面ごとに少し変える（法線の長さ 3：昼夜の明るさだけを掛ける印）
 pub fn box_verts(c: Rgba, lo: f64, hi: f64) -> (Vec<f32>, Vec<u32>) {
     let mut v = vec![0f32; 24 * 12];
     let shade = [0.85, 0.7, 1.0, 0.55, 0.9, 0.75];
@@ -469,7 +468,7 @@ pub fn box_verts(c: Rgba, lo: f64, hi: f64) -> (Vec<f32>, Vec<u32>) {
             for a in 0..3 {
                 let bit = ((k >> a) & 1) as f64 * 2.0 - 1.0;
                 r[a] = ((bit * 0.5 + 0.5) * (hi - lo) + lo) as f32;
-                r[3 + a] = BOX_N[f][a] as f32;
+                r[3 + a] = BOX_N[f][a] as f32 * 3.0;
                 r[6 + a] = c[a] * shade[f] as f32;
             }
             r[9] = c[3];
@@ -504,6 +503,7 @@ pub fn wire_box(gfx: &mut Gfx, parent: usize, c: Rgba, thick: f64) -> usize {
                 for r in v.chunks_exact_mut(12) {
                     for a in 0..3 {
                         r[a] = (r[a] as f64 * e[a] + cc[a]) as f32;
+                        r[3 + a] = 0.0; // 目印の線：夜も同じ明るさ
                     }
                 }
                 tt.extend(bt.iter().map(|x| x + nbox * 24));

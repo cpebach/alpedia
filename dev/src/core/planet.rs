@@ -27,7 +27,15 @@ pub const RES: f64 = 0.25;
 pub const CELL: f64 = 8.0;
 pub const MARGIN: f64 = 3.0;
 
-/// 公転（円軌道）。親（planets の番号）のまわりを、axis を軸に右回りに角速度 omega で回る。t0 のとき親から rel0 の所
+/// 公転（円軌道）。
+///
+/// **天動説ではない**：ワールドの座標は「アースといっしょに動く、向きの変わらない座標」で、アースを原点に置いて
+/// いるだけ。運動は相対的なので、アースから見た太陽の動き（アースの公転を裏返した物）は円になる。月もアースの
+/// まわりを回るので円。だから `around` をアースにした円軌道でよいのは **月と太陽だけ**。
+/// **ほかの惑星を足すときは、必ず太陽を `around` にする**。アースから見た動きは「太陽の円＋その惑星の円」の和
+/// （トロコイド）になる。`World::orbit_tick` が親の位置に足していくので、特別な計算は要らない。
+///
+/// 親（planets の番号）のまわりを、axis を軸に右回りに角速度 omega で回る。t0 のとき親から rel0 の所
 #[derive(Clone, Copy, Debug)]
 pub struct Orbit {
     /// 親の惑星の番号
@@ -36,6 +44,8 @@ pub struct Orbit {
     pub omega: f64,
     pub t0: f64,
     pub rel0: V3,
+    /// 1 周の秒数の指定（太陽。無ければ重力と距離から決まる）
+    pub period: Option<f64>,
 }
 
 impl Orbit {
@@ -69,8 +79,12 @@ pub struct Planet {
     pub center: V3,
     pub center0: V3,
     pub radius: f64,
-    /// 重力定数×質量（= 表面重力 × 半径²）
+    /// 重力定数×質量（= 表面重力 × 半径²）。恒星は 0（理由は `World::orbit_tick`）
     pub gm: f64,
+    /// 恒星（太陽）：光を出す。光の当たる面が昼になる（core/world/sun.rs）
+    pub star: bool,
+    /// 恒星の重力定数×質量（まわりの惑星の公転の速さを決めるのにだけ使う。周期と距離から決まる）
+    pub star_gm: f64,
     pub amp: f64,
     pub freq: f64,
     pub seed: i64,
@@ -818,7 +832,8 @@ impl Planet {
         let radius = need_f(&d, "radius")?;
         let mut amp = need_f(&d, "noise_amp")?;
         let freq = need_f(&d, "noise_freq")?;
-        let gm = need_f(&d, "surface_gravity")? * radius.powf(2.0);
+        let d_star = d.b("star", false);
+        let gm = if d_star { 0.0 } else { need_f(&d, "surface_gravity")? * radius.powf(2.0) };
         let seed = d.get("seed").and_then(as_i64).ok_or("惑星の定義に seed がありません")?;
         let lipschitz = d.get("lipschitz").and_then(as_f64).unwrap_or(if earth { 0.45 } else { 0.8 });
         let vol_top = volcano_top(&d);
@@ -908,6 +923,8 @@ impl Planet {
             version: 0,
             bound,
             lipschitz,
+            star: d_star,
+            star_gm: 0.0,
             orbit: None,
             ovel: [0.0; 3],
             oacc: [0.0; 3],
@@ -1586,6 +1603,9 @@ impl Planet {
                 od.insert("around".into(), Val::from(o.parent));
                 od.insert("axis".into(), v3_val(o.axis));
                 od.insert("t0".into(), num(o.t0));
+                if let Some(p) = o.period {
+                    od.insert("period".into(), num(p));
+                }
                 d.insert("orbit".into(), Val::Object(od));
             }
             None => {

@@ -340,7 +340,7 @@ fn streaming_and_trains() {
         }
     }
     assert!(moving, "電車が走る");
-    // 走っている電車のブロックを消しても落ちず、電池は満たされ続ける（X-92）
+    // 走っている電車のブロックを消しても落ちない（X-92）。空の電池は、屋根の太陽光パネルの分だけ増える（X-96）
     let cid = w.constructs.keys().find(|k| k.starts_with("mt-")).cloned().expect("電車");
     let c = &w.constructs[&cid];
     let index = (0..c.n()).find(|&i| c.devs[i].is_none()).unwrap();
@@ -349,9 +349,13 @@ fn streaming_and_trains() {
     for d in w.constructs.get_mut(&cid).unwrap().devs.iter_mut().flatten().filter(|d| d.def == "battery") {
         d.state.insert("charge".into(), json!(0.0));
     }
-    hold(&mut w, wait, 0.1);
+    hold(&mut w, wait, 0.5);
+    let st = &w.constructs[&cid].status;
+    assert!(st.production > st.demand, "屋根の発電で足りる {} {}", st.production, st.demand);
+    let made = st.production * 0.5;
     let bats: Vec<f64> = w.constructs[&cid].devs.iter().flatten().filter(|d| d.def == "battery").map(|d| d.state["charge"].as_f64().unwrap()).collect();
-    assert!(!bats.is_empty() && bats.iter().all(|x| *x > 1.0e6), "電池が満ちる {bats:?}");
+    let sum: f64 = bats.iter().sum();
+    assert!(sum > 0.0 && sum < made * 1.05, "発電した分だけ増える {bats:?} {made}");
     // 保存：置いたまま手を加えていない建物・線路と電車は保存しない
     w.save();
     let saved = alpedia::util::val::read_json(&w.dir.join("constructs.json")).unwrap();

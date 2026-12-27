@@ -100,6 +100,9 @@ impl World {
     pub fn nearest_planet_index(&self, p: V3) -> Option<usize> {
         let mut best: Option<(f64, usize)> = None;
         for (i, pl) in self.planets.iter().enumerate() {
+            if pl.star {
+                continue;
+            }
             let d = v3::dist(p, pl.center) - pl.radius;
             if best.map_or(true, |q| d < q.0) {
                 best = Some((d, i));

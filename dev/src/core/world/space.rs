@@ -105,6 +105,9 @@ impl World {
         let mut best = None;
         let mut bd = 1e300;
         for (i, pl) in self.planets.iter().enumerate() {
+            if pl.star {
+                continue;
+            }
             let d = (v3::dist(p, pl.center) - pl.radius) / pl.gm.max(1e-9).sqrt();
             if d < bd {
                 best = Some(i);
