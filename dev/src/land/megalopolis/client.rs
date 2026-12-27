@@ -15,6 +15,7 @@ use crate::core::hooks::Hit;
 use crate::land::city::citylife;
 use crate::land::city::ui::{frame, result_text, tx};
 use crate::land::region::streets;
+use crate::util::rng::Rng;
 use crate::util::v3::{self, V3};
 
 use super::build;
@@ -41,9 +42,38 @@ pub fn window_pixels() -> (u32, u32, Vec<u8>) {
     (S as u32, S as u32, img)
 }
 
-/// 箱 1 つ（中心 c・軸 x y z・半分の大きさ e）の面を頂点（12 個ずつ）・三角形に足す。下の面は作らない
+/// 夜の窓明かり（X-99）：window_pixels を縦横 8 枚並べた大きさで、窓の 45% ほどが明るい。ほかは黒。
+/// 端の窓は点けない（窓の無い壁・屋根は絵の端の点を使うので）
+pub fn light_pixels() -> (u32, u32, Vec<u8>) {
+    const S: usize = 256;
+    let mut rng = Rng::new(11);
+    let mut img = [0u8, 0, 0, 255].repeat(S * S);
+    let cols = [[255.0, 214.0, 140.0], [255.0, 226.0, 170.0], [255.0, 196.0, 110.0], [205.0, 228.0, 255.0], [235.0, 238.0, 245.0]];
+    for gy in 0..16 {
+        for gx in 0..16 {
+            let on = rng.random() < 0.45;
+            let c = cols[rng.integers(0, cols.len() as i64) as usize];
+            let k = rng.uniform(0.55, 1.0);
+            if !on || (gx == 0 && gy == 0) {
+                continue;
+            }
+            for y in gy * 16 + 4..gy * 16 + 13 {
+                for x in gx * 16 + 3..gx * 16 + 13 {
+                    let o = (y * S + x) * 4;
+                    for q in 0..3 {
+                        img[o + q] = (c[q] * k) as u8;
+                    }
+                }
+            }
+        }
+    }
+    (S as u32, S as u32, img)
+}
+
+/// 箱 1 つ（中心 c・軸 x y z・半分の大きさ e）の面を頂点（12 個ずつ）・三角形に足す。下の面は作らない。
+/// win：窓の模様を付けるなら、その絵のずらし（整数。昼の見た目は変わらず、夜に点く窓が変わる）
 #[allow(clippy::too_many_arguments)]
-fn push_box(vs: &mut Vec<f32>, ts: &mut Vec<u32>, c: V3, x: V3, y: V3, z: V3, e: V3, col: V3, win: bool) {
+fn push_box(vs: &mut Vec<f32>, ts: &mut Vec<u32>, c: V3, x: V3, y: V3, z: V3, e: V3, col: V3, win: Option<(f64, f64)>) {
     let sun = sun();
     let faces = [(x, e[0], y, e[1], z, e[2], true), (v3::neg(x), e[0], y, e[1], z, e[2], true), (z, e[2], y, e[1], x, e[0], true),
                  (v3::neg(z), e[2], y, e[1], x, e[0], true), (y, e[1], x, e[0], z, e[2], false)];
@@ -57,7 +87,10 @@ fn push_box(vs: &mut Vec<f32>, ts: &mut Vec<u32>, c: V3, x: V3, y: V3, z: V3, e:
         let base = (vs.len() / 12) as u32;
         for q in 0..4 {
             let f = if side { 1.0 } else { 0.85 };
-            let (u, v) = if side && win { (ww * uvq[q].0, hh * uvq[q].1) } else { (0.02, 0.02) };
+            let (u, v) = match win.filter(|_| side) {
+                Some((ou, ov)) => (ou + ww * uvq[q].0, ov + hh * uvq[q].1),
+                None => (0.02, 0.02),
+            };
             vs.extend([p[q][0] as f32, p[q][1] as f32, p[q][2] as f32, n[0] as f32, n[1] as f32, n[2] as f32,
                        (k[0] * f) as f32, (k[1] * f) as f32, (k[2] * f) as f32, 1.0, u as f32, v as f32]);
         }
@@ -112,26 +145,32 @@ pub struct MegaClient {
     version: Option<u64>,
     track_mesh: Option<DynMesh>,
     tex: Option<usize>,
+    lights: Option<usize>,
+    sheds: Option<DynMesh>,
 }
 
 impl MegaClient {
     pub fn new(cx: &mut ClientCx<'_>) -> MegaClient {
         let (w, h, px) = window_pixels();
         let tex = cx.gfx.tex_rgba(w, h, &px, false);
-        MegaClient { root: None, meshes: HashMap::new(), version: None, track_mesh: None, tex }
+        let (w, h, px) = light_pixels();
+        let lights = cx.gfx.tex_rgba(w, h, &px, false);
+        MegaClient { root: None, meshes: HashMap::new(), version: None, track_mesh: None, tex, lights, sheds: None }
     }
 
-    fn build(&mut self, gfx: &mut Gfx, p: &MegaSystem) {
+    fn build(&mut self, gfx: &mut Gfx, p: &MegaSystem, pc: V3) {
         let Some(plan) = p.plan() else { return };
         let root = self.root.unwrap();
         let made: HashSet<&String> = p.made.keys().chain(p.kept.iter()).collect();
         for s in &plan.sites {
             let bs: Vec<&super::plan::Building> = plan.buildings.iter().filter(|b| b.site == s.id && !made.contains(&b.id) && !p.gone.contains(&b.id)).collect();
-            let tex = self.tex;
+            let (tex, lights) = (self.tex, self.lights);
             let m = self.meshes.entry(s.id.clone()).or_insert_with(|| {
                 let m = gfx.dyn_mesh(root);
                 gfx.set_two_sided(m.node, true);
                 gfx.set_texture(m.node, 0, tex);
+                gfx.set_texture(m.node, 1, lights);
+                let _ = gfx.view.mesh_night(m.mesh);
                 m
             });
             if bs.is_empty() {
@@ -150,20 +189,38 @@ impl MegaClient {
                     let (ex, ez) = (h.nx as f64 * q / 2.0, h.nz as f64 * q / 2.0);
                     let wall = if h.old { [0.52, 0.42, 0.32] } else { [0.80, 0.78, 0.72] };
                     let (y0, y1) = ((h.low - 1) as f64, (h.y + h.ny) as f64);
-                    push_box(&mut vs, &mut ts, at((y0 + y1) / 2.0), x, up, z, [ex, (y1 - y0) * q / 2.0, ez], wall, false);
-                    push_box(&mut vs, &mut ts, at(y1 + 0.5), x, up, z, [ex, q / 2.0, ez], [0.22, 0.23, 0.27], false);
+                    push_box(&mut vs, &mut ts, at((y0 + y1) / 2.0), x, up, z, [ex, (y1 - y0) * q / 2.0, ez], wall, None);
+                    push_box(&mut vs, &mut ts, at(y1 + 0.5), x, up, z, [ex, q / 2.0, ez], [0.22, 0.23, 0.27], None);
                 }
                 if !b.houses.is_empty() {
                     continue;
                 }
                 let c = v3::scl(up, b.g + b.h / 2.0);
-                push_box(&mut vs, &mut ts, c, x, up, z, [b.w / 2.0, b.h / 2.0, b.d / 2.0], forms::color(b.style, b.era), forms::windowed(b.style));
+                let hash = b.id.bytes().fold(7u64, |a, x| a.wrapping_mul(31).wrapping_add(x as u64));
+                let shift = ((hash % 8) as f64, (hash / 8 % 8) as f64);
+                push_box(&mut vs, &mut ts, c, x, up, z, [b.w / 2.0, b.h / 2.0, b.d / 2.0], forms::color(b.style, b.era), forms::windowed(b.style).then_some(shift));
             }
             let _ = m.set(gfx, &vs, Some(&ts));
         }
         if self.track_mesh.is_none() {
             self.build_tracks(gfx, p);
         }
+        self.build_sheds(gfx, p, pc);
+    }
+
+    /// 遠くの車両基地の車庫（X-100。ブロックで置いた区切りは除く）
+    fn build_sheds(&mut self, gfx: &mut Gfx, p: &MegaSystem, pc: V3) {
+        let (mut vs, mut ts) = (vec![], vec![]);
+        for (c, x, y, z, e, col) in p.far_sheds(pc) {
+            push_box(&mut vs, &mut ts, c, x, y, z, e, col, None);
+        }
+        let root = self.root.unwrap();
+        let m = self.sheds.get_or_insert_with(|| {
+            let m = gfx.dyn_mesh(root);
+            gfx.set_two_sided(m.node, true);
+            m
+        });
+        let _ = m.set(gfx, &vs, Some(&ts));
     }
 
     fn build_tracks(&mut self, gfx: &mut Gfx, p: &MegaSystem) {
@@ -186,6 +243,23 @@ impl MegaClient {
                     continue;
                 }
                 let k = base + 2 * i as u32;
+                ts.extend([k, k + 1, k + 3, k, k + 3, k + 2]);
+            }
+        }
+        // 車両基地の待避線（X-100）
+        for y in &plan.yards {
+            let q = y.path(&plan.lines[y.line]);
+            let t = np::units(&np::gradient3(&q.p));
+            let base = (vs.len() / 12) as u32;
+            for i in 0..q.p.len() {
+                let (u, rt) = (q.u[i], v3::unit(v3::cross(q.u[i], t[i])));
+                let c = v3::madd(q.p[i], u, -0.62);
+                for q in [v3::madd(c, rt, -2.5), v3::madd(c, rt, 2.5)] {
+                    vs.extend([q[0] as f32, q[1] as f32, q[2] as f32, u[0] as f32, u[1] as f32, u[2] as f32, 0.33, 0.31, 0.3, 1.0, 0.02, 0.02]);
+                }
+            }
+            for i in 0..q.p.len() as u32 - 1 {
+                let k = base + 2 * i;
                 ts.extend([k, k + 1, k + 3, k, k + 3, k + 2]);
             }
         }
@@ -266,7 +340,7 @@ impl ClientAddon for MegaClient {
         gfx.set_mat(self.root.unwrap(), &m);
         if self.version != Some(p.version) {
             self.version = Some(p.version);
-            self.build(gfx, &p);
+            self.build(gfx, &p, w.planets[pi].center);
         }
     }
 
@@ -276,5 +350,6 @@ impl ClientAddon for MegaClient {
         }
         self.meshes.clear();
         self.track_mesh = None;
+        self.sheds = None;
     }
 }

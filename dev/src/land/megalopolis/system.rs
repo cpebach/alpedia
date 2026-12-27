@@ -29,6 +29,7 @@ use super::pave;
 use super::plan::{self as P, Plan, Seed, Site, Town};
 use super::trains::{self, Timeline};
 use super::transit;
+use super::{depot, yard};
 
 pub const NEAR_B: f64 = 320.0;
 pub const FAR_B: f64 = 450.0;
@@ -40,7 +41,8 @@ pub const NEAR_H: f64 = 200.0;
 pub const NEAR_T: f64 = 520.0;
 pub const FAR_T: f64 = 680.0;
 pub const NEAR_C: f64 = 450.0;
-pub const FAR_C: f64 = 600.0;
+/// 線路の区間がある所（NEAR_T）から、編成の長さの半分と少しを引いた所まで。これより遠くまで残すと、先頭がレールの端を越えて外れる（X-101）
+pub const FAR_C: f64 = NEAR_T - 35.0;
 pub const TRAIN_KP: f64 = 0.3;
 pub const TRAIN_CORR: f64 = 4.0;
 pub const TRAIN_STOP_TOL: f64 = 0.5;
@@ -167,6 +169,10 @@ pub enum ObjKind {
     /// 地下街の 5×5 区画・地上への階段（plan.malls の番号）
     Hall { m: usize, k: (usize, usize) },
     Shaft { m: usize, k: usize },
+    /// 車両基地の待避線の区切り（plan.yards の番号。端の点は世界。X-100）
+    Yard { y: usize, p0: V3, p1: V3, u: V3, c: yard::Piece },
+    /// 車両基地の敷地の建物（セル (0, 0, 0) の隅（世界）・軸・セルの大きさ）
+    Depot { y: usize, at: V3, x: V3, u: V3, z: V3, kind: depot::Kind, s: f64 },
 }
 
 #[derive(Clone, Debug)]
@@ -184,8 +190,19 @@ pub struct Obj {
 pub struct RouteTracks {
     pub tr0: Track,
     pub tr1: Track,
+    /// 1 本目の編成の時刻表（どの編成のかは MegaSystem::state）
     pub tl: Timeline,
     pub len: f64,
+    /// 車両基地の待避線
+    pub yards: Vec<YardTrack>,
+}
+
+/// 車両基地の待避線：線路と、線路の始まり・終わりの、本線に沿った長さ（X-100）
+pub struct YardTrack {
+    /// plan.yards の番号
+    pub no: usize,
+    pub tr: Track,
+    pub s: (f64, f64),
 }
 
 /// 車両ごとの (向き R, 点（世界）, 速度（世界）)
@@ -207,6 +224,10 @@ pub struct MegaSystem {
     lost: HashMap<String, f64>,
     /// 編成：(路線の番号, 時刻のずれ)
     pub trains: Vec<(usize, f64)>,
+    /// 編成ごとの時刻表（昼は走り、夜は車両基地か終点の駅で休む。X-100）
+    pub tls: Vec<Timeline>,
+    /// 今 rail に足してある待避線（plan.yards の番号）
+    yard_rails: HashSet<usize>,
     pub route_tracks: Vec<RouteTracks>,
     dt_disp: f64,
     swt: f64,
@@ -341,6 +362,42 @@ impl MegaSystem {
                         near: NEAR_T, far: FAR_T, p: v3::add(pc, base), skip: false,
                     });
                 }
+            }
+        }
+        for (yi, y) in plan.yards.iter().enumerate() {
+            let ln = &plan.lines[y.line];
+            let q = y.path(ln);
+            let t = np::gradient3(&q.p);
+            // 車庫の外側の縁までの地面の低さ
+            let drop: Vec<f64> = [-2.0, 0.0, 2.0, 5.0].iter().fold(vec![0.0; q.p.len()], |a, x| {
+                let d: Vec<V3> = (0..q.p.len()).map(|i| v3::unit(v3::madd(q.p[i], v3::unit(v3::cross(q.u[i], v3::unit(t[i]))), y.side * x))).collect();
+                let g = P::ground(pl, &d).0;
+                (0..a.len()).map(|i| f64::max(a[i], v3::norm(q.p[i]) - build::RAIL_TOP - g[i])).collect()
+            });
+            let inside: Vec<usize> = (0..q.p.len() - 1).filter(|&i| y.shed(&q, i)).collect();
+            for i in 0..q.p.len() - 1 {
+                if q.w[i].max(q.w[i + 1]) < 0.4 {
+                    continue; // まだ本線のレールの上
+                }
+                let (p0, p1) = (v3::add(pc, q.p[i]), v3::add(pc, q.p[i + 1]));
+                let c = yard::Piece {
+                    n: build::segment_place(p0, p1, q.u[i], build::SINGLE_W).2, w: (q.w[i], q.w[i + 1]), side: y.side, single: ln.single,
+                    drop: drop[i].max(drop[i + 1]), shed: inside.contains(&i), end: (inside.first() == Some(&i), inside.last() == Some(&i)), sign: inside.get(inside.len() / 2) == Some(&i),
+                };
+                objs.push(Obj { id: format!("my-{}{i}", y.guide()), kind: ObjKind::Yard { y: yi, p0, p1, u: q.u[i], c }, near: NEAR_T, far: FAR_T, p: p0, skip: false });
+            }
+            // 敷地と建物（depot.rs）
+            let (o, x, u, z) = y.lot(ln);
+            let deep = |a: f64, b: f64| -> f64 {
+                let q = v3::madd(v3::madd(v3::madd(o, x, a), z, b), u, depot::TOP);
+                v3::norm(q) - P::ground1(pl, v3::unit(q)).0
+            };
+            for (k, part) in depot::parts(y.tier, &deep).into_iter().enumerate() {
+                let (r, f) = depot::axes(part.yaw);
+                let at = v3::add(pc, v3::madd(v3::madd(v3::madd(o, x, part.at[0]), u, part.at[1]), z, part.at[2]));
+                let ax = |q: [f64; 2]| v3::madd(v3::scl(x, q[0]), z, q[1]);
+                objs.push(Obj { id: format!("myb-{}{k}", y.guide()), kind: ObjKind::Depot { y: yi, at, x: ax(r), u, z: ax(f), kind: part.kind, s: part.s },
+                                near: NEAR_T, far: FAR_T, p: at, skip: false });
             }
         }
         for (k, po) in plan.ports.iter().enumerate() {
@@ -566,6 +623,13 @@ impl MegaSystem {
                 let (v, org, f) = super::under::shaft(m, &m.shafts[*k], pl.radius);
                 mk(&v, v3::add(pc, org), &build::cols(f[0], f[1], f[2]), 0.5, &format!("{}の{}番出口", m.name, k + 1))
             }
+            ObjKind::Yard { y, p0, p1, u, c } => {
+                let (org, rot, _) = build::segment_place(*p0, *p1, *u, build::SINGLE_W);
+                mk(&buildkit::anchored(&yard::piece(*c), 4), org, &rot, build::SEG_S, &format!("{}の車両基地", plan.lines[plan.yards[*y].line].name))
+            }
+            ObjKind::Depot { y, at, x, u, z, kind, s } => {
+                mk(&depot::voxels(kind), *at, &build::cols(*x, *u, *z), *s, &format!("{}の車両基地", plan.lines[plan.yards[*y].line].name))
+            }
             ObjKind::Port(k) => {
                 let po = &plan.ports[*k];
                 let n = (transit::PIER_LEN / build::PORT_S) as i64;
@@ -586,32 +650,56 @@ impl MegaSystem {
     }
 
     // ------------------------------------------------------------------ 電車（A-25）
+    /// 編成 k の時刻 t の様子（時刻表）
+    pub fn state(&self, k: usize, t: f64) -> trains::State {
+        self.tls[k].state(t + self.trains[k].1)
+    }
+
+    /// 編成が入っている待避線（本線を走っているときは None）
+    fn siding(&self, li: usize, st: &trains::State) -> Option<&YardTrack> {
+        let y = &self.route_tracks[li].yards[st.yard?];
+        let half = 0.5 * CARS as f64 * (build::CAR_LEN + build::CAR_GAP);
+        (st.s > y.s.0 - half && st.s < y.s.1 + half).then_some(y)
+    }
+
+    /// 時刻表の様子 st の編成の、s m の所の (線路, 線路の上の長さ)
+    fn rail_at(&self, li: usize, st: &trains::State, s: f64) -> (&Track, f64) {
+        let rt = &self.route_tracks[li];
+        if let Some(y) = self.siding(li, st).filter(|y| s > y.s.0 + build::AXLE_HALF && s < y.s.1 - build::AXLE_HALF) {
+            return (&y.tr, (s - y.s.0) * y.tr.length / (y.s.1 - y.s.0));
+        }
+        let tr = if st.dir > 0 { &rt.tr0 } else { &rt.tr1 };
+        (tr, s * tr.length / rt.len)
+    }
+
     /// 編成 k の車両ごとの姿勢と、編成の状態 (路線, 向き, 止まっている駅, 次の駅)
     pub fn car_poses(&self, world: &World, k: usize, t: f64) -> (Vec<Pose>, (usize, i64, Option<usize>, i64)) {
-        let (li, off) = self.trains[k];
-        let rt = &self.route_tracks[li];
+        let li = self.trains[k].0;
         let pc = pc_of(world, self.planet.unwrap());
-        let st = rt.tl.state(t + off);
-        let tr_d = if st.dir > 0 { &rt.tr0 } else { &rt.tr1 };
+        let st = self.state(k, t);
         let step = build::CAR_LEN + build::CAR_GAP;
         let mut out = vec![];
         for j in 0..CARS {
             let sc = st.s + (j as f64 - (CARS - 1) as f64 / 2.0) * step * st.dir as f64;
-            out.push(axle_pose(tr_d, pc, sc * tr_d.length / rt.len, st.v));
+            let (tr, x) = self.rail_at(li, &st, sc);
+            out.push(axle_pose(tr, pc, x, st.v));
         }
         (out, (li, st.dir, st.at, st.next))
     }
 
-    fn poses_ok(&self, world: &World, li: usize, poses: &[Pose], d: i64) -> bool {
+    fn poses_ok(&self, world: &World, li: usize, poses: &[Pose], st: &trains::State) -> bool {
         let Some(ra) = world.addon_ref::<RailAddon>("rail") else { return false };
         let rt = &self.route_tracks[li];
-        let tr = if d > 0 { &rt.tr0 } else { &rt.tr1 };
+        let tr = if st.dir > 0 { &rt.tr0 } else { &rt.tr1 };
+        let side = self.siding(li, st).map(|y| &y.tr);
+        // 待避線の分かれ目には、本線のレールに重なってレールを置いていない所がある
+        let reach = if side.is_some() { 1.3 } else { 1.0 };
         let pc = pc_of(world, self.planet.unwrap());
         poses.iter().all(|(r, x, _)| {
             let f = [r[0][2], r[1][2], r[2][2]];
             [-build::AXLE_HALF, build::AXLE_HALF].iter().all(|a| {
                 let q = v3::madd(*x, f, *a);
-                tr.nearest(pc, q).2 < 0.3 && ra.rail_near(world, q, 1.0, 1.0)
+                (tr.nearest(pc, q).2 < 0.3 || side.map_or(false, |t| t.nearest(pc, q).2 < 0.3)) && ra.rail_near(world, q, reach, 1.0)
             })
         })
     }
@@ -684,7 +772,7 @@ impl MegaSystem {
         let t = world.time;
         let pc = pc_of(world, self.planet.unwrap());
         for k in 0..self.trains.len() {
-            let (li, off) = self.trains[k];
+            let li = self.trains[k].0;
             let cid = format!("mt-{li}-{k}");
             if let Some(c) = world.constructs.get(&cid) {
                 let com = c.center_of_mass();
@@ -698,13 +786,14 @@ impl MegaSystem {
                 continue;
             }
             let rt = &self.route_tracks[li];
-            let sc = rt.tl.state(t + off).s;
+            let st = self.state(k, t);
+            let sc = st.s;
             let (_, xc, _) = rt.tr0.frame(pc, sc * rt.tr0.length / rt.len);
             if pp.is_empty() || pp.iter().map(|p| v3::dist(xc, *p)).fold(f64::INFINITY, f64::min) > NEAR_C {
                 continue;
             }
             let (poses, (_, d, _, _)) = self.car_poses(world, k, t);
-            if !self.poses_ok(world, li, &poses, d) || !self.switches_set(world, li) {
+            if !self.poses_ok(world, li, &poses, &st) || !self.switches_set(world, li) {
                 continue;
             }
             let ps: Vec<Pose> = if d > 0 { poses } else { poses.into_iter().rev().collect() };
@@ -720,36 +809,80 @@ impl MegaSystem {
         let pc = pc_of(world, self.planet.unwrap());
         let list: Vec<(String, usize)> = self.cars.iter().map(|(k, v)| (k.clone(), *v)).collect();
         let mut cmds: Vec<(String, V3, f64, String)> = vec![];
+        let mut open: HashSet<usize> = HashSet::new();
         for (cid, k) in list {
             let Some(c) = world.constructs.get(&cid) else {
                 self.drop_train(world, &cid);
                 continue;
             };
-            let (li, off) = self.trains[k];
+            let li = self.trains[k].0;
             let rt = &self.route_tracks[li];
-            let st = rt.tl.state(t + off);
-            let tr = if st.dir > 0 { &rt.tr0 } else { &rt.tr1 };
+            let st = self.state(k, t);
+            let main = if st.dir > 0 { &rt.tr0 } else { &rt.tr1 };
             let xm = c.center_of_mass();
-            let (sa, h, side) = tr.nearest(pc, xm);
-            let e = st.s - sa * rt.len / tr.length;
+            let yd = self.siding(li, &st);
+            // 今いる所：待避線の範囲の中なら待避線に沿って、外なら本線に沿って測る
+            let (mut tr, (mut sa, mut h, mut side)) = (main, main.nearest(pc, xm));
+            let mut here = sa * rt.len / tr.length;
+            if let Some(y) = yd.filter(|y| here > y.s.0 && here < y.s.1) {
+                tr = &y.tr;
+                (sa, h, side) = tr.nearest(pc, xm);
+                here = y.s.0 + sa * (y.s.1 - y.s.0) / tr.length;
+            }
+            let e = st.s - here;
             let mut v_cmd = st.v + (TRAIN_KP * e).clamp(-TRAIN_CORR, TRAIN_CORR);
-            if st.at.is_some() && e.abs() < TRAIN_STOP_TOL {
+            if st.v == 0.0 && e.abs() < TRAIN_STOP_TOL {
                 v_cmd = 0.0;
             }
             let (_, _, tv) = tr.frame(pc, sa.clamp(0.0, tr.length));
             // 線路の区間・分岐器の構築物の ID に入っている路線の ID
-            let own = self.plan.as_ref().map_or(String::new(), |p| format!("-{}-", p.lines[li].id));
+            let Some(plan) = self.plan.as_ref() else { continue };
+            let own = match yd {
+                Some(y) => {
+                    open.insert(y.no);
+                    plan.yards[y.no].guide()
+                }
+                None => format!("-{}-", plan.lines[li].id),
+            };
             cmds.push((cid.clone(), tv, v_cmd.clamp(-VMAX, VMAX), own));
             let far = e.abs() > TRAIN_LOST_M || side > 3.0 || h > 5.0 || h < -1.0;
             let l = if far { self.lost.get(&cid).copied().unwrap_or(0.0) + dt } else { 0.0 };
             self.lost.insert(cid, l);
         }
+        self.open_yards(world, open);
         if let Some(mut ra) = world.addon::<RailAddon>("rail") {
             for (cid, tv, v, own) in cmds {
                 ra.set_guide(&cid, &own);
                 ra.cruise(&cid, tv, v, t);
             }
         }
+    }
+
+    /// 電車が使っている待避線だけ、左右 2 本のレールの線路を rail に足す。
+    /// 分かれ目は本線のレールと重なるのでブロックを置かない所があり、そこも車輪がこの線路に乗って通る
+    fn open_yards(&mut self, world: &World, want: HashSet<usize>) {
+        if want == self.yard_rails {
+            return;
+        }
+        let (Some(plan), Some(mut ra)) = (self.plan.as_ref(), world.addon::<RailAddon>("rail")) else { return };
+        for rt in &self.route_tracks {
+            for y in &rt.yards {
+                let on = want.contains(&y.no);
+                if on == self.yard_rails.contains(&y.no) {
+                    continue;
+                }
+                for (n, x) in [(0, -0.75), (1, 0.75)] {
+                    let key = format!("mega:{}:{n}", plan.yards[y.no].guide());
+                    if on {
+                        let _ = ra.add_track(&key, y.tr.planet, P::offset_track(&y.tr.p, &y.tr.u, x), Some(y.tr.u.clone()), "");
+                    } else {
+                        ra.remove_track(&key);
+                    }
+                }
+            }
+        }
+        drop(ra);
+        self.yard_rails = want;
     }
 
     // ------------------------------------------------------------------ 終点の分岐器（A-57）
@@ -762,11 +895,11 @@ impl MegaSystem {
         let (arrive, depart) = if end == 0 { (1, 0) } else { (0, 1) };
         let away = if end == 0 { 1 } else { -1 };
         let mut best: Option<(f64, trains::State)> = None;
-        for &(l, off) in &self.trains {
-            if l != li {
+        for k in 0..self.trains.len() {
+            if self.trains[k].0 != li {
                 continue;
             }
-            let st = rt.tl.state(t + off);
+            let st = self.state(k, t);
             let d = (st.s - s_end).abs();
             if best.as_ref().map_or(true, |b| d < b.0) {
                 best = Some((d, st));
@@ -790,10 +923,9 @@ impl MegaSystem {
 
     /// 踏切を閉めるか：少し前から少し後までに、電車が踏切にかかる
     pub fn gate_closed(&self, c: &region::cross::Crossing, t: f64) -> bool {
-        let Some(rt) = self.route_tracks.get(c.line) else { return false };
         let half = 0.5 * CARS as f64 * (build::CAR_LEN + build::CAR_GAP) + c.fill;
-        self.trains.iter().filter(|x| x.0 == c.line).any(|&(_, off)| {
-            let s: Vec<f64> = [-GATE_AFTER, 0.0, 0.5 * GATE_BEFORE, GATE_BEFORE].iter().map(|dt| rt.tl.state(t + off + dt).s).collect();
+        (0..self.trains.len()).filter(|&k| self.trains[k].0 == c.line).any(|k| {
+            let s: Vec<f64> = [-GATE_AFTER, 0.0, 0.5 * GATE_BEFORE, GATE_BEFORE].iter().map(|dt| self.state(k, t + dt).s).collect();
             let (a, b) = (s.iter().cloned().fold(f64::MAX, f64::min), s.iter().cloned().fold(f64::MIN, f64::max));
             c.s > a - half && c.s < b + half
         })
@@ -902,6 +1034,9 @@ impl MegaSystem {
     pub fn car_text(&self, world: &World, k: usize, t: f64) -> String {
         let (_, (li, d, at, nxt)) = self.car_poses(world, k, t);
         let st = &self.plan.as_ref().unwrap().lines[li].stations;
+        if let Some(w) = self.tls[k].wakes_in(t + self.trains[k].1) {
+            return format!("車両基地で休んでいます\n発車まで {}分{:02}秒\n{}行き", (w / 60.0) as i64, (w % 60.0) as i64, self.dest(li, d));
+        }
         let here = at.unwrap_or(nxt.max(0) as usize);
         let head = match at {
             Some(a) => st[a].name.clone(),
@@ -923,13 +1058,12 @@ impl MegaSystem {
 
     /// 駅のホーム（向き d の線路）の発車案内
     pub fn station_text(&self, li: usize, si: usize, d: i64, t: f64) -> String {
-        let tl = &self.route_tracks[li].tl;
         let mut arr: Vec<(f64, i64)> = vec![];
-        for &(lk, off) in &self.trains {
+        for (k, &(lk, off)) in self.trains.iter().enumerate() {
             if lk != li {
                 continue;
             }
-            arr.extend(tl.next_arrivals(si, d, t + off));
+            arr.extend(self.tls[k].next_arrivals(si, d, t + off));
         }
         arr.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let st = &self.plan.as_ref().unwrap().lines[li].stations;
@@ -944,6 +1078,49 @@ impl MegaSystem {
             lines.push(format!("乗り換え：{}", tf.join("・")));
         }
         lines.join("\n")
+    }
+
+    /// まだブロックで置いていない車庫の箱（pc：惑星の中心。惑星ローカルの 中心・軸 x y z・半分の大きさ・色）：壁と屋根
+    pub fn far_sheds(&self, pc: V3) -> Vec<(V3, V3, V3, V3, V3, V3)> {
+        let mut out = vec![];
+        for o in &self.objs {
+            if let ObjKind::Depot { at, x, u, z, kind, .. } = &o.kind {
+                let Some((c, e, col)) = depot::boxes(kind) else { continue };
+                if self.made.contains_key(&o.id) || self.gone.contains(&o.id) || self.kept.contains(&o.id) {
+                    continue;
+                }
+                let c = v3::madd(v3::madd(v3::madd(v3::sub(*at, pc), *x, c[0]), *u, c[1]), *z, c[2]);
+                out.push((c, *x, *u, *z, e, col));
+                continue;
+            }
+            let ObjKind::Yard { p0, p1, u, c, .. } = &o.kind else { continue };
+            if !c.shed || self.made.contains_key(&o.id) || self.gone.contains(&o.id) || self.kept.contains(&o.id) {
+                continue;
+            }
+            let z = v3::unit(v3::sub(*p1, *p0));
+            let x = v3::unit(v3::cross(*u, z));
+            let mid = v3::sub(v3::scl(v3::add(*p0, *p1), 0.5), pc);
+            let half = 0.5 * v3::dist(*p0, *p1);
+            let at = |side: f64, up: f64| v3::madd(v3::madd(mid, x, side * c.side), *u, up - build::RAIL_TOP);
+            let s = build::SEG_S;
+            out.push((at(4.75, 3.5), x, *u, z, [s / 2.0, 3.5, half], [0.80, 0.78, 0.70]));
+            out.push((at(1.25, 7.25), x, *u, z, [3.75, s / 2.0, half], [0.24, 0.25, 0.28]));
+        }
+        out
+    }
+
+    /// 車両基地の案内：休んでいる電車の数と、次に出る時間
+    pub fn yard_text(&self, y: usize, t: f64) -> String {
+        let plan = self.plan.as_ref().unwrap();
+        let li = plan.yards[y].line;
+        let no = self.route_tracks[li].yards.iter().position(|x| x.no == y);
+        let w: Vec<f64> = (0..self.trains.len()).filter(|&k| self.trains[k].0 == li && self.state(k, t).yard == no)
+            .filter_map(|k| self.tls[k].wakes_in(t + self.trains[k].1)).collect();
+        let head = format!("{}　車両基地", plan.lines[li].name);
+        match w.iter().cloned().reduce(f64::min) {
+            Some(x) => format!("{head}\n休んでいる電車 {} 本\n発車まで {}分{:02}秒", w.len(), (x / 60.0) as i64, (x % 60.0) as i64),
+            None => format!("{head}\n夜のあいだ、電車がここで休みます"),
+        }
     }
 
     /// 航路 k の端 end に次の船が (着く・出る) までの秒。いちばん早い船
@@ -1058,6 +1235,18 @@ impl MegaSystem {
             let text = self.port_text(k, t);
             let Some(c) = world.constructs.get_mut(&cid) else { continue };
             for d in c.devs.iter_mut().flatten().filter(|d| d.def == "computer") {
+                if let Ok(Some(p)) = display_payload(d.dir, Some(&text), Face::Default, Some(3.2), col.clone(), bg.clone()) {
+                    d.state.insert("display".into(), p);
+                }
+            }
+        }
+        let ids: Vec<String> = self.made.keys().filter(|c| c.starts_with("my-")).cloned().collect();
+        for cid in ids {
+            let Some(&oi) = self.by_id.get(&cid) else { continue };
+            let ObjKind::Yard { y, c: yard::Piece { sign: true, .. }, .. } = self.objs[oi].kind else { continue };
+            let text = self.yard_text(y, t);
+            let Some(c) = world.constructs.get_mut(&cid) else { continue };
+            for d in c.devs.iter_mut().flatten().filter(|d| d.name == yard::SIGN) {
                 if let Ok(Some(p)) = display_payload(d.dir, Some(&text), Face::Default, Some(3.2), col.clone(), bg.clone()) {
                     d.state.insert("display".into(), p);
                 }
@@ -1340,15 +1529,33 @@ impl Addon for MegaSystem {
             let mk = |ti: usize| Track::new(&format!("mega:{}:{ti}", ln.id), pi, ln.tracks[ti].clone(), Some(ln.u.clone()), &ln.name);
             let (Ok(tr0), Ok(tr1)) = (mk(0), mk(1)) else { continue };
             let lc: f64 = ln.p.windows(2).map(|w| v3::dist(w[0], w[1])).sum();
-            let stops: Vec<f64> = ln.stations.iter().map(|s| s.s).collect();
-            let same: Vec<usize> = ln.stations.iter().enumerate().filter(|(_, s)| s.reverse).map(|(k, _)| k).collect();
-            let tl = Timeline::new(stops, &same, &trains::limits(&ln.u, &ln.p, world.planets[pi].radius, super::tier::of(ln.tier).vmax));
-            // 単線は 1 編成（すれ違えないので）
-            let n = if ln.single { 1 } else { trains::trains_for(lc) };
-            for k in 0..n {
-                self.trains.push((li, tl.period * k as f64 / n as f64 + 37.0 * li as f64));
+            let (mut tl, lim) = yard::timeline(ln, world.planets[pi].radius);
+            // 車両基地の待避線（X-100）
+            let sl = np::cumlen(&ln.p);
+            let yards: Vec<YardTrack> = plan.yards.iter().enumerate().filter(|y| y.1.line == li).filter_map(|(no, y)| {
+                let q = y.path(ln);
+                Some(YardTrack { no, tr: Track::new(&format!("mega:yard:{}", y.id), pi, q.p, Some(q.u), &ln.name).ok()?, s: (sl[y.a], sl[y.b]) })
+            }).collect();
+            let day = |s: f64| world.day_of(pi, v3::unit(transit::frame_at(&ln.p, &ln.u, &sl, s).0));
+            let n = yard::trains_of(ln);
+            // 太陽のあるワールドでは昼だけ走る。無ければ休みなく走る
+            let daily = |k: usize| -> Option<(Timeline, f64)> {
+                let berths: Option<Vec<trains::Berth>> = yards.iter().map(|x| {
+                    let y = &plan.yards[x.no];
+                    day(y.mid).map(|d| trains::Berth { s: y.mid, span: (y.s0, y.s1), both: ln.single, day: (d.0, d.1) })
+                }).collect();
+                let (a, b) = (day(tl.stops[0])?, day(*tl.stops.last()?)?);
+                tl.daily(&lim, &berths?, [(a.0, a.1), (b.0, b.1)], a.2, k, n)
+            };
+            let own: Vec<(Timeline, f64)> = (0..n).map(|k| {
+                daily(k).map_or_else(|| (tl.clone(), tl.period * k as f64 / n as f64 + 37.0 * li as f64), |x| (x.0, -x.1))
+            }).collect();
+            tl = own[0].0.clone();
+            for (x, off) in own {
+                self.trains.push((li, off));
+                self.tls.push(x);
             }
-            self.route_tracks.push(RouteTracks { tr0, tr1, tl, len: lc });
+            self.route_tracks.push(RouteTracks { tr0, tr1, tl, len: lc, yards });
         }
         for (li, ln) in plan.lines.iter().enumerate() {
             for st in &ln.stations {
@@ -1362,7 +1569,7 @@ impl Addon for MegaSystem {
         // 保存されていた建物・線路（手を加えていない物）：これからも出し入れする
         let ids: Vec<String> = world.constructs.keys().cloned().collect();
         for cid in ids {
-            if ["mb-", "ms-", "mst-", "mus-", "mp-", "mrb-", "mrx-", "mrg-", "mum-"].iter().any(|p| cid.starts_with(p)) && !self.kept.contains(&cid) {
+            if ["mb-", "ms-", "mst-", "mus-", "my-", "myb-", "mp-", "mrb-", "mrx-", "mrg-", "mum-"].iter().any(|p| cid.starts_with(p)) && !self.kept.contains(&cid) {
                 if !self.by_id.contains_key(&cid) || cid.starts_with("mst-") || cid.starts_with("msw-") {
                     world.constructs.shift_remove(&cid);
                     continue;

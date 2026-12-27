@@ -98,7 +98,7 @@ mods/<MOD名>/
 `type` は次のいずれか。`params` は type ごとに異なります（`sauce/base/devices/base.json` 参照）。
 
 thruster（推進機：thrust・fuel_rate・ignite_energy＝点火の電気 J・power_output＝燃えている間の発電 W）, tank,
-pipe, valve（max_flow＝最大流量 kg/秒）, battery, generator（太陽光パネルなど燃料を使わない発電。output W）, crank（手回し発電機）, computer,
+pipe, valve（max_flow＝最大流量 kg/秒）, battery, generator（太陽光パネルなど燃料を使わない発電。output W。solar が true なら日の当たる分だけ発電）, crank（手回し発電機）, computer,
 actuator（配管と同じく燃料・物資を通す。結合している出力面の先へも通り、分離すると止まる）, processor（精錬機・加工機。
 recipes で入出力、capacity で中にためられる量。pipe_port で配管につながる）, seat, air_vent
 

@@ -13,6 +13,8 @@ pub mod network;
 pub mod build;
 pub mod pave;
 pub mod trains;
+pub mod yard;
+pub mod depot;
 pub mod district;
 pub mod forms;
 pub mod under;

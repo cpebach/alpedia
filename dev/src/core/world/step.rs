@@ -76,7 +76,13 @@ impl World {
                 cdt = c.slow_dt;
                 c.slow_dt = 0.0;
             }
-            crate::core::devices::dev_update(c, cdt, air);
+            // 太陽光パネルの日の当たり方（発電する機器のある物だけ調べる）
+            let sun = match self.constructs.get(cid) {
+                Some(c) if !crate::core::devices::dev_ids(c, "generator").is_empty() => self.sunshine(c.pos[0]),
+                _ => 1.0,
+            };
+            let Some(c) = self.constructs.get_mut(cid) else { continue };
+            crate::core::devices::dev_update(c, cdt, air, sun);
             self.fire_decouplers(cid); // 切り離し（多段式）
             if let Some(c) = self.constructs.get_mut(cid) {
                 let notes = std::mem::take(&mut c.notes);

@@ -53,9 +53,9 @@ pub const ART_CONTACTS: usize = 24;
 pub const MOTOR_STEP_X: f64 = 10.0;
 pub const MOTOR_HOLD_DEG: f64 = 20.0;
 /// 物理で何もしない機器（これしか無い構築物は機器の処理を飛ばせる）
-pub const PASSIVE_DEVICES: [&str; 11] = ["anchor", "pipe", "tank", "valve", "battery", "seat", "generator", "antenna", "computer", "rail", "door"];
+pub const PASSIVE_DEVICES: [&str; 10] = ["anchor", "pipe", "tank", "valve", "battery", "seat", "antenna", "computer", "rail", "door"];
 /// ゆっくり（0.25 秒ごと）でよい機器
-pub const SLOW_DEVICES: [&str; 1] = ["light"];
+pub const SLOW_DEVICES: [&str; 2] = ["light", "generator"];
 
 /// 面 d の 4 頂点（角の番号）
 pub fn face_quad(d: usize) -> [usize; 4] {

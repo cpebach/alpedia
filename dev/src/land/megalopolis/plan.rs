@@ -169,6 +169,8 @@ pub struct Plan {
     pub highways: Vec<(usize, String, usize, usize)>,
     /// 駅の地下街
     pub malls: Vec<super::under::Mall>,
+    /// 車両基地（X-100）
+    pub yards: Vec<super::yard::Yard>,
 }
 
 /// 種（"|" でつないだ文字列の sha256 の先頭 8 バイト）からの乱数（plan.rng と同じ）
@@ -1223,7 +1225,11 @@ pub fn generate(pl: &Planet, seed: &Seed, avoid: &[(V3, f64)], towns: &[Town]) -
         relink(s, &buildings);
     }
     let malls = super::under::generate(pl, &sites, &lines, &buildings, &roads, seed);
-    Plan { sites, buildings, lines, ports: port_list, ferries: ferry_list, access, roads, highways, malls }
+    let mut plan = Plan { sites, buildings, lines, ports: port_list, ferries: ferry_list, access, roads, highways, malls, yards: vec![] };
+    let t0 = std::time::Instant::now();
+    plan.yards = super::yard::choose(pl, &plan, towns);
+    log::info!(target: "megalopolis", "車両基地 {} か所：{:.1} 秒", plan.yards.len(), t0.elapsed().as_secs_f64());
+    plan
 }
 
 /// 荷役場・岸壁が、高速道路や名所に掛かって無くなった工場は、国道から物を運ぶ

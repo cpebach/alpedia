@@ -135,7 +135,7 @@ pub fn item_details(reg: &Registry, it: &Item) -> Vec<String> {
             let p = d.get("params").unwrap_or(&empty);
             if ty == "generator" {
                 let fr = p.f("fuel_rate", 0.0);
-                let tail = if fr > 0.0 { format!("（{} {} kg/秒）", reg.res_name(p.s("fuel", "fuel")), fmt_g(fr)) } else { "（燃料いらず）".into() };
+                let tail = if fr > 0.0 { format!("（{} {} kg/秒）", reg.res_name(p.s("fuel", "fuel")), fmt_g(fr)) } else if p.b("solar", false) { "（燃料いらず。日の当たる間だけ）".into() } else { "（燃料いらず）".into() };
                 lines.push(format!("発電 {:.1} kW{}", p.f("output", 0.0) / 1000.0, tail));
             }
             if ty == "processor" {

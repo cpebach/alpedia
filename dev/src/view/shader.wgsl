@@ -17,7 +17,7 @@ struct Model {
     model: mat4x4<f32>,
     tint: vec4<f32>,      // 色を掛ける（ノードの色）
     flags: vec4<f32>,     // x：2枚目のテクスチャを使う、y：テクスチャを使う、z：不透明さがこれ未満は描かない、w：この距離より遠いと不透明に（ガラス）
-    extra: vec4<f32>,     // x：立体映像（ホログラム）の描き方（-1 で地形：頂点の不透明さが高さ m、-2 で水面：不透明さが水の深さ m、-3 で水中から見た水面）、y：時刻、z：風で揺らす強さ（m。草木）、w：絵を流す速さ（滝）
+    extra: vec4<f32>,     // x：立体映像（ホログラム）の描き方（-1 で地形：頂点の不透明さが高さ m、-2 で水面：不透明さが水の深さ m、-3 で水中から見た水面、0.25 で 2 枚目のテクスチャが夜の窓明かり）、y：時刻、z：風で揺らす強さ（m。草木）、w：絵を流す速さ（滝）
 };
 @group(1) @binding(0) var<uniform> mdl: Model;
 
@@ -39,6 +39,7 @@ struct VOut {
     @location(1) uv: vec2<f32>,
     @location(2) raw: vec4<f32>,      // 頂点の色そのまま（立体映像：縁の光り方・高さ・明るさの倍率・濃さ）
     @location(3) wpos: vec3<f32>,     // 描く座標の位置（空気遠近）
+    @location(4) dark: f32,           // 夜の度合い（窓明かり。0：昼、1：夜）
 };
 
 // 点 p から見た、太陽の向き s と天体のふちの間の角度（負なら隠れている）。core/world/sun.rs の sun_gap と同じ
@@ -79,6 +80,11 @@ fn relight(p: vec3<f32>, nrm: vec3<f32>) -> vec3<f32> {
     return mix(vec3<f32>(1.0), lit / old, min(l, 1.0));
 }
 
+// 2 枚目のテクスチャが夜の窓明かりか（X-99。4 m の壁の絵 8 枚分で 1 枚）
+fn night_lights() -> bool {
+    return mdl.extra.x > 0.1 && mdl.extra.x < 0.5;
+}
+
 @vertex
 fn vs_main(v: VIn) -> VOut {
     var o: VOut;
@@ -97,6 +103,11 @@ fn vs_main(v: VIn) -> VOut {
     // 絵を流す（w：1 秒に何枚分。滝の水が下へ）
     o.uv = v.uv + vec2<f32>(0.0, fract(cam.eye.w * mdl.extra.w));
     o.raw = vec4<f32>(v.col, v.alpha);
+    // 窓明かり（X-99）：日が沈むころから点く
+    o.dark = 0.0;
+    if (night_lights() && cam.sun.w > 0.0) {
+        o.dark = 1.0 - smoothstep(-0.1, 0.06, sun_gap(wp, normalize(cam.sun.xyz - wp)));
+    }
     return o;
 }
 
@@ -246,7 +257,13 @@ fn fs_main(i: VOut) -> @location(0) vec4<f32> {
     }
     var c = i.col * t0;
     if (mdl.flags.x > 0.5) {
-        c = c * textureSample(tex1, samp, i.uv);
+        if (night_lights()) {
+            // 遠いと窓が 1 画素より小さくなり、暗い壁と混ざって沈むので、明るさを足す
+            let k = 1.0 + 2.2 * smoothstep(250.0, 1800.0, length(i.wpos - cam.eye.xyz));
+            c = vec4<f32>(max(c.rgb, min(textureSample(tex1, samp, i.uv / 8.0).rgb * k, vec3<f32>(1.0, 0.93, 0.8)) * i.dark), c.a);
+        } else {
+            c = c * textureSample(tex1, samp, i.uv);
+        }
     }
     if (mdl.extra.x > 0.5) {
         // 立体映像：単色・走査線・ちらつき・縁が光る（光の色はノードの色）

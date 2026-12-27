@@ -466,6 +466,8 @@ pub struct Dev {
     pub power_use: f64,
     pub capacity: f64,
     pub output: f64,
+    /// 太陽光で発電する（夜・日陰では発電しない）
+    pub solar: bool,
     pub fuel: String,
     pub fuel_rate: f64,
     pub thrust: f64,
@@ -865,9 +867,10 @@ pub struct TickResult {
     pub notes: Vec<String>,
 }
 
-/// 機器の 1 ティックの本体。st：plan.devs と同じ順の状態。cav_air：空洞ごとの空気（書き換える）。air：その場の空気の密度（地表 1）
+/// 機器の 1 ティックの本体。st：plan.devs と同じ順の状態。cav_air：空洞ごとの空気（書き換える）。air：その場の空気の密度（地表 1）。
+/// sun：その場の日の当たり方（0〜1。太陽光パネルの発電）
 #[allow(clippy::too_many_arguments)]
-pub fn plan_update(p: &Plan, st: &mut [Dict], dt: f64, pos: &[V3], mass: &[f64], force: &mut [V3], cav_air: &mut [f64], air: f64) -> TickResult {
+pub fn plan_update(p: &Plan, st: &mut [Dict], dt: f64, pos: &[V3], mass: &[f64], force: &mut [V3], cav_air: &mut [f64], air: f64, sun: f64) -> TickResult {
     let mut notes: Vec<String> = Vec::new();
     let mut note = |s: String| {
         if !notes.contains(&s) {
@@ -886,10 +889,12 @@ pub fn plan_update(p: &Plan, st: &mut [Dict], dt: f64, pos: &[V3], mass: &[f64],
     let capacity: f64 = bats.iter().map(|&k| p.devs[k].capacity).sum::<f64>() + 0.0;
     let mut production = 0.0;
     for k in of(T::Generator) {
-        let on = gb(&st[k], "enabled", true);
+        // 太陽光パネルは、日の当たる分だけ発電する（夜は 0。X-98）
+        let light = if p.devs[k].solar { sun } else { 1.0 };
+        let on = gb(&st[k], "enabled", true) && light > 0.0;
         sb(&mut st[k], "active", on);
         if on {
-            production += p.devs[k].output;
+            production += p.devs[k].output * light;
         }
     }
     // ---- 推進機 ----
@@ -1207,6 +1212,7 @@ fn build_plan(c: &Construct, net: &Networks, types: &[(String, Vec<usize>)]) -> 
             power_use: dd.f("power_use", 0.0),
             capacity: pg("capacity", if is_proc { 400.0 } else { 0.0 }),
             output: pg("output", 0.0),
+            solar: p.b("solar", false),
             fuel: p.get("fuel").map(crate::core::devstate::py_str).unwrap_or_else(|| "fuel".into()),
             fuel_rate: pg("fuel_rate", 0.0),
             thrust: pg("thrust", 0.0),
@@ -1254,8 +1260,8 @@ fn build_plan(c: &Construct, net: &Networks, types: &[(String, Vec<usize>)]) -> 
 }
 
 /// 機器の 1 ティック（電力・推進機・配管・精錬機・通気口、そのあとアクチュエーター）。
-/// ambient_kpa：その場の空気の密度（地表を 1。ジェット用。A-01）
-pub fn dev_update(c: &mut Construct, dt: f64, ambient_kpa: f64) {
+/// ambient_kpa：その場の空気の密度（地表を 1。ジェット用。A-01）。sun：その場の日の当たり方（0〜1。World::sunshine）
+pub fn dev_update(c: &mut Construct, dt: f64, ambient_kpa: f64, sun: f64) {
     ensure_net(c);
     for f in c.force.iter_mut() {
         *f = [0.0; 3];
@@ -1290,7 +1296,7 @@ pub fn dev_update(c: &mut Construct, dt: f64, ambient_kpa: f64) {
     if c.force.len() < c.pos.len() {
         c.force.resize(c.pos.len(), [0.0; 3]);
     }
-    let res = plan_update(&plan, &mut states, dt, &c.pos, &c.mass, &mut c.force, &mut cav, ambient_kpa);
+    let res = plan_update(&plan, &mut states, dt, &c.pos, &c.mass, &mut c.force, &mut cav, ambient_kpa, sun);
     for (&i, st) in plan.order.iter().zip(states) {
         c.devs[i].as_mut().unwrap().state = st;
     }

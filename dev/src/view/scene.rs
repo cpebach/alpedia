@@ -270,6 +270,13 @@ impl View {
         Ok(())
     }
 
+    /// 2 枚目のテクスチャを、掛け合わせずに夜だけ光る窓明かりにする（X-99。座標は 1/8 にして引く）
+    pub fn mesh_night(&mut self, m: usize) -> ViewResult<()> {
+        self.check_mesh(m)?;
+        self.meshes[m].extra[0] = 0.25;
+        Ok(())
+    }
+
     /// 絵を流す速さ（1 秒に絵の何枚分、下へ。滝の水）
     pub fn mesh_flow(&mut self, m: usize, speed: f32) -> ViewResult<()> {
         self.check_mesh(m)?;

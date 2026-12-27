@@ -12,7 +12,7 @@
   {"id": "battery", "name": "バッテリー", "type": "battery", "material": "steel", "color": [0.2, 0.6, 0.3],
    "params": {"capacity": 2.0e7, "charge": 1.0e7}, "cost": {"iron": 4, "copper": 6, "parts": 2}},
   {"id": "solar_panel", "name": "太陽光パネル", "type": "generator", "mark": "solar", "material": "glass",
-   "color": [0.16, 0.22, 0.48], "params": {"output": 1500, "fuel_rate": 0}, "cost": {"aluminum": 4, "silica": 6, "glass": 2, "copper": 2}},
+   "color": [0.16, 0.22, 0.48], "params": {"output": 1500, "fuel_rate": 0, "solar": true}, "cost": {"aluminum": 4, "silica": 6, "glass": 2, "copper": 2}},
   {"id": "crank", "name": "手回し発電機", "type": "crank", "material": "wood", "color": [0.7, 0.55, 0.3],
    "power": "manual", "params": {"energy_per_use": 5000}, "cost": {"wood": 2, "iron": 3, "copper": 1}},
   {"id": "computer", "name": "コンピューター", "type": "computer", "material": "steel", "color": [0.2, 0.25, 0.35],

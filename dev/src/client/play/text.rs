@@ -118,6 +118,9 @@ pub fn device_status_text(c: &Construct, i: usize, d: &Device, dd: &Val) -> Stri
         "custom" if matches!(dd.s("behavior", ""), "bed" | "elevator") => {}
         "generator" | "antenna" | "air_vent" | "custom" => {
             out = if st.b("enabled", true) { "ON".into() } else { "OFF".into() };
+            if t == "generator" && st.b("enabled", true) && !st.b("active", true) {
+                out += "　日が当たっていないので発電していません";
+            }
             if t == "air_vent" {
                 let txt = match st.s("mode", "") {
                     "fill" => "与圧".to_string(),

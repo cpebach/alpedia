@@ -322,6 +322,15 @@ fn streaming_and_trains() {
     };
     let up = [rm[0][1], rm[1][1], rm[2][1]];
     let wait = v3::add(x, v3::scl(up, 30.0));
+    // 夜は車両基地で休んでいる（X-100）ので、電車がここを走る昼の時刻の少し前へ
+    let t = {
+        let m = mega(&w);
+        let k = m.trains.iter().position(|t| t.0 == 0).unwrap();
+        println!("始め：{:?}", m.state(k, w.time));
+        (0..).map(|j| w.time + 40.0 + j as f64).take_while(|t| *t < w.time + 2.0 * m.tls[k].period)
+            .find(|t| { let s = m.state(k, *t); s.yard.is_none() && s.v.abs() > 4.0 && (s.s - 200.0).abs() < 100.0 }).expect("電車が通る時刻")
+    };
+    w.time = t - 30.0;
     // 時刻表で電車が近くに来るまで待つ（長くても 2 分）
     let mut waited = 0.0;
     while waited < 120.0 && !w.constructs.keys().any(|k| k.starts_with("mt-")) {
@@ -655,10 +664,14 @@ fn terminal_switch_turns_trains() {
         for (k, c) in w.constructs.iter().filter(|(k, _)| k.starts_with(&format!("mt-{li}-"))) {
             *seen.entry(k.clone()).or_default() += 1;
             let rt = &m.route_tracks[li];
-            let side = rt.tr0.nearest(pc, c.center_of_mass()).2.min(rt.tr1.nearest(pc, c.center_of_mass()).2);
+            // 本線か、車両基地の待避線（X-100）の上
+            let x = c.center_of_mass();
+            let side = [&rt.tr0, &rt.tr1].into_iter().chain(rt.yards.iter().map(|y| &y.tr)).map(|t| t.nearest(pc, x).2).fold(f64::MAX, f64::min);
             if side > 3.0 {
                 far += 1;
-                println!("線路から離れた {k}：着いてから {:.0} 秒 {side:.2} m", w.time - t_dw);
+                let tn: usize = k.rsplit('-').next().unwrap().parse().unwrap();
+                let at = m.car_poses(&w, tn, w.time).0[1].1;
+                println!("線路から離れた {k}：着いてから {:.0} 秒 {side:.2} m・目から {:.0} m・時刻表の所から {:.0} m・{:?}", w.time - t_dw, v3::dist(x, eye), v3::dist(x, at), m.state(tn, w.time));
             }
         }
         if !w.constructs.keys().any(|k| k.starts_with(&format!("mt-{li}-"))) {
@@ -696,7 +709,7 @@ fn terminal_switch_turns_trains() {
         println!("着く {before} 秒前から：車輪の横のずれ {worst:.2} m（{n}）");
         assert!(n > 0 && worst < 1.25, "着く {before} 秒前に現れた電車の車輪が線路から外れない（{worst:.2} m、{n}）");
     }
-    assert!(far <= 2, "電車は線路から外れない（{far}）");
+    assert!(far == 0, "電車は線路から外れない（{far}）");
 }
 
 const DWELL_T: f64 = alpedia::land::megalopolis::system::DWELL;
@@ -719,7 +732,9 @@ fn long_trains_stay_on_the_rails() {
             let m = mega(&w);
             let off = m.trains.iter().find(|t| t.0 == li).unwrap().1;
             let tl = &m.route_tracks[li].tl;
-            let t = (0..).map(|k| w.time + 5.0 + k as f64 * 5.0).find(|t| (0..40).all(|k| tl.state(t + off + k as f64).v.abs() > 4.0) || *t > w.time + 4000.0).unwrap();
+            let t = (0..).map(|k| w.time + 5.0 + k as f64 * 5.0).take_while(|t| *t < w.time + 2.0 * tl.period)
+                // 本線の上（車両基地への出入りは tests/depots.rs で見る）
+                .find(|t| (0..40).all(|k| { let st = tl.state(t + off + k as f64); st.v.abs() > 4.0 && st.yard.is_none() })).expect("走っている時刻");
             (m.plan().unwrap().lines[li].name.clone(), m.route_tracks[li].len, t)
         };
         w.time = t0;

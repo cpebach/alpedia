@@ -245,7 +245,7 @@ fn recipes_can_be_chosen() {
         w.player_mut().inventory.insert(k.into(), v);
     }
     let inv = |w: &World, k: &str| w.player().inventory.get(k).copied().unwrap_or(0.0);
-    let run = |w: &mut World, s: f64| (0..(s * 60.0) as usize).for_each(|_| alpedia::core::devices::dev_update(w.constructs.get_mut(&id).unwrap(), 1.0 / 60.0, 1.0));
+    let run = |w: &mut World, s: f64| (0..(s * 60.0) as usize).for_each(|_| alpedia::core::devices::dev_update(w.constructs.get_mut(&id).unwrap(), 1.0 / 60.0, 1.0, 1.0));
     w.interact(Some(&hit));
     assert_eq!((inv(&w, "silica"), inv(&w, "bauxite")), (40.0, 0.0), "自動でケイ砂まで入れた");
     run(&mut w, 2.5);

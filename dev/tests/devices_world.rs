@@ -430,6 +430,31 @@ fn run_train(w: &mut World, tr: &Track, v: f64, vox: &[alpedia::core::buildkit::
     (end, lift, side)
 }
 
+/// 太陽光パネルは昼だけ発電し、夜は 0（X-98）。地面に固定したパネルと電池だけの物でも、昼は電池が増える
+#[test]
+fn solar_panels_make_no_power_at_night() {
+    let mut w = world("solar_night", json!({}));
+    let cid = put(&mut w, &[vd([0, 0, 0], "glass", "solar_panel", 2), vd([1, 0, 0], "glass", "solar_panel", 2),
+                            vdx([2, 0, 0], "steel", "battery", 2, None, Some(json!({"charge": 0.0}))), vd([3, 0, 0], "steel", "anchor", 2)], 0.3);
+    let d = v3::unit(v3::sub(w.constructs[&cid].center_of_mass(), w.planets[0].center));
+    let (rise, len, day) = w.day_of(0, d).expect("昼と夜がある");
+    let mut at = |t: f64| {
+        w.time = t;
+        w.step(DT, [0.0; 3], false, [0.0; 3]);
+        let a = w.constructs[&cid].status.stored;
+        run_for(&mut w, 2.0);
+        let c = &w.constructs[&cid];
+        (c.status.production, c.status.stored - a)
+    };
+    let (noon, up) = at(rise + 0.5 * len + day);
+    let (dark, still) = at(rise + 0.5 * (len + day) + day);
+    let (again, _) = at(rise + 0.5 * len + 2.0 * day);
+    println!("昼 {noon:.0} W（2 秒で {up:.0} J）・夜 {dark:.0} W（{still:.0} J）・次の昼 {again:.0} W");
+    assert!((noon - 3000.0).abs() < 1.0 && (again - 3000.0).abs() < 1.0, "昼は 1 枚 1.5 kW");
+    assert!(up > 4000.0, "昼は電池が増える {up}");
+    assert!(dark == 0.0 && still.abs() < 1.0, "夜は発電しない {dark} {still}");
+}
+
 /// 電車の電気は屋根の太陽光パネルから来る：パネルを外して電池が空なら走らない（X-96）
 #[test]
 fn rail_train_needs_its_solar_roof() {

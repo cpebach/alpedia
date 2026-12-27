@@ -106,7 +106,7 @@ fn dev(def: &str, dir: usize, st: Val) -> Option<Val> {
 
 fn run(c: &mut Construct, secs: f64) {
     for _ in 0..(secs / DT).round() as usize {
-        dev_update(c, DT, 1.0);
+        dev_update(c, DT, 1.0, 1.0);
     }
 }
 

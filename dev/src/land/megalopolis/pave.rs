@@ -188,6 +188,21 @@ pub fn apply(pl: &mut Planet, mplan: &Plan, seed: &Seed) -> bool {
             }
         }
     }
+    // 車両基地の待避線と車庫（X-100）
+    for y in &mplan.yards {
+        let q = y.path(&mplan.lines[y.line]);
+        let pts = np::units(&P::offset_track(&q.p, &q.u, y.side * 1.5));
+        let _ = shape.set_pave_strip(&format!("mega:yard:{}", y.id), &pts, TRACK_HALF, 1.5, TRACK_C);
+        // 敷地の下と、そのまわり
+        if y.tier > 0 {
+            use super::depot;
+            let (o, x, _, z) = y.lot(&mplan.lines[y.line]);
+            let (x0, x1) = (depot::X[1].0, depot::X[y.tier as usize].1);
+            let c = np::madd(o, x, (x0 + x1) / 2.0);
+            let pts: Vec<V3> = (-4..=4).map(|k| np::unit(np::madd(c, z, k as f64 / 4.0 * (depot::Z + 1.0)))).collect();
+            let _ = shape.set_pave_strip(&format!("mega:lot:{}", y.id), &pts, (x1 - x0) / 2.0 + 1.0, 1.5, TRACK_C);
+        }
+    }
     // 駅から町の縁までの道（A-39）。水の上は塗らない
     for (k, ac) in mplan.access.iter().enumerate() {
         let d = &ac.p;
