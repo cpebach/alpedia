@@ -50,6 +50,7 @@ impl Tmp {
 
 impl Drop for Tmp {
     fn drop(&mut self) {
+        alpedia::util::bg::wait(); // 裏で書いている章の保存が終わってから消す
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -481,6 +482,10 @@ fn flight_to_the_moon_and_port() {
     }
     w.player_mut().seated = None;
     assert!(npcs(&w).contains(&"mikaga".to_string()));
+    // 月の公転で置いていかれない（時間がたっても受付のそばにいる）
+    run(&mut w, 5.0);
+    let (desk, mk) = (story(&w).points["desk"], w.addon::<CastAddon>("cast").unwrap().npcs["mikaga"].pos);
+    assert!(v3::dist(desk, mk) < 3.0, "ミカガは月といっしょに動く（{:.0} m 離れた）", v3::dist(desk, mk));
     cast_talk(&mut w, "mikaga");
     run(&mut w, 0.4);
     assert_eq!(ch(&w), "port", "ミカガに会っただけでは終わらない（ポッドの記録を見る）");
@@ -491,6 +496,10 @@ fn flight_to_the_moon_and_port() {
     assert!(mv.contains(&"05_declaration".to_string()) && mv.contains(&"06_interlude".to_string()));
     let pp = w.player().pos;
     assert_eq!(planet_id(&w, pp), "earth", "迎撃艦（アマツの宙域）へ");
+    // 月の公転の速さを持ったまま放り出されない
+    run(&mut w, 2.0);
+    let far = v3::dist(w.player().pos, pp);
+    assert!(far < 3.0, "迎撃艦の甲板に立ったまま（{far:.0} m 動いた）");
 }
 
 #[test]
@@ -530,9 +539,8 @@ fn space_chapters() {
     run(&mut w, 3.5); // 変形が済むまで
     assert_eq!(form(&w), 1.0, "Q でロケットに");
     w.input_keys = keys(&["space"]);
-    run(&mut w, 2.5);
+    assert!(until_goal(&mut w, "takeoff", 8.0), "迎撃艦から発進した");
     w.input_keys.clear();
-    assert!(goal(&w, "takeoff"), "迎撃艦から発進した");
     // アマツまでの飛行は省いて、甲板の上空へ運ぶ（人型に戻して下りる）
     w.input_keys = keys(&["q"]);
     run(&mut w, 0.2);
@@ -587,7 +595,10 @@ fn space_chapters() {
         let k = w.constructs[&u].index[&c];
         w.interact(Some(&vhit(&u, k, 2)));
     }
-    run(&mut w, 1.0);
+    // バルブをそろえるのに時間がかかっても、燃料が切れて火が消えることはない
+    run(&mut w, 60.0);
+    let lit = w.constructs[&u].devs.iter().flatten().filter(|d| d.def == "rocket_module" && d.state.get("lit") == Some(&json!(true))).count();
+    assert_eq!(lit, 4, "1 分たっても 4 基とも燃えている");
     assert!(!goal(&w, "thrust"), "最初のバルブはばらばら");
     for d in w.constructs.get_mut(&u).unwrap().devs.iter_mut().flatten() {
         if d.def == "valve" {
@@ -613,6 +624,92 @@ fn space_chapters() {
         w.call_addon("story", "movie_done", &[json!(name)]);
     }
     assert!(movies(&w).is_empty());
+}
+
+/// 第12章：迎撃艦からアマツの甲板まで、キーだけで飛んで降りられる（目的地の方を向いた W/S/A/D・Space・Q・Shift）
+#[test]
+fn swallow_flies_to_the_deck_by_keys() {
+    let t = Tmp::new("swallow");
+    let mut w = t.load();
+    run(&mut w, 0.2);
+    jump(&mut w, "robot");
+    run(&mut w, 2.0);
+    let rb = con_id(&w, "robot").expect("ロボット");
+    let tap_q = |w: &mut World| {
+        w.input_keys = keys(&["q"]);
+        run(w, 0.2);
+        w.input_keys.clear();
+        run(w, 3.5);
+    };
+    tap_q(&mut w);
+    w.input_keys = keys(&["space"]);
+    run(&mut w, 3.0);
+    let mut t = 0.0;
+    let mut near = false;
+    while t < 90.0 && !near {
+        let g = story(&w).deck.as_ref().expect("甲板").point(space::ROBOT_START.0, space::ROBOT_START.1, 14.0);
+        let c = &w.constructs[&rb];
+        let (r, _) = c.rigid_fit(None);
+        let (d, v) = (v3::sub(g, c.center_of_mass()), c.velocity());
+        // 機体は傾いて飛ぶ：右・上・前は、惑星の上の向きと機体の前から（水平に）作る
+        let up = w.planets[w.nearest_planet(c.center_of_mass()).expect("近くの惑星")].up(c.center_of_mass());
+        let z = [r[0][2], r[1][2], r[2][2]];
+        let fwd = v3::unit(v3::madd(z, up, -v3::dot(z, up)));
+        let ax = |k: usize| [v3::cross(up, fwd), up, fwd][k];
+        if (t * 60.0) as usize % 180 == 0 {
+            println!("{t:.0} 秒：右 {:.0}・上 {:.0}・前 {:.0} m、速さ {:.1} m/s、回転 {:.0} 度/秒", v3::dot(d, ax(0)), v3::dot(d, ax(1)), v3::dot(d, ax(2)),
+                     v3::norm(v), v3::norm(c.angular_velocity()).to_degrees());
+        }
+        let far = v3::dot(d, ax(0)).hypot(v3::dot(d, ax(2))) > 25.0; // 真上に着くまでは、下りない（途中の艦や建物をよける）
+        // 残りの距離に合った速さより遅ければ押す・速ければ離す（離すと自動で止まる）
+        let k = |i: usize, plus: &'static str, minus: &'static str| {
+            let (x, u) = (v3::dot(d, ax(i)), v3::dot(v, ax(i)));
+            if x.abs() < 4.0 || (i == 1 && far && x < 0.0) || u * x.signum() > (x.abs() * 0.1).min(12.0) { None } else { Some(if x > 0.0 { plus } else { minus }) }
+        };
+        w.input_keys = [k(0, "d", "a"), k(1, "space", "left shift"), k(2, "w", "s")].into_iter().flatten().map(String::from).collect();
+        run_for(&mut w, 1.0 / 60.0, 1.0 / 60.0);
+        t += 1.0 / 60.0;
+        near = v3::norm(d) < 12.0;
+    }
+    assert!(near, "甲板の上空に着く");
+    println!("{t:.0} 秒で着いた");
+    // キーを離すと、止まってまっすぐ立つ
+    let tilt = |w: &World| {
+        let c = &w.constructs[&rb];
+        let (r, _) = c.rigid_fit(None);
+        v3::dot([r[0][1], r[1][1], r[2][1]], story(w).deck.as_ref().unwrap().col(1)).clamp(-1.0, 1.0).acos().to_degrees()
+    };
+    w.input_keys.clear();
+    let (mut calm, mut worst) = (0.0, 0.0f64);
+    while calm < 25.0 && (v3::norm(w.constructs[&rb].velocity()) > 1.0 || tilt(&w) > 15.0) {
+        run(&mut w, 0.25);
+        calm += 0.25;
+        worst = worst.max(tilt(&w));
+    }
+    println!("離してから {calm:.1} 秒で止まった（傾きは最大 {worst:.0} 度）");
+    assert!(calm < 25.0, "キーを離すと止まって立つ（速さ {:.1} m/s・傾き {:.0} 度）", v3::norm(w.constructs[&rb].velocity()), tilt(&w));
+    tap_q(&mut w);
+    w.input_keys = keys(&["left shift"]);
+    assert!(until_goal(&mut w, "arrive", 20.0), "甲板に降りる");
+    // 甲板に倒れても、少しすると立っている
+    w.input_keys.clear();
+    {
+        let d = story(&w).deck.clone().unwrap();
+        let c = w.constructs.get_mut(&rb).unwrap();
+        let ((r, _), x) = (c.rigid_fit(None), c.center_of_mass());
+        let lie = v3::mm(&v3::rot_axis(d.col(2), std::f64::consts::FRAC_PI_2), &r);
+        c.hold_in_frame(r, x, [0.0; 3], [0.0; 3]);
+        c.move_with_frame(lie, x, [0.0; 3], [0.0; 3]);
+        c.release_frame();
+    }
+    assert!(tilt(&w) > 80.0, "倒した");
+    for _ in 0..12 {
+        run(&mut w, 1.0);
+        let c = &w.constructs[&rb];
+        let q = v3::sub(c.center_of_mass(), story(&w).deck.as_ref().unwrap().top);
+        println!("傾き {:.0} 度・速さ {:.1}・高さ {:.1}", tilt(&w), v3::norm(c.velocity()), v3::dot(q, story(&w).deck.as_ref().unwrap().col(1)));
+    }
+    assert!(tilt(&w) < 30.0, "起きている（傾き {:.0} 度）", tilt(&w));
 }
 
 #[test]
@@ -721,5 +818,50 @@ fn vehicles_fly_with_block_programs() {
         let c = &w.constructs[cid.as_str()];
         let i = c.devs.iter().position(|d| d.as_ref().map_or(false, |d| d.def == "computer")).unwrap();
         assert!(c.devs[i].as_ref().unwrap().state.get("error").map_or(true, |e| e.is_null()));
+    }
+}
+
+/// 傾いて着いたロケットの席から降りても、壁に挟まらずに歩き出せる（X-116）
+#[test]
+fn leaving_a_tilted_ship_never_traps() {
+    let t = Tmp::new("exit");
+    let mut w = t.load();
+    w.step(1.0 / 60.0, [0.0; 3], false, [0.0; 3]);
+    w.call_addon("story", "jump", &[json!(ix("port"))]);
+    run(&mut w, 1.0);
+    let id = story(&w).con(&w, "ship").expect("ルミナス号").id.clone();
+    for (k, deg) in [0.0f64, 12.0, 24.0, 40.0].iter().enumerate() {
+        let up = w.player().up;
+        let c = w.constructs.get_mut(&id).unwrap();
+        let ((r, _), x) = (c.rigid_fit(None), c.center_of_mass());
+        let ax = v3::unit(v3::cross(up, [0.3, 0.9, 0.2]));
+        let lean = v3::mm(&v3::rot_axis(ax, deg.to_radians()), &r);
+        c.hold_in_frame(r, x, [0.0; 3], [0.0; 3]);
+        c.move_with_frame(lean, v3::madd(x, up, 0.3 * k as f64), [0.0; 3], [0.0; 3]);
+        c.release_frame();
+        let seat = c.devs.iter().position(|d| d.as_ref().map_or(false, |d| d.def.contains("seat"))).expect("席");
+        let cell = c.cells[seat];
+        w.player_mut().seated = Some((id.clone(), cell));
+        w.step(1.0 / 60.0, [0.0; 3], false, [0.0; 3]);
+        w.interact(None);
+        assert!(w.player().seated.is_none(), "降りた");
+        run(&mut w, 1.0);
+        // 8 方向のどれかへ歩き出せる
+        let at = |w: &World| v3::sub(w.player().pos, w.planets[w.nearest_planet(w.player().pos).unwrap()].center); // 月から見た場所
+        let mut moved = 0.0f64;
+        for a in 0..8 {
+            let up = w.player().up;
+            let e = v3::unit(v3::cross(up, [0.3, 0.2, 0.9]));
+            let n = v3::cross(up, e);
+            let a = a as f64 * std::f64::consts::PI / 4.0;
+            let mv = v3::add(v3::scl(e, a.cos()), v3::scl(n, a.sin()));
+            let p0 = at(&w);
+            for _ in 0..60 {
+                w.step(1.0 / 60.0, mv, false, [0.0; 3]);
+            }
+            moved = moved.max(v3::dist(at(&w), p0));
+        }
+        println!("傾き {deg:.0} 度：{moved:.1} m 歩けた");
+        assert!((2.0..12.0).contains(&moved), "傾き {deg:.0} 度で出られない（{moved:.2} m）");
     }
 }

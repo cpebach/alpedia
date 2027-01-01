@@ -70,6 +70,7 @@ impl World {
             p.jetpack = false;
             p.pos = pos;
             p.vel = [0.0; 3];
+            p.frame = crate::core::world::orbit::UNKNOWN; // 月から離れても、月の公転の速さを足さない（X-113）
             if let Some(u) = up {
                 p.up = u;
             }
@@ -125,11 +126,10 @@ impl World {
             self.each_addon(|a, w| skip.extend(a.save_skip(w)));
         }
         let keep: Vec<&String> = self.constructs.keys().filter(|k| !skip.contains(*k)).collect();
-        let cl: Vec<Val> = keep.iter().map(|k| self.constructs[*k].to_save()).collect();
-        let mut sp = Dict::new();
-        for k in &keep {
-            sp.insert((*k).clone(), self.constructs[*k].spawn_save());
-        }
+        // 構築物の中身は大きいので、いくつかのスレッドで分けて集める（画面が止まる時間を短く）
+        let cs: Vec<&crate::core::construct::Construct> = keep.iter().map(|k| &self.constructs[*k]).collect();
+        let (cl, sl): (Vec<Val>, Vec<Val>) = crate::util::bg::par_map(&cs, |c| (c.to_save(), c.spawn_save())).into_iter().unzip();
+        let sp: Dict = keep.iter().map(|k| (*k).clone()).zip(sl).collect();
         if for_save {
             // 一覧（ワールドの選択）用の要約：constructs.json を開かずに出せるように
             self.settings.insert("summary".into(), serde_json::json!({"constructs": keep.len()}));
@@ -151,6 +151,7 @@ impl World {
                 return;
             }
         }
+        crate::util::bg::wait(); // 裏で書いている途中のオートセーブがあれば、終わってから
         let snap = self.snapshot(true);
         let mut ok = true;
         for (f, d) in &snap {
@@ -178,7 +179,7 @@ impl World {
             self.players[self.actor].msgs.push(text.to_string());
             return;
         }
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        let t = crate::util::clock::wall();
         self.msgs.push_back((t, text.to_string()));
         while self.msgs.len() > MSG_MAX {
             self.msgs.pop_front();

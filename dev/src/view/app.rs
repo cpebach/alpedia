@@ -32,7 +32,7 @@ pub struct Event {
 }
 
 impl Event {
-    fn new(kind: impl Into<String>, a: f64, b: f64, n: i64) -> Self {
+    pub fn new(kind: impl Into<String>, a: f64, b: f64, n: i64) -> Self {
         Event { kind: kind.into(), a, b, n }
     }
 }

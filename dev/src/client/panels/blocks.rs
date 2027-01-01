@@ -26,7 +26,7 @@ use super::w::{rgb, rgba, ub, ut};
 const ROW_H: f64 = 0.037;
 const VISIBLE: usize = 22;
 /// 見本のあるプログラムを、この秒数（開いている時間の合計）作っても完成しなければヒントを出す
-const HINT_AFTER: f64 = 60.0;
+const HINT_AFTER: f64 = 30.0;
 const HINT_RGB: [f64; 3] = [0.35, 1.0, 0.55];
 const AREA_X0: f64 = -0.50;
 const AREA_X1: f64 = 0.44;
@@ -267,6 +267,24 @@ impl BlockEditor {
         s.load(&mut play.world);
         s.poll_solution(&mut play.world);
         Some(s)
+    }
+
+    /// 今のヒント（自動プレイ用）
+    pub fn hint(&self) -> Option<&Hint> {
+        self.hint.as_ref()
+    }
+    /// ヒントをすぐ出す（自動プレイ用）
+    pub fn hint_now(&mut self, w: &World) {
+        let k = self.hint_key(w);
+        HINT_TIME.with(|m| m.borrow_mut().insert(k, HINT_AFTER));
+    }
+    /// 値を選ぶ窓が開いているか（自動プレイ用）
+    pub fn in_dialog(&self) -> bool {
+        !self.dialogs.is_empty()
+    }
+    /// 見本があり、まだ完成していないか（自動プレイ用。ヒントが出る前でも分かる）
+    pub fn unfinished(&mut self) -> bool {
+        self.hint_sol.as_ref().map_or(false, |s| blocks::find_hint(&mut self.prog, s).is_some())
     }
 
     // ------------------------------------------------------------------
@@ -712,6 +730,7 @@ impl BlockEditor {
         let node = b.node();
         if glow {
             tri_mesh(b.gfx, node, &shape_tris(x - 0.008, y, w + 0.016, h + 0.016, radius), c3(HINT_RGB), bin);
+            b.mark("hint:slot", [x, y - h / 2.0, x + w, y + h / 2.0]);
         }
         if outline {
             tri_mesh(b.gfx, node, &shape_tris(x - 0.004, y, w + 0.008, h + 0.008, radius), rgb(1.0, 0.85, 0.1), bin + 1);
@@ -908,6 +927,7 @@ impl BlockEditor {
     }
 
     fn glow(b: &mut Builder<'_>, x: f64, y: f64, w: f64, h: f64) {
+        b.mark("hint:palette", [x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0]);
         b.tris(&shape_tris(x - w / 2.0 - 0.007, y, w + 0.014, h + 0.014, Radius::R(0.3)), c3(HINT_RGB));
     }
 
@@ -1002,20 +1022,28 @@ impl BlockEditor {
         if !items.is_empty() {
             ut(b, "値・条件のブロック（選んだ枠に入る）", -0.87, y + 0.018, 0.55, (-0.5, 0.5), color::LIGHT_GRAY);
             y -= 0.022;
+            // 下にはみ出すときは行をつめて、全部見せる（はみ出したブロックは押せず、章が進まなかった。X-112）
+            let wide = |label: &str| if label.chars().count() <= 8 { 0.165 } else { 0.34 };
+            let (mut rows, mut rx) = (0usize, -0.875);
+            for (label, _) in &items {
+                if rx + wide(label) > -0.53 {
+                    rx = -0.875;
+                    rows += 1;
+                }
+                rx += wide(label) + 0.01;
+            }
+            let step = ((y + 0.42) / rows.max(1) as f64).clamp(0.02, 0.04);
             let mut x = -0.875;
             for (i, (label, n)) in items.iter().enumerate() {
-                let w = if label.chars().count() <= 8 { 0.165 } else { 0.34 };
+                let w = wide(label);
                 if x + w > -0.53 {
                     x = -0.875;
-                    y -= 0.04;
-                }
-                if y < -0.42 {
-                    break;
+                    y -= step;
                 }
                 if best == Some(i) {
-                    Self::glow(b, x + w / 2.0, y, w, 0.034);
+                    Self::glow(b, x + w / 2.0, y, w, step * 0.85);
                 }
-                self.reporter_btn(b, label, n, x + w / 2.0, y, w);
+                self.reporter_btn(b, label, n, x + w / 2.0, y, w, step * 0.85);
                 x += w + 0.01;
             }
             y -= 0.03;
@@ -1027,7 +1055,7 @@ impl BlockEditor {
     }
 
     /// パレットの式ブロック（丸い形。条件は角ばった形、矢印は矢印の形）
-    fn reporter_btn(&self, b: &mut Builder<'_>, label: &str, node: &Val, x: f64, y: f64, w: f64) {
+    fn reporter_btn(&self, b: &mut Builder<'_>, label: &str, node: &Val, x: f64, y: f64, w: f64, h: f64) {
         let kind = blocks::value_kind(node);
         let erg = expr_rgb(node);
         let ok = self.slot_sel.as_ref().map_or(true, |s| blocks::fits(node, s.kind.split(':').next().unwrap_or("")));
@@ -1038,9 +1066,8 @@ impl BlockEditor {
             Some("bool") => Radius::R(0.18),
             _ => Radius::R(0.5),
         };
-        let h = 0.034;
         b.tris(&shape_tris(x - w / 2.0, y, w, h, radius), c3(c));
-        ut(b, &text, x, y, 0.58, (0.0, 0.0), color::WHITE);
+        ut(b, &text, x, y, 0.58 * (h / 0.034).max(0.8), (0.0, 0.0), color::WHITE);
         let n = node.clone();
         b.click_area([x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0], on(move |s, cx| s.put_reporter(cx, &n)));
     }

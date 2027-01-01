@@ -119,6 +119,19 @@ impl VideoStream {
         loop {
             let fr = match self.pending.take() {
                 Some(f) => f,
+                // 録画中は、絵ができるまで待つ（コマを落とさない）
+                None if crate::util::clock::is_virtual() => match self.rx.recv() {
+                    Ok(Ok(f)) => f,
+                    Ok(Err(e)) => {
+                        self.error = Some(e);
+                        self.ended = true;
+                        break;
+                    }
+                    Err(_) => {
+                        self.ended = true;
+                        break;
+                    }
+                },
                 None => match self.rx.try_recv() {
                     Ok(Ok(f)) => f,
                     Ok(Err(e)) => {

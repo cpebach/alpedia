@@ -250,6 +250,14 @@ impl<C: 'static> Ui<C> {
     pub fn is_empty(&self) -> bool {
         self.stack.is_empty()
     }
+    /// いちばん上の画面の部品を名前で探す（ボタンの文字・入力欄の key・目印。四角は画面の上の座標）
+    pub fn find(&self, name: &str) -> Option<[f64; 4]> {
+        self.stack.last()?.layer.find(name)
+    }
+    /// いちばん上の画面の部品の名前の一覧（調べる用）
+    pub fn names(&self) -> Vec<String> {
+        self.stack.last().map(|e| e.layer.names()).unwrap_or_default()
+    }
     /// いちばん上の画面が S か
     pub fn top_is<S: 'static>(&mut self) -> bool {
         self.stack.last_mut().map(|e| (*e.screen).as_any_mut().is::<S>()).unwrap_or(false)

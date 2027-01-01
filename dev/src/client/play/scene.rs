@@ -28,6 +28,9 @@ use crate::util::{Val, ValExt};
 
 /// 物理に使ってよい時間（秒／フレーム）。越えたら少し休ませる
 const PHYS_BUDGET: f64 = 0.012;
+/// 左を押し続けたとき：続けて壊し始めるまでの秒・次を壊すまでの秒
+const BREAK_FIRST: f64 = 0.4;
+const BREAK_NEXT: f64 = 0.2;
 const PHYS_REST: f64 = 1.5;
 /// 近くの物を探す距離（m）
 const NEAR_RADIUS: f64 = 2.6;
@@ -173,6 +176,8 @@ pub struct PlayScene {
     dir_index: usize,
     /// ホイールを押したまま塗っている（最後に塗ったブロック）
     painting: Option<Option<(String, usize)>>,
+    /// 左を押し続けている：次に壊す・掘る時刻
+    breaking: Option<f64>,
     // 狙っている物
     hit: Option<Hit>,
     aim_txt: String,
@@ -266,6 +271,44 @@ fn ctl(cfg: &Val, action: &str, d: &str) -> String {
     }
 }
 
+/// 自動プレイ・試しが見る口
+impl PlayScene {
+    pub fn ctx(&mut self) -> &mut PlayCtx {
+        &mut self.play
+    }
+    pub fn ui(&mut self) -> &mut Ui<PlayCtx> {
+        &mut self.ui
+    }
+    /// 狙っている物
+    pub fn aimed(&self) -> Option<&Hit> {
+        self.hit.as_ref()
+    }
+    /// 近くの使える物（E で使う順）
+    pub fn nearby(&self) -> &[Nearby] {
+        &self.near_list
+    }
+    /// (体の前, 見上げる角度 rad)
+    pub fn facing(&self) -> (Option<V3>, f64) {
+        (self.yaw_fwd, self.pitch)
+    }
+    /// カメラの（場所, 前, 上）
+    pub fn view(&self) -> (V3, V3, V3) {
+        (self.origin, self.cam_fwd, self.cam_up)
+    }
+    /// マウスで見回しているか・三人称か・選んでいる枠・置く向き
+    pub fn modes(&self) -> (bool, bool, usize, usize) {
+        (self.grabbed, self.third, self.sel, self.dir_index)
+    }
+    /// MOD の画面側（型 S のとき）
+    pub fn addon<S: 'static>(&mut self) -> Option<&mut S> {
+        self.addons.iter_mut().find_map(|a| a.as_any_mut().downcast_mut::<S>())
+    }
+    /// 処理の重さの文
+    pub fn perf_text(&self) -> &str {
+        &self.perf.text
+    }
+}
+
 impl PlayScene {
     /// ワールドを開いた直後の遊ぶ画面を作る
     /// マルチプレイに参加して開く
@@ -293,7 +336,7 @@ impl PlayScene {
         let mut s = PlayScene {
             play, ui: Ui::new(), mod_hud, hud, touch_hud, addons: vec![], addon_err: HashSet::new(), reqs: vec![], wv, host: None, client: None, editing: None,
             bodies: HashMap::new(), labels: HashMap::new(), held: HashSet::new(), grabbed: false, alt_free: false, yaw_fwd: None,
-            pitch: 0.0, third: false, was_seated: false, third_before_seat: false, sel: 0, dir_index: 0, painting: None, hit: None,
+            pitch: 0.0, third: false, was_seated: false, third_before_seat: false, sel: 0, dir_index: 0, painting: None, breaking: None, hit: None,
             aim_txt: String::new(), near_list: vec![], show_help: false, debug_hud: false, mod_hide_hud: false, cam_override: None,
             acc: 0.0, phys_rest: None, lit: HashSet::new(), snd_t: 0.0, perf: Perf::default(), origin: [0.0; 3], cam_fwd: [1.0, 0.0, 0.0],
             cam_up: [0.0, 0.0, 1.0], vfov: 60.0, ui_was_open: false, leave: None, autokeys: parse_autokeys(), frame_no: 0,
@@ -401,6 +444,9 @@ impl PlayScene {
             if kind == "button" && ev.a < 0.5 && ev.n == 2 {
                 self.painting = None;
             }
+            if kind == "button" && ev.a < 0.5 && ev.n == 0 {
+                self.breaking = None;
+            }
             if kind == "cursor" && self.ui.is_empty() {
                 let (x, y) = to_ui(gfx, ev.a, ev.b);
                 self.ui.mouse = (x, y);
@@ -467,6 +513,9 @@ impl PlayScene {
                 }
             } else if kind == "button" && ev.a > 0.5 {
                 self.click(ev.n);
+                if ev.n == 0 {
+                    self.breaking = Some(crate::util::clock::mono() + BREAK_FIRST);
+                }
                 self.painting = (ev.n == 2 && !self.held.contains("left shift")).then(|| self.aimed_block());
             } else if kind == "wheel" && ev.a != 0.0 {
                 let d: i64 = if ev.a > 0.0 { -1 } else { 1 };
@@ -474,7 +523,18 @@ impl PlayScene {
             } else if kind == "focus" && ev.a < 0.5 {
                 self.held.clear();
                 self.painting = None;
+                self.breaking = None;
                 self.touch_hud.release_all(gfx);
+            }
+        }
+        // 左を押している間：続けて壊す・掘る
+        let now = crate::util::clock::mono();
+        if self.breaking.map_or(false, |t| now >= t) {
+            if self.ui.is_empty() && self.grabbed && !self.alt_free {
+                self.breaking = Some(now + BREAK_NEXT);
+                self.click(0);
+            } else {
+                self.breaking = None;
             }
         }
         if dx != 0.0 || dy != 0.0 {
@@ -1290,7 +1350,7 @@ impl PlayScene {
         ov.set_text(gfx, self.hud.lines, &lines.join("\n"));
         ov.set_pos(gfx, self.hud.lines, -hw + 0.015, 0.5 - 0.015);
         // 左下：知らせ（8 秒）
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        let now = crate::util::clock::wall();
         let n = w.msgs.len();
         let msgs: Vec<&str> = w.msgs.iter().skip(n.saturating_sub(5)).filter(|m| now - m.0 < 8.0).map(|m| m.1.as_str()).collect();
         ov.set_text(gfx, self.hud.msg, &msgs.join("\n"));
@@ -1690,7 +1750,8 @@ impl GameScene for PlayScene {
         let tick = 1.0 / rate;
         let t0 = Instant::now();
         let mut acc = self.acc + dt;
-        if self.phys_rest.map_or(false, |r| t0 < r) {
+        let steady = crate::util::clock::is_virtual(); // 録画：重くても、決まった回数だけ進める
+        if !steady && self.phys_rest.map_or(false, |r| t0 < r) {
             acc = 0.0;
         }
         if let Some(c) = self.client.as_mut() {
@@ -1714,7 +1775,7 @@ impl GameScene for PlayScene {
         }
         let mut n = 0;
         while acc >= tick && n < 3 {
-            if n > 0 && t0.elapsed().as_secs_f64() > PHYS_BUDGET {
+            if !steady && n > 0 && t0.elapsed().as_secs_f64() > PHYS_BUDGET {
                 break;
             }
             match self.client.as_mut() {
@@ -1820,6 +1881,10 @@ impl GameScene for PlayScene {
         SceneResult::Continue
     }
 
+    fn as_any(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn close(&mut self, app: &mut AppCtx, save: bool) {
         let gfx = &mut app.gfx;
         sound::set_bgm(None);
@@ -1828,6 +1893,7 @@ impl GameScene for PlayScene {
         if save && !self.play.is_client {
             self.play.world.save();
         }
+        crate::util::bg::wait(); // 裏で書いている途中のオートセーブを書き終えてから閉じる
         if let Some(c) = self.client.take() {
             c.close(&mut self.play.world);
         }

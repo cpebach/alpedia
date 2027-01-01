@@ -4,7 +4,7 @@ mod construct_util;
 
 use std::collections::{HashMap, HashSet};
 
-use alpedia::core::construct::{DevIn, VoxelIn};
+use alpedia::core::construct::{link_key, DevIn, VoxelIn};
 use alpedia::core::shape::{self, ShapeMesh};
 use alpedia::util::v3::{cross, sub};
 use construct_util::*;
@@ -131,6 +131,38 @@ fn flat_mesh_and_background() {
     c.remove_voxels(&[0]);
     assert!(!c.mesh_ready(true));
     assert!(!c.mesh_for(true).faces.is_empty());
+}
+
+/// 結合した相手は升目の上で 1000 マス以上離れた所に置かれる。空いている所を端から調べて固まらない（X-102）
+#[test]
+fn flat_mesh_with_far_parts() {
+    let reg = registry();
+    let part = |o: i64| (0..3).flat_map(move |x| (0..3).map(move |y| VoxelIn::new([x + o, y + o, o], "steel")));
+    let c = make(&reg, &part(0).chain(part(1003)).collect::<Vec<_>>());
+    let t0 = std::time::Instant::now();
+    let m = shape::build_mesh(&c, false).unwrap();
+    assert!(t0.elapsed().as_secs_f64() < 5.0, "すぐに終わる: {:?}", t0.elapsed());
+    assert_eq!(m.faces.len(), 24, "離れた 2 つの板が、それぞれ 6 つの四角");
+    let far = m.rest.iter().filter(|p| p[0] > 500.0).fold([f64::MIN; 3], |a, p| [a[0].max(p[0]), a[1].max(p[1]), a[2].max(p[2])]);
+    assert_eq!(far, [1006.0, 1006.0, 1004.0], "座標は詰める前のまま");
+}
+
+/// 格子のずれた相手と結合したあとの、なめらかな形：遠い升目との間に棒を作らず、すぐに終わる（X-102）
+#[test]
+fn smooth_mesh_with_coupled_far_part() {
+    let reg = registry();
+    let part = |o: i64| (0..3).flat_map(move |x| (0..3).map(move |y| VoxelIn::new([x + o, y + o, o], "steel")));
+    let mut c = make(&reg, &part(0).chain(part(1003)).collect::<Vec<_>>());
+    c.extras.insert(link_key([2, 2, 0], [1003, 1003, 1003]), (0..4).map(|k| (k, k, 0.1)).collect());
+    c.phys.topo = shape::topology(&c);
+    let i = |q: [i64; 3]| c.index[&q];
+    let far = [i([2, 2, 0]), i([1003, 1003, 1003])];
+    assert!(c.phys.topo.segs.iter().any(|s| s.contains(&far[0]) && s.contains(&far[1])), "結合の線は芯に入っている");
+    let t0 = std::time::Instant::now();
+    let m = shape::build_mesh(&c, true).unwrap();
+    assert!(t0.elapsed().as_secs_f64() < 5.0, "すぐに終わる: {:?}", t0.elapsed());
+    assert!(m.rest.iter().all(|p| p[0] < 4.0 || p[0] > 1002.0), "2 つの板の間には何も無い");
+    assert!(m.rest.iter().any(|p| p[0] < 4.0) && m.rest.iter().any(|p| p[0] > 1002.0));
 }
 
 #[test]

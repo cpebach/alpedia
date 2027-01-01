@@ -139,6 +139,16 @@ impl SoundSystem {
         self.au.set_volume(id, (v * k) as f32);
     }
 
+    /// 録画：次の n 標本（48 kHz・2 チャンネル）の (曲, 効果音)
+    pub fn mix(&mut self, n: usize) -> (Vec<f32>, Vec<f32>) {
+        let (mut bgm, mut sfx) = (vec![0.0; n * 2], vec![0.0; n * 2]);
+        let vols = &self.vols;
+        let music = |id: usize| vols.get(&id).map_or(false, |v| v.1);
+        self.au.mix(&mut bgm, music);
+        self.au.mix(&mut sfx, |id| !music(id));
+        (bgm, sfx)
+    }
+
     // --- 音量 ---
     /// 設定（audio.bgm・audio.sfx）を入れる
     pub fn apply(&mut self, cfg: &Val) {

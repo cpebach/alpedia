@@ -39,7 +39,9 @@ pub struct View {
     pub(super) eye: [f32; 3],
     pub(super) light: Option<Light>,     // 昼夜の光（無ければ焼き込んだ陰影のまま）
     pub(super) fog: [f32; 4],
-    pub(super) t0: std::time::Instant,
+    pub(super) t0: crate::util::clock::Moment,
+    /// 自動プレイの入力（Some の間は、窓の入力を捨ててこれだけを受け取り、本物のマウスには触らない）
+    pub(super) feed: Option<Vec<Event>>,
 }
 
 impl View {
@@ -76,7 +78,8 @@ impl View {
             eye: [0.0; 3],
             fog: [0.0; 4],
             light: None,
-            t0: std::time::Instant::now(),
+            t0: crate::util::clock::Moment::now(),
+            feed: None,
             near: 0.1,
         };
         // 窓ができるまで回す
@@ -98,7 +101,16 @@ impl View {
     /// 入力を受け取る（待たない）。種類は Event を見る
     pub fn pump(&mut self) -> Vec<Event> {
         let _ = self.el.pump_app_events(Some(Duration::ZERO), &mut self.app);
+        if let Some(f) = self.feed.as_mut() {
+            self.app.events.clear();
+            return std::mem::take(f);
+        }
         std::mem::take(&mut self.app.events)
+    }
+
+    /// 自動プレイ：次の pump で返す入力を足す（1 度呼ぶと、窓の入力は使わなくなる）
+    pub fn feed(&mut self, evs: Vec<Event>) {
+        self.feed.get_or_insert_with(Vec::new).extend(evs);
     }
 
     /// 前のフレームで視野の外だったので描かなかったメッシュの数（視錐台カリング。A-20）
@@ -193,6 +205,9 @@ impl View {
     /// マウスを窓の中に閉じ込めて隠す（視点を回す）か、戻す
     pub fn grab(&mut self, on: bool) {
         self.app.grab = on;
+        if self.feed.is_some() {
+            return;
+        }
         if let Some(g) = &self.app.gfx {
             if on {
                 let _ = g.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| g.window.set_cursor_grab(CursorGrabMode::Confined));

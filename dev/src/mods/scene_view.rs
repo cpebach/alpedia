@@ -321,5 +321,5 @@ impl SceneView {
 
 /// 壁時計の秒（点滅に使う）
 pub fn now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() % 100000.0).unwrap_or(0.0)
+    crate::util::clock::wall() % 100000.0
 }

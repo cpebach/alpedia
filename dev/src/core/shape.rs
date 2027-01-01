@@ -135,6 +135,11 @@ pub fn clear_voxels(c: &Construct) -> Vec<bool> {
 /// 閉じた空洞（外とつながっていない空きマス）ごとのセル（機器の担当の airtight と同じ物）
 pub use crate::core::airtight::find_cavities;
 
+/// 升目の上でとなり（斜めも）か。格子のずれた相手と結合すると、升目の上では 1000 マス以上離れた番号になる（X-102）
+fn adjacent(a: &Cell, b: &Cell) -> bool {
+    (0..3).all(|k| (a[k] - b[k]).abs() <= 1)
+}
+
 /// 形を作る図形の一覧（点・線・三角形。ボクセル番号）。開いている扉は入れない
 pub fn topology(c: &Construct) -> Topo {
     let pairs = |keys: &mut dyn Iterator<Item = &crate::core::construct::LinkKey>| -> Vec<[i64; 2]> {
@@ -162,6 +167,9 @@ pub fn topology(c: &Construct) -> Topo {
         let cells = &c.cells;
         let doors: HashSet<Cell> = cells.iter().zip(&open).filter(|(_, o)| **o).map(|(q, _)| *q).collect();
         let spans_door = |ids: &[i64]| -> bool {
+            if ids.iter().any(|&i| !adjacent(&cells[i as usize], &cells[ids[0] as usize])) {
+                return false; // 結合した相手（升目の上では遠い）との線：間のマスは無い（X-102）
+            }
             let mut lo = [i64::MAX; 3];
             let mut hi = [i64::MIN; 3];
             for &i in ids {
@@ -363,32 +371,41 @@ impl MeshInput {
         let part: Vec<usize> = (0..cells.len()).map(|i| self.part_of(i)).collect();
         let index: HashMap<Cell, usize> = cells.iter().enumerate().filter(|(i, _)| !open[*i]).map(|(i, q)| (*q, i)).collect();
         let cav: HashSet<Cell> = find_cavities(&self.closed_cells()).into_iter().flatten().collect();
-        let mut lo = [i64::MAX; 3];
-        let mut hi = [i64::MIN; 3];
-        for q in cells {
-            for a in 0..3 {
-                lo[a] = lo[a].min(q[a]);
-                hi[a] = hi[a].max(q[a]);
+        // 軸ごとの、ブロックのある座標（小さい順）。間が空いている所は空の 1 マスだけにして詰める：
+        // 結合した相手は升目の上で遠くに置かれることがあり、端から端まで調べると終わらない（X-102）
+        let axis: [Vec<Option<i64>>; 3] = std::array::from_fn(|a| {
+            let mut x: Vec<i64> = cells.iter().map(|q| q[a]).collect();
+            x.sort_unstable();
+            x.dedup();
+            let mut o = Vec::with_capacity(x.len());
+            for (k, &c) in x.iter().enumerate() {
+                if k > 0 && c != x[k - 1] + 1 {
+                    o.push(None);
+                }
+                o.push(Some(c));
             }
-        }
+            o
+        });
         let mut pall: Vec<V3> = vec![];
         let mut fall: Vec<[i64; 3]> = vec![];
         let mut oall: Vec<usize> = vec![];
         let mut inner: Vec<bool> = vec![];
         for ax in 0..3usize {
             let (u, v) = ((ax + 1) % 3, (ax + 2) % 3);
-            let (nu, nv) = ((hi[u] - lo[u] + 1) as usize, (hi[v] - lo[v] + 1) as usize);
+            let (nu, nv) = (axis[u].len(), axis[v].len());
             for sgn in [1i64, -1] {
-                for sl in lo[ax]..=hi[ax] {
+                for sl in axis[ax].iter().flatten().copied() {
                     // この面の層のマス：(見た目の番号 + 1, 内側か, ボクセル)。0 は面なし
                     let mut mask: Vec<(i64, bool, usize)> = vec![(0, false, 0); nu * nv];
                     let mut any = false;
                     for iu in 0..nu {
+                        let Some(cu) = axis[u][iu] else { continue };
                         for iv in 0..nv {
+                            let Some(cv) = axis[v][iv] else { continue };
                             let mut q = [0i64; 3];
                             q[ax] = sl;
-                            q[u] = lo[u] + iu as i64;
-                            q[v] = lo[v] + iv as i64;
+                            q[u] = cu;
+                            q[v] = cv;
                             let Some(&i) = index.get(&q) else { continue };
                             let mut nq = q;
                             nq[ax] += sgn;
@@ -440,16 +457,17 @@ impl MeshInput {
                             let corners = [(iu, iv), (iu + h, iv), (iu + h, iv + w), (iu, iv + w)];
                             let base = pall.len() as i64;
                             for &(cu, cv) in &corners {
+                                // 角に触れるボクセル（まとめた四角の中なので、必ず空でないマス）と、その角の座標
+                                let ou = axis[u][if cu > iu { cu - 1 } else { cu }].unwrap_or(0);
+                                let ov = axis[v][if cv > iv { cv - 1 } else { cv }].unwrap_or(0);
                                 let mut p = [0.0; 3];
                                 p[ax] = plane;
-                                p[u] = (lo[u] + cu as i64) as f64;
-                                p[v] = (lo[v] + cv as i64) as f64;
-                                let ou = if cu > iu { cu - 1 } else { cu };
-                                let ov = if cv > iv { cv - 1 } else { cv };
+                                p[u] = (ou + (cu > iu) as i64) as f64;
+                                p[v] = (ov + (cv > iv) as i64) as f64;
                                 let mut q = [0i64; 3];
                                 q[ax] = sl;
-                                q[u] = lo[u] + ou as i64;
-                                q[v] = lo[v] + ov as i64;
+                                q[u] = ou;
+                                q[v] = ov;
                                 oall.push(*index.get(&q).unwrap_or(&m0.2));
                                 pall.push(p);
                             }
@@ -658,7 +676,9 @@ impl MeshInput {
                 }
             }
         }
-        for s in &topo.segs {
+        // 結合した相手（升目の上では遠い）との間には、棒を作らない（端から端まで細かく切り分けて終わらなくなる。X-102）
+        let near = |a: usize, b: usize| adjacent(&cells[a], &cells[b]);
+        for s in topo.segs.iter().filter(|s| near(s[0], s[1])) {
             if part(s[0]) == part(s[1]) {
                 used[s[0]] = true;
                 used[s[1]] = true;
@@ -675,13 +695,13 @@ impl MeshInput {
         if let Some(g) = rotor_gid {
             // 回転ジョイント（アクチュエーター）や部分をまたぐ結合は、両側から真ん中まで伸ばして、つながった形を保つ
             let mut rotor_pairs: Vec<(usize, usize)> = vec![];
-            for &(a, b) in &self.rotors {
+            for &(a, b) in self.rotors.iter().filter(|x| near(x.0, x.1)) {
                 let key = (a.min(b), a.max(b));
                 if !rotor_pairs.contains(&key) {
                     rotor_pairs.push(key);
                 }
             }
-            for s in &topo.segs {
+            for s in topo.segs.iter().filter(|s| near(s[0], s[1])) {
                 if g[s[0]] != g[s[1]] {
                     let key = (s[0].min(s[1]), s[0].max(s[1]));
                     if !rotor_pairs.contains(&key) {
@@ -891,9 +911,9 @@ impl Construct {
         }
         let key = self.mesh_key();
         let s = Self::slot(smooth);
-        if let Some((k, rx)) = &self.phys.mesh.jobs[s] {
+        if let Some((k, rx)) = &mut self.phys.mesh.jobs[s] {
             if *k == key {
-                match rx.try_recv() {
+                match rx.get_mut().unwrap_or_else(|e| e.into_inner()).try_recv() {
                     Ok(m) => {
                         self.phys.mesh.jobs[s] = None;
                         self.phys.mesh.cache[s] = Some((key, m));
@@ -922,7 +942,7 @@ impl Construct {
             }
             Err(_) => return false,
         }
-        self.phys.mesh.jobs[s] = Some((key, rx));
+        self.phys.mesh.jobs[s] = Some((key, std::sync::Mutex::new(rx)));
         false
     }
     /// 描画用のメッシュ：作ってあればそれを、無ければ今作る

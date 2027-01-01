@@ -5,8 +5,8 @@
 //! ロゴの絵は mods/story/credits/<名前>.png があればそれを、無ければ名前を文字で出す。
 //! 流れる部品は自分の Overlay に作り、根のノードを動かして流す（毎フレーム作り直さない）。
 
-use std::time::Instant;
 
+use crate::util::clock::Moment as Instant;
 use crate::client::addon::PlayCtx;
 use crate::client::gfx::{Gfx, Rgba};
 use crate::client::sound;

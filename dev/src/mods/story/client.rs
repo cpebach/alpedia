@@ -3,10 +3,10 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
 
 use serde_json::json;
 
+use crate::util::clock::Moment as Instant;
 use crate::client::addon::{ClientAddon, ClientCx, ClientReq, Nearby};
 use crate::client::gfx::{DynMesh, Gfx, ROOT};
 use crate::client::ui::{half_width, Act, Btn, OvId, Overlay, Txt};
@@ -380,7 +380,7 @@ impl StoryClient {
             return;
         }
         self.show_card(cx.gfx, cx.hud, false);
-        let show_for = 3.5 + text.chars().count() as f64 * 0.09;
+        let show_for = super::addon::voice_time(&who, &text).map_or(3.5 + text.chars().count() as f64 * 0.09, |t| t + 0.8);
         if age > show_for {
             self.show_say(cx.gfx, cx.hud, false);
             return;
@@ -565,6 +565,21 @@ impl StoryClient {
     }
 }
 
+impl StoryClient {
+    /// いま出しているセリフ（番号, 話す人, 文）と、流しているムービーの名前（録画の声合わせ用）
+    pub fn now_playing(&self) -> (Option<&(i64, String, String)>, Option<String>) {
+        (self.line.as_ref(), self.movie.borrow().clone())
+    }
+    /// エンドロール・選ぶ欄を出しているか
+    pub fn overlays(&self) -> (bool, bool) {
+        (self.credits.borrow().is_some(), self.choice.borrow().is_some())
+    }
+    /// 今の目標の場所と名前
+    pub fn goal_mark(&self, w: &World) -> (Option<V3>, String) {
+        w.addon_ref::<StoryAddon>("story").map_or((None, String::new()), |a| Self::target(&a, w))
+    }
+}
+
 fn tag_of(hit: &Hit) -> Option<&str> {
     hit.extra.get("tag").and_then(|t| t.as_str()).filter(|t| !t.is_empty())
 }
@@ -623,7 +638,8 @@ impl ClientAddon for StoryClient {
         let w = &cx.play.world;
         let Some(a) = w.addon_ref::<StoryAddon>("story") else { return 0.0 };
         match Self::target(&a, w).0 {
-            Some(g) if v3::dist(g, hit.point) < 0.8 => -10.0,
+            // 目標の機器に近い物ほど先（となりの操縦席が、目標の航法コンピューターより先に選ばれていた。X-104）
+            Some(g) if v3::dist(g, hit.point) < 0.8 => -10.0 + v3::dist(g, hit.point),
             _ => 0.0,
         }
     }

@@ -135,7 +135,10 @@ impl ClientAddon for CastClient {
         }
         let key = hit.extra.s("key", "").to_string();
         if let Some(Val::String(msg)) = cx.world_mut().call_addon("cast", "talk", &[json!(key)]) {
-            cx.message(&msg);
+            // 物語のセリフの欄に出た返事は、左下の知らせに重ねて出さない
+            if cx.world_mut().call_addon("story", "replied", &[json!(msg)]) != Some(Val::Bool(true)) {
+                cx.message(&msg);
+            }
         }
         true
     }
@@ -147,7 +150,8 @@ impl ClientAddon for CastClient {
             let n = &pack.npcs[&key];
             if n.talkable {
                 out.push(Nearby { label: format!("{}と話す", n.label),
-                                  hit: Hit { kind: "npc".into(), addon: Some(key.clone()), extra: json!({"key": key}), ..Default::default() },
+                                  // 場所も入れる：物語の目標の人なら、手前の機器より先に選ばれる（窓ごしのケンス。X-111）
+                                  hit: Hit { kind: "npc".into(), point: v3::madd(n.pos, n.up, 1.0), addon: Some(key.clone()), extra: json!({"key": key}), ..Default::default() },
                                   kind: "e".into(), dist: d, icon: "interact".into() });
             }
         }

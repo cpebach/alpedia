@@ -264,6 +264,9 @@ pub trait Addon: Any {
         None
     }
 
+    /// 公転する天体（月など）の近くに置いた物を、天体といっしょに動かす。moved(位置) は動いたあとの位置（毎ティック、物理の前に呼ぶ）
+    fn on_orbit(&mut self, _moved: &dyn Fn(V3) -> V3) {}
+
     // --- 地図 ---
     fn map_places(&mut self, world: &World) -> Vec<MapPlace> {
         vec![]

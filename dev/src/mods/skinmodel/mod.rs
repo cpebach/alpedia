@@ -38,8 +38,7 @@ pub fn sun() -> V3 {
 
 /// モーションの時計（秒。プロセスを始めてから）。Player::emote_t0 はこの時計で入れる
 pub fn mono() -> f64 {
-    static T0: OnceLock<std::time::Instant> = OnceLock::new();
-    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    crate::util::clock::mono()
 }
 
 /// モーション（秒 → 骨の向きの辞書）

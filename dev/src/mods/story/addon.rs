@@ -90,8 +90,31 @@ fn lookup<'a>(t: &[(&'a str, &'a str)], k: &str) -> Option<&'a str> {
     t.iter().find(|(a, _)| *a == k).map(|(_, b)| *b)
 }
 
-fn say_time(text: &str) -> f64 {
-    1.6 + text.chars().count() as f64 * 0.075
+thread_local! {
+    /// セリフを読む秒数の決まり（声を当てた録画のとき：(話す人, 文) → 声の長さ）
+    static LINE_TIME: RefCell<HashMap<(String, String), f64>> = RefCell::new(HashMap::new());
+}
+
+/// 声の長さを入れる（録画。入れなければ文字数から決める）
+pub fn set_line_times(m: HashMap<(String, String), f64>) {
+    LINE_TIME.with(|x| *x.borrow_mut() = m);
+}
+
+/// 声の長さ（録画のとき、声のあるセリフだけ）
+pub fn voice_time(who: &str, text: &str) -> Option<f64> {
+    LINE_TIME.with(|x| x.borrow().get(&(who.to_string(), text.to_string())).copied())
+}
+
+/// このセリフのあと、次のセリフを出すまでの秒数
+fn say_time(who: &str, text: &str) -> f64 {
+    voice_time(who, text).unwrap_or(1.6 + text.chars().count() as f64 * 0.075)
+}
+
+/// 「名前「文」」の形の返事を (名前, 文) に分ける
+fn split_reply(s: &str) -> Option<(&str, &str)> {
+    let (who, rest) = s.split_once('「')?;
+    let text = rest.strip_suffix('」')?;
+    (!who.is_empty() && who.chars().count() <= 8 && !text.is_empty()).then_some((who, text))
 }
 
 fn col(r: &M3, k: usize) -> V3 {
@@ -161,6 +184,8 @@ pub struct StoryAddon {
     pub points: IndexMap<String, V3>,
     pub map: Option<Map>,
     pub lmap: Option<Map>,
+    /// ツバメが倒れている秒数
+    fallen_t: f64,
     pub deck: Option<Deck>,
     terra: usize,
     luna: usize,
@@ -178,7 +203,7 @@ pub struct StoryAddon {
 
 impl Default for StoryAddon {
     fn default() -> Self {
-        StoryAddon { active: false, st: json!({}), scenes: vec![], points: IndexMap::new(), map: None, lmap: None, deck: None,
+        StoryAddon { active: false, st: json!({}), scenes: vec![], points: IndexMap::new(), map: None, lmap: None, fallen_t: 0.0, deck: None,
                      terra: 0, luna: 0, t: 0.0, look_prev: HashMap::new(), door: None, crane: None, lights_on: None, slow_ticks: 0,
                      weapon_q: Rc::new(RefCell::new(vec![])), record_off: None }
     }
@@ -1023,7 +1048,7 @@ impl StoryAddon {
         let gap = 0.4;
         let due = match self.st["log"].as_array().and_then(|a| a.last()) {
             None => t,
-            Some(last) => t.max(last[3].as_f64().unwrap_or(t) + say_time(last[2].as_str().unwrap_or("")) + gap),
+            Some(last) => t.max(last[3].as_f64().unwrap_or(t) + say_time(last[1].as_str().unwrap_or(""), last[2].as_str().unwrap_or("")) + gap),
         };
         let n = self.st["n"].as_i64().unwrap_or(0) + 1;
         self.st["n"] = json!(n);
@@ -1037,6 +1062,40 @@ impl StoryAddon {
                 a.drain(..k);
             }
         }
+    }
+
+    /// 話しかけた人の返事を、すぐにセリフの欄へ出す（待っているセリフは、そのあとへ送る）。n0：返事の前のセリフの通し番号
+    fn reply(&mut self, w: &World, who: &str, text: &str, n0: i64) {
+        let t = w.time;
+        let (mut fresh, mut late) = (vec![], vec![]);
+        if let Some(a) = self.st["log"].as_array_mut() {
+            a.retain(|x| {
+                let new = x[0].as_i64().unwrap_or(0) > n0;
+                let keep = !new && x[3].as_f64().unwrap_or(0.0) <= t;
+                if !keep {
+                    if new { fresh.push(x.clone()) } else { late.push(x.clone()) }
+                }
+                keep
+            });
+        }
+        let n = self.st["n"].as_i64().unwrap_or(0) + 1;
+        self.st["n"] = json!(n);
+        if !self.st["log"].is_array() {
+            self.st["log"] = json!([]);
+        }
+        if let Some(a) = self.st["log"].as_array_mut() {
+            a.push(json!([n, who, text, t]));
+        }
+        for x in fresh.into_iter().chain(late) {
+            let (a, b) = (x[1].as_str().unwrap_or("").to_string(), x[2].as_str().unwrap_or("").to_string());
+            self.say(w, &a, &b);
+        }
+    }
+
+    /// この返事は、もうセリフの欄に出したか（出したら画面の左下の知らせには出さない）
+    fn replied(&self, msg: &str) -> bool {
+        let Some((who, text)) = split_reply(msg) else { return false };
+        self.active && self.st["log"].as_array().map_or(false, |a| a.iter().rev().take(12).any(|x| x[1].as_str() == Some(who) && x[2].as_str() == Some(text)))
     }
 
     fn queue(&mut self, names: &[String]) {
@@ -1090,7 +1149,7 @@ impl StoryAddon {
         let t = now;
         let due = match self.st["log"].as_array().and_then(|a| a.last()) {
             None => t,
-            Some(last) => t.max(last[3].as_f64().unwrap_or(t) + say_time(last[2].as_str().unwrap_or("")) + 0.4),
+            Some(last) => t.max(last[3].as_f64().unwrap_or(t) + say_time(last[1].as_str().unwrap_or(""), last[2].as_str().unwrap_or("")) + 0.4),
         };
         let n = self.st["n"].as_i64().unwrap_or(0) + 1;
         self.st["n"] = json!(n);
@@ -1276,6 +1335,7 @@ impl StoryAddon {
             pl.seated = Some((id, cell));
             pl.pos = p;
             pl.vel = [0.0; 3];
+            pl.frame = crate::core::world::orbit::UNKNOWN;
         }
     }
 
@@ -1398,8 +1458,14 @@ impl StoryAddon {
                 self.drone_chase(w, age, dt);
             }
             "fleet" => self.fleet_waves(w, t),
-            "robot" => self.duel(w, t, dt),
-            "reaccel" => self.rise(w, dt),
+            "robot" => {
+                self.robot_upright(w, dt);
+                self.duel(w, t, dt);
+            }
+            "reaccel" => {
+                self.unit_fuel(w);
+                self.rise(w, dt);
+            }
             _ => {}
         }
         if cid == "depart" || truthy(&self.st["flight"]) {
@@ -1696,6 +1762,42 @@ impl StoryAddon {
         }
     }
 
+    /// ツバメが甲板に倒れたまま 2 秒たったら、その場で立たせる（重力が弱くて自分では起きられず、先へ進めなかった。X-115）
+    fn robot_upright(&mut self, w: &mut World, dt: f64) {
+        let (Some(d), Some(c)) = (self.deck.clone(), self.con(w, "robot")) else { return };
+        let (r, _) = c.rigid_fit(None);
+        let com = c.center_of_mass();
+        let (x, h, z) = self.on_deck(com);
+        let near = x.abs() < space::DECK_W / 2.0 && z.abs() < space::DECK_L / 2.0 && (-2.0..8.0).contains(&h);
+        let form = self.computer_var(w, "robot", "変形").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        // 甲板から落ちた・遠くへ行った：降りたあとは、甲板の上に戻す
+        let lost = self.goal("arrive") && (x.abs() > space::DECK_W / 2.0 + 20.0 || z.abs() > space::DECK_L / 2.0 + 20.0 || !(-6.0..60.0).contains(&h));
+        let fell = near && form == 0.0 && dot(col(&r, 1), d.col(1)) < 0.42;
+        if !fell && !lost {
+            self.fallen_t = 0.0;
+            return;
+        }
+        self.fallen_t += dt;
+        if self.fallen_t < 2.0 {
+            return;
+        }
+        self.fallen_t = 0.0;
+        // 前の向きは、なるべくそのまま（真上・真下を向いていたら甲板の前へ）
+        let (up, f) = (d.col(1), col(&r, 2));
+        let f = madd(f, up, -dot(f, up));
+        let f = if norm(f) > 0.2 { v3::unit(f) } else { d.col(2) };
+        let to = cols([cross(up, f), up, f]);
+        let (x, z) = if lost { space::ROBOT_START } else { (x.clamp(-26.0, 26.0), z) };
+        let at = d.point(x, z, 4.5);
+        if let Some(c) = self.con_mut(w, "robot") {
+            c.hold_in_frame(r, com, [0.0; 3], [0.0; 3]);
+            c.move_with_frame(to, at, [0.0; 3], [0.0; 3]);
+            c.release_frame();
+            stop(c);
+        }
+        w.message(if lost { "ツバメを甲板に戻しました" } else { "ツバメを起こしました" });
+    }
+
     // --- 第12章：キンギのロボット --------------------------------------------
     fn duel(&mut self, w: &mut World, t: f64, dt: f64) {
         let (Some(kr), Some(rb), Some(d)) = (self.con(w, "krobot"), self.con(w, "robot"), self.deck.clone()) else { return };
@@ -1749,6 +1851,18 @@ impl StoryAddon {
                 w.time_scale = 0.4;
                 self.slow_ticks += 1;
                 self.event("slow");
+            }
+        }
+    }
+
+    /// 作業台のタンクは空にしない（点火すると燃え続け、バルブをそろえる前に燃料が切れると、足す方法が無くて先へ進めなかった。X-114）
+    fn unit_fuel(&self, w: &mut World) {
+        let Some(c) = self.con_mut(w, "unit") else { return };
+        for d in c.devs.iter_mut().flatten().filter(|d| d.def == "tank") {
+            if let Some(f) = d.state.get_mut("contents").and_then(|m| m.get_mut("fuel")) {
+                if f.as_f64().map_or(false, |x| x < 400.0) {
+                    *f = json!(800.0);
+                }
             }
         }
     }
@@ -2127,6 +2241,7 @@ impl StoryAddon {
         let pl = &mut w.players[k];
         pl.pos = p;
         pl.vel = [0.0; 3];
+        pl.frame = crate::core::world::orbit::UNKNOWN; // 月から移っても、月の公転の速さを足さない（放り出されていた。X-113）
         pl.up = up;
     }
 
@@ -2308,6 +2423,88 @@ impl StoryAddon {
         }
         self.set_flag("posing", json!(on));
         self.stage(w);
+    }
+}
+
+impl StoryAddon {
+    /// 話しかけた人の返事（「名前「文」」の形）
+    fn npc_line(&mut self, w: &mut World, key: &str) -> Option<String> {
+        let cid = self.cid();
+        let s = script();
+        if cid == "depart" {
+            if !self.flag("talked").is_array() {
+                self.set_flag("talked", json!([]));
+            }
+            if let Some(a) = self.st["flags"]["talked"].as_array_mut() {
+                if !a.iter().any(|x| x.as_str() == Some(key)) {
+                    a.push(json!(key));
+                }
+            }
+            return s.depart_lines.get(key).cloned();
+        }
+        let done = self.done();
+        match key {
+            "sakura" => {
+                if cid == "valley" && !self.flagb("sakura_named") {
+                    self.set_flag("sakura_named", json!(true));
+                    // 名付けの場面はムービー（event_movies の sakura）。セリフはそのあとの話
+                    self.event("sakura");
+                    self.say(w, sc::SAKURA, "ほんでなトワ！この谷の向こうに古い基地があんねんけど落石でふさがってて通られへんねん！うち？うちは見る係！");
+                    self.say(w, sc::TOWA, "見てるだけなんだ。");
+                    return Some("サクラ「よろしくなトワ！ええ名前やろ！つけたんうちやで！」".into());
+                }
+                if matches!(cid, "repair" | "launch") {
+                    return Some("サクラ「ルミナス号めっちゃかっこええやん！特ダネ写真撮っといたるわ！あっ指写ってもうた！」".into());
+                }
+                if done {
+                    return Some("サクラ「トワ！次の特ダネ待ってるからな！前のはもう三回売ってもうたわ！」".into());
+                }
+                return Some("サクラ「特ダネってどこに落ちてるんやろなあ。あっトワ！がんばりや！うちも探すんがんばる！」".into());
+            }
+            "mikaga" => {
+                if cid == "port" && !self.flagb("met") {
+                    self.set_flag("met", json!(true));
+                    self.say(w, sc::MIKAGA, "お茶を淹れたんだけど何杯目かは聞かないでね。待ってる間ってほかにすることがないんだよ。");
+                    return Some("ミカガ「わたしの目の色のことは今は置いておいて座って。あなたと同じだって言いたいのはわかるから」".into());
+                }
+                if done {
+                    return Some("ミカガ「行っておいで。今度は見届けるから振り返らなくていいよ。振り返ってもいるけど」".into());
+                }
+                return None;
+            }
+            "kensu" if cid == "fleet" => {
+                if !self.flagb("kensu") {
+                    self.set_flag("kensu", json!(true));
+                    self.say(w, sc::KENSU, "迎撃の制御は艦橋の前のコンピューターだ。P で開いて砲塔の向きを決めてくんな。俺に触らせると艦が沈むって評判でね。");
+                    self.say(w, sc::KENSU, "撃ち方は任せるぜ。なあに昔も似たような戦場があって似たような止め方をしたもんだ。四十隻ばかり足りなくなったがね。");
+                    return Some("ケンス「頼りにしてるぜトワ。艦王さまがこう言うのは生涯で二百回目くれえだ」".into());
+                }
+                return Some("ケンス「矢印を見な。ミサイルの方を向けば当たる。人生と違って話が早えだろ」".into());
+            }
+            "kingi" if cid == "reaccel" => {
+                if self.events_has("collapse") {
+                    return Some("キンギ「悪いのう。ちいと休ませてもらうわ。煙草は持っとくだけじゃけえ見逃せ」".into());
+                }
+                return Some("キンギ「解体はわしの仕事じゃ。壊すんにも救うんにも使えるとは知らんかったわ。教えといてくれや」".into());
+            }
+            "donachi" if cid == "reaccel" => return Some("ドナチ「無謀だね。楽譜のない連弾だ。だからぼくの指が熱くなる」".into()),
+            _ => {}
+        }
+        if done {
+            let line = match key {
+                "kingi" => "キンギ「火ぃつけられんのよ。医者がやかましゅうてのう。くわえるだけなら肺も文句は言わんけえ」",
+                "kensu" => "ケンス「艦王さまの新しい伝説ができちまったな。主役はおまえさんだが語るのは俺だ」",
+                "sirotsu" => "シロツ「あん時とおんなじやった。撃ち方の止まった瞬間に全部わかったばい。わかったけん泣いたとは内緒やけんね」",
+                "nekosa" => "先生「あの計算は合っていました！欣喜雀躍です！ですが半信半疑なのでもう一回確かめてもいいですか？」",
+                "dabai" => "ダバイ「あのポッドの設計の癖に見覚えがあるんです。いえなんでもないです。僕の見覚えはだいたい悪い知らせなので」",
+                "rutero" => "ルテロ「ありがとうねあたしの都市を取り戻してくれて！作るわよもっとすごいのを次は！泣いてないわよこれは設計に使う水よ！」",
+                "siyama" => "シヤマ「家と向き合うよ。「呑気と見える人々も心の底を叩いて見ると、どこか悲しい音がする」というからわたしの家も一度叩いてみる」",
+                "donachi" => "ドナチ「守るために飛ぶのも悪くないね。弱い音ほど指に力がいる。火の番に似ているよ」",
+                _ => return None,
+            };
+            return Some(line.into());
+        }
+        None
     }
 }
 
@@ -2591,82 +2788,13 @@ impl Addon for StoryAddon {
         if !self.active {
             return None;
         }
-        let cid = self.cid();
-        let s = script();
-        if cid == "depart" {
-            if !self.flag("talked").is_array() {
-                self.set_flag("talked", json!([]));
-            }
-            if let Some(a) = self.st["flags"]["talked"].as_array_mut() {
-                if !a.iter().any(|x| x.as_str() == Some(key)) {
-                    a.push(json!(key));
-                }
-            }
-            return s.depart_lines.get(key).cloned();
+        let n0 = self.st["n"].as_i64().unwrap_or(0);
+        let msg = self.npc_line(w, key)?;
+        if let Some((who, text)) = split_reply(&msg) {
+            let (who, text) = (who.to_string(), text.to_string());
+            self.reply(w, &who, &text, n0);
         }
-        let done = self.done();
-        match key {
-            "sakura" => {
-                if cid == "valley" && !self.flagb("sakura_named") {
-                    self.set_flag("sakura_named", json!(true));
-                    // 名付けの場面はムービー（event_movies の sakura）。セリフはそのあとの話
-                    self.event("sakura");
-                    self.say(w, sc::SAKURA, "ほんでなトワ！この谷の向こうに古い基地があんねんけど落石でふさがってて通られへんねん！うち？うちは見る係！");
-                    self.say(w, sc::TOWA, "見てるだけなんだ。");
-                    return Some("サクラ「よろしくなトワ！ええ名前やろ！つけたんうちやで！」".into());
-                }
-                if matches!(cid, "repair" | "launch") {
-                    return Some("サクラ「ルミナス号めっちゃかっこええやん！特ダネ写真撮っといたるわ！あっ指写ってもうた！」".into());
-                }
-                if done {
-                    return Some("サクラ「トワ！次の特ダネ待ってるからな！前のはもう三回売ってもうたわ！」".into());
-                }
-                return Some("サクラ「特ダネってどこに落ちてるんやろなあ。あっトワ！がんばりや！うちも探すんがんばる！」".into());
-            }
-            "mikaga" => {
-                if cid == "port" && !self.flagb("met") {
-                    self.set_flag("met", json!(true));
-                    self.say(w, sc::MIKAGA, "お茶を淹れたんだけど何杯目かは聞かないでね。待ってる間ってほかにすることがないんだよ。");
-                    return Some("ミカガ「わたしの目の色のことは今は置いておいて座って。あなたと同じだって言いたいのはわかるから」".into());
-                }
-                if done {
-                    return Some("ミカガ「行っておいで。今度は見届けるから振り返らなくていいよ。振り返ってもいるけど」".into());
-                }
-                return None;
-            }
-            "kensu" if cid == "fleet" => {
-                if !self.flagb("kensu") {
-                    self.set_flag("kensu", json!(true));
-                    self.say(w, sc::KENSU, "迎撃の制御は艦橋の前のコンピューターだ。P で開いて砲塔の向きを決めてくんな。俺に触らせると艦が沈むって評判でね。");
-                    self.say(w, sc::KENSU, "撃ち方は任せるぜ。なあに昔も似たような戦場があって似たような止め方をしたもんだ。四十隻ばかり足りなくなったがね。");
-                    return Some("ケンス「頼りにしてるぜトワ。艦王さまがこう言うのは生涯で二百回目くれえだ」".into());
-                }
-                return Some("ケンス「矢印を見な。ミサイルの方を向けば当たる。人生と違って話が早えだろ」".into());
-            }
-            "kingi" if cid == "reaccel" => {
-                if self.events_has("collapse") {
-                    return Some("キンギ「悪いのう。ちいと休ませてもらうわ。煙草は持っとくだけじゃけえ見逃せ」".into());
-                }
-                return Some("キンギ「解体はわしの仕事じゃ。壊すんにも救うんにも使えるとは知らんかったわ。教えといてくれや」".into());
-            }
-            "donachi" if cid == "reaccel" => return Some("ドナチ「無謀だね。楽譜のない連弾だ。だからぼくの指が熱くなる」".into()),
-            _ => {}
-        }
-        if done {
-            let line = match key {
-                "kingi" => "キンギ「火ぃつけられんのよ。医者がやかましゅうてのう。くわえるだけなら肺も文句は言わんけえ」",
-                "kensu" => "ケンス「艦王さまの新しい伝説ができちまったな。主役はおまえさんだが語るのは俺だ」",
-                "sirotsu" => "シロツ「あん時とおんなじやった。撃ち方の止まった瞬間に全部わかったばい。わかったけん泣いたとは内緒やけんね」",
-                "nekosa" => "先生「あの計算は合っていました！欣喜雀躍です！ですが半信半疑なのでもう一回確かめてもいいですか？」",
-                "dabai" => "ダバイ「あのポッドの設計の癖に見覚えがあるんです。いえなんでもないです。僕の見覚えはだいたい悪い知らせなので」",
-                "rutero" => "ルテロ「ありがとうねあたしの都市を取り戻してくれて！作るわよもっとすごいのを次は！泣いてないわよこれは設計に使う水よ！」",
-                "siyama" => "シヤマ「家と向き合うよ。「呑気と見える人々も心の底を叩いて見ると、どこか悲しい音がする」というからわたしの家も一度叩いてみる」",
-                "donachi" => "ドナチ「守るために飛ぶのも悪くないね。弱い音ほど指に力がいる。火の番に似ているよ」",
-                _ => return None,
-            };
-            return Some(line.into());
-        }
-        None
+        Some(msg)
     }
 
     fn on_dig(&mut self, w: &mut World, hit: &Hit, _resource: &str) {
@@ -2786,6 +2914,7 @@ impl Addon for StoryAddon {
         let s0 = || args.first().and_then(|a| a.as_str()).unwrap_or("").to_string();
         match path {
             "talk" => Some(self.talk(w, &s0()).map(Val::String).unwrap_or(Val::Null)),
+            "replied" => Some(json!(self.replied(&s0()))),
             "movie_done" => {
                 self.movie_done(&s0());
                 Some(Val::Null)
@@ -2840,16 +2969,15 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 今のワールドを章 ch の始めとして保存する
+/// 今のワールドを章 ch の始めとして保存する。中身を集めるところまでここで行い、書き出しは裏で進める（遊んでいる画面を止めない）
 pub fn save_chapter(w: &mut World, ch: usize) -> Result<(), String> {
+    crate::util::bg::wait();
     let base = w.dir.join(CHAPTER_DIR);
     let d = base.join(format!("{ch:02}"));
     let tmp = base.join(format!("{ch:02}.tmp"));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    for (fname, data) in w.snapshot(true) {
-        std::fs::write(tmp.join(&fname), serde_json::to_string(&data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    }
+    let snap = w.snapshot(true);
     let sd = w.dir.join("scripts");
     if sd.exists() {
         copy_dir(&sd, &tmp.join("scripts")).map_err(|e| e.to_string())?;
@@ -2857,15 +2985,45 @@ pub fn save_chapter(w: &mut World, ch: usize) -> Result<(), String> {
     let s = script();
     let saved = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let id = s.chapters.get(ch).map_or("", |c| c.id.as_str());
+    crate::util::bg::run(move || {
+        if let Err(e) = write_chapter(snap, ch, id, saved, &tmp, &d) {
+            log::error!(target: "story", "章のオートセーブに失敗: {e}");
+        }
+    });
+    Ok(())
+}
+
+/// 集めた中身を tmp に書いてから、章のフォルダ d と置き換える（途中で落ちても前の物が残る）
+fn write_chapter(snap: Vec<(String, Val)>, ch: usize, id: &str, saved: f64, tmp: &Path, d: &Path) -> Result<(), String> {
+    for (fname, data) in snap {
+        std::fs::write(tmp.join(&fname), serde_json::to_string(&data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
     std::fs::write(tmp.join("info.json"), json!({"ch": ch, "id": id, "saved": saved}).to_string()).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::rename(&tmp, &d).map_err(|e| e.to_string())?;
+    // 書いた直後のファイルをウイルス対策などが開いていると、置き換えを断られる：少し待ってやり直す
+    let mut n = 0;
+    loop {
+        let r = if d.exists() { std::fs::remove_dir_all(d) } else { Ok(()) }.and_then(|_| std::fs::rename(tmp, d));
+        match r {
+            Ok(()) => break,
+            Err(_) if n >= 50 => {
+                // それでも断られるなら、中身を上から写す（古い保存だけが残るよりよい）
+                copy_dir(tmp, d).map_err(|e| e.to_string())?;
+                let _ = std::fs::remove_dir_all(tmp);
+                break;
+            }
+            Err(_) => {
+                n += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
     log::info!(target: "story", "章のオートセーブ: {}", d.display());
     Ok(())
 }
 
 /// {章の番号: 保存した時刻}
 pub fn chapter_saves(world_dir: &Path) -> std::collections::BTreeMap<usize, f64> {
+    crate::util::bg::wait(); // 書いている途中の物も数える
     let mut out = std::collections::BTreeMap::new();
     let Ok(rd) = std::fs::read_dir(world_dir.join(CHAPTER_DIR)) else { return out };
     for e in rd.flatten() {
@@ -2883,6 +3041,7 @@ pub fn chapter_saves(world_dir: &Path) -> std::collections::BTreeMap<usize, f64>
 
 /// 章のオートセーブをワールドのフォルダに戻す（読み込み直すのは画面側）。戻す前のファイルは chapters/_before/ に
 pub fn restore_chapter(world_dir: &Path, ch: usize) -> Result<(), String> {
+    crate::util::bg::wait();
     let src = world_dir.join(CHAPTER_DIR).join(format!("{ch:02}"));
     if !src.join("info.json").exists() {
         return Err(format!("章 {ch} のオートセーブがありません"));

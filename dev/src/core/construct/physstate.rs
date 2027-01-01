@@ -189,8 +189,8 @@ pub type VKey = (u64, usize);
 pub struct MeshSlots {
     /// (鍵, メッシュ)
     pub cache: [Option<((u64, usize, u64), Arc<ShapeMesh>)>; 2],
-    /// 裏で作っているメッシュ
-    pub jobs: [Option<((u64, usize, u64), mpsc::Receiver<Arc<ShapeMesh>>)>; 2],
+    /// 裏で作っているメッシュ（Mutex：構築物をほかのスレッドから読めるように。保存のとき）
+    pub jobs: [Option<((u64, usize, u64), std::sync::Mutex<mpsc::Receiver<Arc<ShapeMesh>>>)>; 2],
 }
 
 /// 物理の覚え

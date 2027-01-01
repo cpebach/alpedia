@@ -480,15 +480,12 @@ pub fn crane_starter() -> Val {
     program(vec![start, tick])
 }
 
-/// クレーンの手順を足したもの（テストと、ヒントの見本）
+/// クレーンの手順を足したもの（テストと、ヒントの見本）。見本の扉の手順はそのまま、下に 4 つ足すだけ（速さはブロックの始めの値）
 pub fn crane_solution() -> Val {
     let mut p = crane_starter();
-    p["scripts"][1]["body"] = json!([
-        rotate_to("扉のモーター", 90.0, 60.0), wait(1.5),
-        rotate_to("クレーンの旋回", 180.0, 60.0), wait(3.5),
-        rotate_to("クレーンの旋回", 0.0, 60.0), wait(3.5),
-        rotate_to("扉のモーター", 0.0, 60.0), wait(1.5),
-    ]);
+    if let Some(b) = p["scripts"][1]["body"].as_array_mut() {
+        b.extend([rotate_to("クレーンの旋回", 180.0, 45.0), wait(4.0), rotate_to("クレーンの旋回", 0.0, 45.0), wait(4.0)]);
+    }
     p
 }
 

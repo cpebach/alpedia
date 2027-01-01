@@ -6,12 +6,12 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::time::Instant;
 
 use crate::client::gfx::{find_font, Gfx};
 use crate::client::menu::{worlds, MainMenu, MenuCtx, MenuHost, MenuNotice, MenuOut, NoHost};
 use crate::client::sound;
 use crate::client::ui::Ui;
+use crate::util::clock::Moment as Instant;
 use crate::util::{paths, Val, ValExt};
 
 /// 1 フレームの時間の上限（秒。止まっていた後に物が飛ばないように）
@@ -71,6 +71,10 @@ pub trait GameScene {
     fn frame(&mut self, app: &mut AppCtx, dt: f64) -> SceneResult;
     /// 閉じる（save なら保存してから）。通信を閉じ、作った物を消す
     fn close(&mut self, app: &mut AppCtx, save: bool);
+    /// 中身を型で取り出す（自動プレイ・試し用）
+    fn as_any(&mut self) -> Option<&mut dyn Any> {
+        None
+    }
 }
 
 /// ワールドを開けなかった理由
@@ -142,9 +146,14 @@ fn parse_autoshot() -> Vec<(String, u64)> {
 impl App {
     /// 窓を開き、アイコン・フォント・音を用意する（まだ画面は無い。[`App::open_menu`] か [`App::play`] で）
     pub fn new(cfg: Val) -> Result<App, String> {
+        Self::open(cfg, true)
+    }
+
+    /// visible=false なら見えない窓（録画。描く先は gfx.set_target で決める）
+    pub fn open(cfg: Val, visible: bool) -> Result<App, String> {
         let w = cfg.get("window").cloned().unwrap_or(Val::Null);
         let (ww, wh) = (w.i("width", 1280).max(64) as u32, w.i("height", 720).max(64) as u32);
-        let mut gfx = Gfx::new(ww, wh, "Alpedia", w.b("vsync", true), true).map_err(|e| format!("窓を開けません: {e}"))?;
+        let mut gfx = Gfx::new(ww, wh, "Alpedia", w.b("vsync", true), visible).map_err(|e| format!("窓を開けません: {e}"))?;
         let icon = paths::sauce().join("textures").join("alpedia.ico");
         if !gfx.set_icon(&icon.to_string_lossy()) {
             log::warn!(target: "app", "アイコンを読めません: {}", icon.display());
@@ -265,6 +274,14 @@ impl App {
                 let notice = (!la.status.is_empty()).then(|| MenuNotice::Error(la.status.clone()));
                 self.open_menu(notice);
             }
+        }
+    }
+
+    /// 遊ぶ画面（型 S のとき。自動プレイ・試し用）
+    pub fn scene<S: 'static>(&mut self) -> Option<&mut S> {
+        match &mut self.mode {
+            Mode::Game(s) => s.as_any()?.downcast_mut::<S>(),
+            _ => None,
         }
     }
 

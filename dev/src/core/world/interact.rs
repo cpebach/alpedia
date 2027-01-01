@@ -33,6 +33,57 @@ impl World {
         (flying, td)
     }
 
+    /// 人の体（足・胴・頭の 3 球）が、足の球の中心を p にして入る
+    fn body_fits(&mut self, k: usize, p: V3) -> bool {
+        let (up, r, h) = (self.players[k].up, self.players[k].radius(), self.players[k].height());
+        let top = h - 2.0 * r;
+        [0.0, top * 0.5, top].iter().all(|off| {
+            let c = v3::madd(p, up, *off);
+            self.planets.iter().all(|pl| pl.sdf_grad(&[c], crate::phys::shape_api::SDF_EPS).0[0] > r * 0.8)
+                && self.voxel_contacts(c, r * 0.95).is_empty()
+                && self.push_sphere(c, r * 0.95).is_empty()
+        })
+    }
+    /// 席を降りた所が狭くて立てないとき、いちばん近い立てる場所へ出す（傾いて着いたロケットなどで、壁に挟まって出られなくなる。X-116）
+    fn step_out(&mut self, k: usize) {
+        let (p0, up) = (self.players[k].pos, self.players[k].up);
+        if self.body_fits(k, p0) {
+            return;
+        }
+        let x = v3::unit(v3::cross(up, if up[0].abs() < 0.8 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }));
+        let y = v3::cross(up, x);
+        let mut spots = vec![];
+        for d in 0..14 {
+            let d = d as f64 * 0.5;
+            for h in -4..9 {
+                let h = h as f64 * 0.5;
+                for a in 0..if d == 0.0 { 1 } else { 12 } {
+                    let a = a as f64 * std::f64::consts::PI / 6.0;
+                    let q = v3::madd(v3::madd(v3::madd(p0, x, d * a.cos()), y, d * a.sin()), up, h);
+                    spots.push(((d * d + h * h).sqrt(), q));
+                }
+            }
+        }
+        spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best: Option<(f64, V3)> = None;
+        for (l, q) in spots {
+            if best.map_or(false, |b| b.0 <= l) {
+                break;
+            }
+            if self.body_fits(k, q) {
+                // 高い所より、すぐ下に足場のある所
+                let drop = self.raycast(q, v3::scl(up, -1.0), 6.0).map_or(6.0, |h| h.t);
+                let s = l + drop * 0.5;
+                if best.map_or(true, |b| s < b.0) {
+                    best = Some((s, q));
+                }
+            }
+        }
+        if let Some((_, q)) = best {
+            self.players[k].pos = q;
+        }
+    }
+
     /// E：座っていれば降りる。機器なら座る・MOD・ベッド・タンクの中身・アクチュエーター・機器ごとの動作。ブロックなら説明
     pub fn interact(&mut self, hit: Option<&Hit>) {
         if crate::net::sync::is_client(self) {
@@ -44,6 +95,7 @@ impl World {
         let k = self.actor.min(self.players.len() - 1);
         if self.players[k].seated.is_some() {
             self.players[k].seated = None;
+            self.step_out(k);
             self.message("操縦席から降りました");
             return;
         }

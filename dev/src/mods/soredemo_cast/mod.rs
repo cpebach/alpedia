@@ -214,6 +214,15 @@ impl Addon for CastAddon {
     }
     crate::addon_any!();
 
+    /// 月にいる人物は、月の公転といっしょに動く（動かさないと、月が毎秒 260 m ほどで離れていく）
+    fn on_orbit(&mut self, moved: &dyn Fn(V3) -> V3) {
+        for n in self.npcs.values_mut() {
+            let p = moved(n.pos);
+            n.target = n.target.map(|t| v3::add(t, v3::sub(p, n.pos)));
+            n.pos = p;
+        }
+    }
+
     /// 毎ティック：歩く
     fn before_physics(&mut self, _world: &mut World, dt: f64) -> HashSet<String> {
         for n in self.npcs.values_mut() {

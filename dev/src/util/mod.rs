@@ -6,5 +6,7 @@ pub mod log;
 pub mod rng;
 pub mod v3;
 pub mod clipboard;
+pub mod bg;
+pub mod clock;
 
 pub use val::{Val, ValExt, Dict};

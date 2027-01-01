@@ -136,12 +136,14 @@ impl World {
             return;
         }
         // MOD の景色の箱（月の港など）
+        let moved = |p: V3| frame_index(&old, p).map_or(p, |i| v3::add(p, delta[i]));
         self.each_addon(|a, _| {
             if let Some(sc) = a.scenes_mut() {
                 for s in sc.iter_mut() {
                     s.follow();
                 }
             }
+            a.on_orbit(&moved); // 人物など
         });
         let vel_of = |f: i64| -> V3 { if f >= 0 { st[f as usize].1 } else { [0.0; 3] } };
         // 構築物

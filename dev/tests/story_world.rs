@@ -44,6 +44,7 @@ impl Tmp {
 
 impl Drop for Tmp {
     fn drop(&mut self) {
+        alpedia::util::bg::wait(); // 裏で書いている章の保存が終わってから消す
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

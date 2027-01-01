@@ -5,10 +5,10 @@
 //! （遊ぶ画面が PlayCtx::hold を見る。マルチプレイ中は止めない）。読めないときは、名前だけ出してすぐ終わる。
 
 use std::path::PathBuf;
-use std::time::Instant;
 
 use serde_json::json;
 
+use crate::util::clock::Moment as Instant;
 use crate::client::addon::PlayCtx;
 use crate::client::panels::w::{rgba, ta, GREY};
 use crate::client::sound;

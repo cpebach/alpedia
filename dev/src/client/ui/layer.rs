@@ -151,6 +151,8 @@ struct Widget {
     look: Option<Look>,
     tip: Option<String>,
     field: Option<usize>,
+    /// ボタンの文字（自動プレイが名前で探す）
+    label: String,
 }
 
 struct Field {
@@ -167,6 +169,7 @@ struct Field {
 
 struct TextItem {
     text: Text,
+    s: String,
     st: Txt,
     x: f64,
     y: f64,
@@ -180,6 +183,8 @@ pub struct Layer {
     widgets: Vec<Widget>,
     fields: Vec<Field>,
     texts: Vec<TextItem>,
+    /// 目印（光らせているヒントの場所など）：名前と四角
+    marks: Vec<(String, [f64; 4])>,
     wheels: Vec<([f64; 4], Rc<dyn Fn(f64) -> Act>)>,
     focus: Option<usize>,
     hover: Option<usize>,
@@ -194,7 +199,7 @@ pub struct Layer {
 impl Layer {
     pub(super) fn new(gfx: &mut Gfx, base_bin: i32) -> Layer {
         let root = gfx.node(crate::client::gfx::ROOT);
-        Layer { root, base_bin, seq: 0, widgets: vec![], fields: vec![], texts: vec![], wheels: vec![], focus: None, hover: None,
+        Layer { root, base_bin, seq: 0, widgets: vec![], fields: vec![], texts: vec![], marks: vec![], wheels: vec![], focus: None, hover: None,
                 pressed: None, mem: HashMap::new(), mem_focus: None, hover_t: 0.0, tip: None }
     }
 
@@ -216,6 +221,7 @@ impl Layer {
         self.widgets.clear();
         self.fields.clear();
         self.texts.clear();
+        self.marks.clear();
         self.wheels.clear();
         self.focus = None;
         self.hover = None;
@@ -328,9 +334,30 @@ impl Layer {
     // ---- 文字 ----
     pub(super) fn set_text(&mut self, gfx: &mut Gfx, id: TextId, s: &str) {
         if let Some(t) = self.texts.get_mut(id.0) {
+            t.s = s.to_string();
             let (w, h) = t.text.set(gfx, s, t.st.size, t.st.color, t.st.wrap, t.st.align, t.st.pad);
             draw::place_text(gfx, &t.text, t.x, t.y, &t.st, w, h);
         }
+    }
+
+    /// 名前（ボタンの文字・入力欄の key・目印・文字）の四角。手前の物から探す
+    pub(super) fn find(&self, name: &str) -> Option<[f64; 4]> {
+        if let Some((_, r)) = self.marks.iter().rev().find(|(n, _)| n == name) {
+            return Some(*r);
+        }
+        if let Some(w) = self.widgets.iter().rev().find(|w| w.label == name && (w.click.is_some() || w.field.is_some())) {
+            return Some(w.rect);
+        }
+        self.texts.iter().rev().find(|t| t.s == name).map(|t| {
+            let (w, h) = t.text.size();
+            let (x, y) = (t.x - w * t.st.anchor.0, t.y + h * t.st.anchor.1);
+            [x, y - h, x + w, y]
+        })
+    }
+    /// 部品の名前の一覧（調べる用）
+    pub(super) fn names(&self) -> Vec<String> {
+        self.marks.iter().map(|m| format!("目印:{}", m.0)).chain(self.widgets.iter().filter(|w| !w.label.is_empty()).map(|w| format!("ボタン:{}", w.label)))
+            .chain(self.texts.iter().map(|t| format!("文字:{}", t.s))).collect()
     }
 
     // ---- マウス ----
@@ -461,6 +488,11 @@ impl<'a> Builder<'a> {
         self.layer.widgets.len() - 1
     }
 
+    /// 目印を付ける（自動プレイ・試しが [`super::Ui::find`] で探す）
+    pub fn mark(&mut self, name: &str, r: [f64; 4]) {
+        self.layer.marks.push((name.to_string(), r));
+    }
+
     // ---- 形 ----
     /// 色の四角（[x0, y0, x1, y1]）
     pub fn rect(&mut self, r: [f64; 4], c: Rgba) -> usize {
@@ -499,7 +531,7 @@ impl<'a> Builder<'a> {
     pub fn text(&mut self, s: &str, x: f64, y: f64, st: Txt) -> TextId {
         let bin = self.layer.bin(2);
         let (t, _, _) = draw::make_text(self.gfx, self.layer.root, s, x, y, &st, bin);
-        self.layer.texts.push(TextItem { text: t, st, x, y });
+        self.layer.texts.push(TextItem { text: t, s: s.to_string(), st, x, y });
         TextId(self.layer.texts.len() - 1)
     }
     /// 文字の大きさ (幅, 高さ)
@@ -530,15 +562,16 @@ impl<'a> Builder<'a> {
             look: Some(Look { mesh, rect: r, base }),
             tip: st.tip,
             field: None,
+            label: label.to_string(),
         })
     }
     /// 押せる所（見えない）
     pub fn click_area(&mut self, r: [f64; 4], act: Act) -> usize {
-        self.add(Widget { rect: r, click: Some(Click::Act(act)), right: None, look: None, tip: None, field: None })
+        self.add(Widget { rect: r, click: Some(Click::Act(act)), right: None, look: None, tip: None, field: None, label: String::new() })
     }
     /// 押した場所の割合（0〜1、左下が 0）を受け取る所（見えない）
     pub fn click_at(&mut self, r: [f64; 4], f: impl Fn(f64, f64) -> Act + 'static) -> usize {
-        self.add(Widget { rect: r, click: Some(Click::At(Rc::new(f))), right: None, look: None, tip: None, field: None })
+        self.add(Widget { rect: r, click: Some(Click::At(Rc::new(f))), right: None, look: None, tip: None, field: None, label: String::new() })
     }
     /// 部品に説明を付ける
     pub fn tip(&mut self, widget: usize, s: &str) {
@@ -548,7 +581,7 @@ impl<'a> Builder<'a> {
     }
     /// 説明だけの所（押しても何もしない）
     pub fn tip_area(&mut self, r: [f64; 4], s: &str) -> usize {
-        self.add(Widget { rect: r, click: None, right: None, look: None, tip: Some(s.to_string()), field: None })
+        self.add(Widget { rect: r, click: None, right: None, look: None, tip: Some(s.to_string()), field: None, label: String::new() })
     }
     /// ホイールを回すと動く所（d：回した量、上が正）
     pub fn wheel(&mut self, r: [f64; 4], f: impl Fn(f64) -> Act + 'static) {
@@ -574,7 +607,7 @@ impl<'a> Builder<'a> {
         if focus {
             self.layer.focus = Some(fi);
         }
-        self.add(Widget { rect: r, click: None, right: None, look: Some(Look { mesh, rect: r, base: st.color }), tip: None, field: Some(fi) })
+        self.add(Widget { rect: r, click: None, right: None, look: Some(Look { mesh, rect: r, base: st.color }), tip: None, field: Some(fi), label: key.to_string() })
     }
 
     // ---- 値の行 ----
@@ -617,6 +650,7 @@ impl<'a> Builder<'a> {
             look: Some(Look { mesh, rect: bar, base: color::rgb(0.35, 0.38, 0.42) }),
             tip: None,
             field: None,
+            label: String::new(),
         });
         let _ = wi;
         let kx = x0 + (x1 - x0) * idx as f64 / ((n - 1).max(1)) as f64;

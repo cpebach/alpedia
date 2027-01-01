@@ -22,6 +22,10 @@ pub struct Player {
     pub frame: i64,
     pub up: V3,
     pub on_ground: bool,
+    /// 物の間に挟まって、足が着かないまま落ちずに止まっている秒数
+    pub wedged: f64,
+    /// 触れている物から見た上下の速さ（ならした値）
+    pub sink: f64,
     pub ground_vel: V3,
     /// 座っている操縦席（構築物の id, セル）
     pub seated: Option<(String, [i64; 3])>,
@@ -72,6 +76,8 @@ impl Player {
             frame: -2,
             up: [0.0, 1.0, 0.0],
             on_ground: false,
+            wedged: 0.0,
+            sink: 0.0,
             ground_vel: [0.0; 3],
             seated: None,
             inventory: indexmap::IndexMap::new(),
@@ -248,6 +254,8 @@ impl Player {
         } else if !flying && v3::norm(mv) > 0.0 {
             vel = v3::madd(vel, mv, 2.0 * dt); // 空中での僅かな制御
         }
+        let from = pos;
+        let mut touch: Option<V3> = None; // 触れている物の速度
         pos = v3::madd(pos, vel, dt);
         let mut on_ground = false;
         let mut ground_vel = [0.0; 3];
@@ -280,6 +288,7 @@ impl Player {
                     pos = v3::add(pos, it.push);
                     let n = it.normal;
                     let vb = if it.owner.is_moving() { it.owner.point_velocity(pos) } else { [0.0; 3] };
+                    touch = Some(vb);
                     let vn = v3::dot(v3::sub(vel, vb), n);
                     if vn < 0.0 {
                         vel = v3::madd(vel, n, -vn);
@@ -331,6 +340,7 @@ impl Player {
                 let gn = v3::norm(world.gravity(center));
                 let Some(c) = world.constructs.get_mut(&cid) else { continue };
                 let vv = if c.vel.len() >= 8 * i + 8 { mean8(&c.vel[8 * i..8 * i + 8]) } else { [0.0; 3] };
+                touch = Some(vv);
                 let vn = v3::dot(v3::sub(vel, vv), n);
                 if vn < 0.0 {
                     vel = v3::madd(vel, n, -vn);
@@ -348,7 +358,23 @@ impl Player {
                 }
             }
         }
+        // 物の間に挟まって足が着かない：そのままでは歩くことも跳ぶこともできないので、立っているのと同じに扱う（X-116）
+        let mut wedged = world.players[k].wedged;
+        match touch.filter(|_| !on_ground && !flying && in_water <= 0.0 && v3::norm(g) > 0.1) {
+            Some(tv) => {
+                let sink = v3::dot(v3::sub(v3::scl(v3::sub(pos, from), 1.0 / dt.max(1e-6)), tv), up);
+                let me = &mut world.players[k];
+                me.sink += (sink - me.sink) * (dt * 6.0).min(1.0);
+                wedged = if me.sink.abs() < 0.25 { (wedged + dt).min(0.6) } else { (wedged - 2.0 * dt).max(0.0) };
+                if wedged > 0.3 {
+                    on_ground = true;
+                    ground_vel = tv;
+                }
+            }
+            None => wedged = if on_ground { 0.0 } else { (wedged - dt).max(0.0) },
+        }
         let p = &mut world.players[k];
+        p.wedged = wedged;
         p.pos = pos;
         p.vel = vel;
         p.on_ground = on_ground;
