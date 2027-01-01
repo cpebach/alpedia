@@ -268,6 +268,8 @@ mod tests {
         assert_eq!(world_mode_text(&w), "ストーリー vol.1：第2章");
         let w = WorldInfo { story: Some(("story2", serde_json::json!({"built": true, "ch": 0}))), ..Default::default() };
         assert_eq!(world_mode_text(&w), "ストーリー vol.2：序章");
+        let w = WorldInfo { story: Some(("story3", serde_json::json!({"built": true, "ch": 5}))), ..Default::default() };
+        assert_eq!(world_mode_text(&w), "ストーリー vol.3：第5章");
     }
 }
 

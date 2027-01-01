@@ -1,4 +1,4 @@
-//! docs/ストーリー台本.md（vol.1）と docs/ストーリー台本 vol2.md を、物語の MOD の台本（script.json）から作り直す。
+//! docs/ストーリー台本.md（vol.1）と docs/ストーリー台本 vol2.md・vol3.md を、物語の MOD の台本（script.json）から作り直す。
 //! `alpedia-tools make-story-doc [--out <フォルダ>]`（既定はリポジトリの docs/）
 
 use crate::mods::story::flow::{Book, BOOKS};
@@ -52,9 +52,28 @@ const COND2: &[(&str, &str)] = &[
     ("scope", "望遠鏡を E"), ("order", "望遠鏡をのぞき 3 人と話したあとに、命令書を E"),
 ];
 
+/// 同じく vol.3（書いていない物は「その人・物に話しかけた」）
+const COND3: &[(&str, &str)] = &[
+    ("guests", "来賓の卓を 3 つとも E"), ("shelf", "来賓の話を聞いたあとに、本棚で正しい続きを選んだ"), ("ledger", "本棚が開いたあとに、帳面を E"),
+    ("ride", "乗り物（第1章はホバーカー、第6章はロボット）の席に座っている"), ("gates", "光る輪 5 つを順にくぐった（ミサイルが追ってくる。当たっても止まらない）"),
+    ("reach", "輪を全部くぐって、工房の入口から 17 m 以内"), ("parts", "ポッドの残骸を 3 か所とも E（済むと爆薬の 80 秒が始まる）"),
+    ("bombs", "赤い爆薬 5 つが無い（時間切れなら不発で、5 つとも付き直す）"), ("order", "爆薬を外したあとに、発注書を E"), ("siyama", "シヤマと話した（第2章は発注書を読んだあと）"),
+    ("q1", "証言台で、進む答えを選んだ"), ("q2", "証言台で、進む答えを選んだ"), ("q3", "証言台で、進む答えを選んだ"), ("box", "3 つの問いに答えたあとに、記録箱を E"),
+    ("tani", "議員の席で、納得する答えを選んだ"), ("hama", "議員の席で、納得する答えを選んだ"), ("ishi", "議員の席で、納得する答えを選んだ"),
+    ("vote", "議員 3 人・ケンスと話したあとに、投票台を E"), ("helm", "アルテミスの操舵席に座っている"),
+    ("scan", "先頭の艦の 55 m 以内で、艦の方（20° 以内）を合わせて 4 秒見た（それまで主砲は撃てない）"), ("sink", "無人の艦を、第5章は 8 隻・第8章は 12 隻沈めた"),
+    ("drones", "無人機を 10 機落とした（使節船の残りが 0 になっても、60 % から続く）"), ("copy", "黒い機体を止めた"),
+    ("father1", "当主の椅子で、進む答えを選んだ"), ("father2", "当主の椅子で、進む答えを選んだ"), ("father3", "当主の椅子で、進む答えを選んだ"),
+    ("clock", "3 回話したあとに、時計台を E"), ("relay", "時計台を開けたあとに、中継塔の赤い留め具 6 つを外した（ほかを外すと元に戻る）"),
+    ("shield", "盾の発生器 4 つを壊した（艦首砲は、赤い線が出て 2.6 秒あとに撃ってくる）"), ("guns", "背の砲台 6 つを壊した"), ("cores", "冷却柱 4 本を壊した"),
+    ("escape", "25 秒以内に光る輪に着いた（間に合わなければ、時間がもう一度始まる）"), ("friends", "ケンス・ダバイ・ドナチと話した"),
+    ("ev1", "正しい証拠を出した"), ("ev2", "正しい証拠を出した"), ("ev3", "正しい証拠を出した"), ("name", "読み方を選んだ（どれでもよい）"), ("final", "名簿を読んだあとに、投票台を E"),
+];
+
 fn cond(book: &Book, g: &str) -> &'static str {
     if book.id != "story" {
-        return COND2.iter().find(|(k, _)| *k == g).map_or("話しかけた（E）", |x| x.1);
+        let c = if book.id == "story2" { COND2 } else { COND3 };
+        return c.iter().find(|(k, _)| *k == g).map_or("話しかけた（E）", |x| x.1);
     }
     COND.iter().find(|(k, _)| *k == g).map_or("", |x| x.1)
 }
@@ -84,7 +103,7 @@ pub fn render(book: &Book) -> String {
     .into_iter()
     .collect();
     out.push(s.doc.split("\n\n").nth(1).unwrap_or("").trim().to_string());
-    out.extend(["", "## ムービー", "", if id == "story" { "| 名前（mods/story/movies/） | 章 |" } else { "| 名前（mods/story2/movies/） | 章 |" }, "|---|---|"].map(String::from));
+    out.extend([String::new(), "## ムービー".into(), String::new(), format!("| 名前（mods/{id}/movies/） | 章 |"), "|---|---|".into()]);
     for (k, v) in &s.movies {
         out.push(format!("| `{k}.mp4` | {v} |"));
     }
@@ -178,7 +197,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         None => crate::util::paths::root().parent().map(|p| p.join("docs")).ok_or("docs のフォルダがわかりません")?,
     };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    for (book, file) in BOOKS.iter().zip(["ストーリー台本.md", "ストーリー台本 vol2.md"]) {
+    for (book, file) in BOOKS.iter().zip(["ストーリー台本.md", "ストーリー台本 vol2.md", "ストーリー台本 vol3.md"]) {
         let p = dir.join(file);
         std::fs::write(&p, render(book)).map_err(|e| format!("{}: {e}", p.display()))?;
         println!("書き出し: {}", p.display());

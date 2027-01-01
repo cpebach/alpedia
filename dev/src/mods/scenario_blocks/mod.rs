@@ -76,7 +76,8 @@ impl Default for MissileOpt {
     }
 }
 
-/// 見た目の効果：(種類, 位置, 終点, 時刻)。種類：beam / boom / spark / launch
+/// 見た目の効果：(種類, 位置, 終点, 時刻)。種類：beam / boom / spark / launch、艦隊戦の
+/// lance（太い光）・lance_big・warn（これから撃つ線）・burst・blast（大きな爆発）・charge（撃つ前の赤い光）。_e は敵の色
 pub type Effect = (String, V3, Option<V3>, f64);
 
 /// 知らせを受け取る関数（種類, 情報）

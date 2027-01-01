@@ -51,6 +51,23 @@ python render.py all --audio --install           # 描き直さず、音だけ�
 | `v2_07_founding` | 9章の終わり | 怖い顔の練習と、建国の演説 |
 | `v2_08_amatsu` | 終章の終わり | 骨だけのアマツ。三つ目の番号 |
 
+### ストーリー vol.3（全 10 本、1 本 27〜41 秒）
+
+名前の頭に `v3_` を付けて描き、`dev/mods/story3/movies/` へ入ります。まとめて描くときは `python render.py vol3 --install`。
+
+| ファイル | 章 | 中身 |
+|---|---|---|
+| `v3_01_soiree` | 序章 | 蝋燭と輪の広間。三つの机が同じ歌を歌う夜会 |
+| `v3_02_blueprint` | 2章の終わり | ダバイが、自分の設計図の使われ方を知る |
+| `v3_03_forty` | 3章の終わり | 三十年前の四十隻を、ケンスの側から。四千八十一人 |
+| `v3_04_vote` | 4章の終わり | 賛成百一票。その夜に来た知らせ |
+| `v3_05_mask` | 5章の終わり | 帝国の旗の下は無人だった |
+| `v3_06_piano` | 6章の終わり | キンギの動きの写しと、ドナチの耳 |
+| `v3_07_house` | 7章の終わり | 父の部屋までの十二歩。誤差四パーセント |
+| `v3_08_fleet` | 8章 | 連盟と帝国の合同艦隊。曲がった列 |
+| `v3_09_nocturne` | 9章の終わり | 自爆を止める。誰も落ちなかった静けさ |
+| `v3_10_testimony` | 終章の終わり | 自分の家から名前を読む証言 |
+
 ## 演出の決まり
 
 1. 話す人が替わるたびにカットを切る。アップに入れるのは 1 人だけ。2 人以上は遠景で。
@@ -80,9 +97,9 @@ python render.py all --audio --install           # 描き直さず、音だけ�
 | `cinema/look.py` | 仕上げ：文字カット・字幕・写真・絵画風（油絵・ペン画・水彩）・色・黒帯 |
 | `cinema/fx.py`・`shapes.py` | 煙・光・惑星・星／ブロックの軍艦 |
 | `cinema/mix.py`・`sound.py` | 効果音と環境音を数式で作り、カットに合わせて並べる |
-| `scenes/sets.py`・`sets2.py` | 全部の舞台（`sets2.py` は vol.2） |
+| `scenes/sets.py`・`sets2.py`・`sets3.py` | 全部の舞台（`sets2.py` は vol.2、`sets3.py` は vol.3） |
 | `scenes/cast.py` | 配役（名前・字幕の色・VRM）とポーズ |
-| `scenes/m01_prologue.py` 〜・`v2_01_number.py` 〜 | 各ムービー。1 行が 1 カット。`m.names["nemuri"] = "二号"` で、そこから先の字幕の名前を替えられる |
+| `scenes/m01_prologue.py` 〜・`v2_01_number.py` 〜・`v3_01_soiree.py` 〜 | 各ムービー。1 行が 1 カット。`m.names["nemuri"] = "二号"` で、そこから先の字幕の名前を替えられる |
 
 ```python
 M = m = Movie("08_duel")

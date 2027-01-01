@@ -1,0 +1,6 @@
+{"id": "story3", "name": "シナリオモード（ストーリー vol.3）", "version": "1.0", "builtin": true, "type": "scenario",
+ "requires": ["scenario_blocks", "soredemo_cast", "amatsu"],
+ "description": "ストーリー vol.1 の四か月あとの話「ストーリー vol.3　夜会」（約70分）：地球連盟のシヤマ・ケンス・ダバイ・ドナチを、章ごとに動かす。停戦条約の採決をめぐる議会の攻防、四十隻事件の査問、帝国の旗をつけた無人艦隊との艦隊戦、ロボット戦、そして戦争で食べてきた名家の集まり「夜会」との対決。章の区切りにムービー。章ごとに自動で保存。J で章の一覧。",
+ "world": {"note": "シナリオの舞台（惑星ガイア・軌道都市アマツ・月ルナ・小惑星）で作ります。最初に読み込んだときに舞台ができます",
+           "fixed_terrain": true, "main": "earth", "main_override": {"name": "ガイア", "relief": 0.0, "landmarks": [], "spawn_flat_radius": 190.0, "hill_height": 3.0, "spawn_range": [170.0, 70.0, 70.0]},
+           "settings": {"towns": false, "cleanup": {"enabled": false}, "full_rigid": true, "player": "siyama", "story3": {"built": false}}}}

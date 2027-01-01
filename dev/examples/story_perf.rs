@@ -1,6 +1,7 @@
 //! ストーリーの章ごとに、ワールドの 1 ティックの重さを測る（画面なし）。
 //! `cargo run --release --example story_perf -- [章,章,…] [秒] [ワールドのフォルダ]`（フォルダを渡すと、その写しを章を動かさずに
 //! 測る。章の並びは測る回数になる）：平均・遅い方から 5 %・最大 ms と、起きている構築物。
+//! 巻は環境変数 ALPEDIA_STORY（story ＝ vol.1（既定）・story2 ＝ vol.2・story3 ＝ vol.3）。
 use alpedia::core::newworld;
 use alpedia::core::world::World;
 use alpedia::util::paths;
@@ -19,15 +20,16 @@ fn main() {
     let chs: Vec<i64> = a.get(1).map_or("0,1,2,3,4,5,6,7,8".into(), |s| s.clone()).split(',').filter_map(|x| x.parse().ok()).collect();
     let sec: f64 = a.get(2).and_then(|x| x.parse().ok()).unwrap_or(4.0);
     alpedia::util::log::setup("warn", false);
+    let vol = std::env::var("ALPEDIA_STORY").unwrap_or_else(|_| "story".into());
     let name = format!("t_perf_{}", std::process::id());
     match a.get(3) {
         Some(d) => copy_dir(std::path::Path::new(d), &paths::world_dir(&name)),
-        None => newworld::create_world(&name, &["story".to_string()], None, "earth").map(|_| ()).expect("ワールドを作れる"),
+        None => newworld::create_world(&name, &[vol.clone()], None, "earth").map(|_| ()).expect("ワールドを作れる"),
     }
     let mut w = World::load(&name, alpedia::util::config::defaults()).unwrap_or_else(|e| panic!("読み込めない: {:?}", e.errors));
     for ch in chs {
         if a.get(3).is_none() {
-            w.call_addon("story", "jump", &[json!(ch)]);
+            w.call_addon(&vol, "jump", &[json!(ch)]);
         }
         for _ in 0..90 {
             w.step(1.0 / 60.0, [0.0; 3], false, [0.0; 3]);

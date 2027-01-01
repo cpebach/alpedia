@@ -1,4 +1,4 @@
-//! ストーリーの巻（vol.1・vol.2）で共通の進み方：巻の情報 `Book` と、セリフ・ムービーの記録（状態 `st` を直接さわる関数）。
+//! ストーリーの巻（vol.1〜vol.3）で共通の進み方：巻の情報 `Book` と、セリフ・ムービーの記録（状態 `st` を直接さわる関数）。
 
 use serde_json::json;
 
@@ -18,7 +18,7 @@ pub struct Book {
 }
 
 /// ストーリーの巻の全部（メニューの進み具合・人物との会話が見る）
-pub const BOOKS: [&Book; 2] = [&super::BOOK, &crate::mods::story2::BOOK];
+pub const BOOKS: [&Book; 3] = [&super::BOOK, &crate::mods::story2::BOOK, &crate::mods::story3::BOOK];
 
 /// セリフの記録に 1 つ足す（前のセリフを読み終える頃に出す）。t：今のワールド時刻
 pub fn say(st: &mut Val, t: f64, who: &str, text: &str) {
