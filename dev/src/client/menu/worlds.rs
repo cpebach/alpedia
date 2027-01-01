@@ -18,8 +18,8 @@ pub struct WorldInfo {
     pub mtime: f64,
     pub time: f64,
     pub mode: String,
-    /// ストーリーの進み具合（world.json の "story"）
-    pub story: Option<Val>,
+    /// ストーリーの進み具合（巻の id と、world.json のその欄）
+    pub story: Option<(&'static str, Val)>,
     /// world.json が壊れている
     pub broken: bool,
 }
@@ -44,9 +44,7 @@ pub fn list_worlds() -> Vec<WorldInfo> {
         match read_json(&wj) {
             Ok(s) => {
                 info.time = s.f("time", 0.0);
-                if s.get("story").map_or(false, |v| v.is_object()) {
-                    info.story = s.get("story").cloned();
-                }
+                info.story = crate::core::newworld::story_state(&s).map(|(b, v)| (b.id, v.clone()));
                 // 構築物の数は world.json の要約から（constructs.json は大きいので開かない。A-25）
                 info.constructs = s.get("summary").map(|x| x.i("constructs", 0)).unwrap_or(0);
                 info.mode = s.s("mode", "creative").to_string();
@@ -74,20 +72,18 @@ pub fn list_worlds() -> Vec<WorldInfo> {
 
 /// 一覧に出す遊び方：ストーリーなら今の章、ほかはサバイバル／クリエイティブと構築物の数
 pub fn world_mode_text(w: &WorldInfo) -> String {
-    if let Some(st) = &w.story {
-        if st.b("done", false) {
-            return "ストーリー（クリア）".into();
-        }
-        if !st.b("built", false) {
-            return "ストーリー（はじめから）".into();
-        }
-        let Some(ch) = st.get("ch").and_then(crate::util::val::as_i64) else { return "ストーリー".into() };
-        let mut names: Vec<String> = vec!["序章".into()];
-        names.extend((1..13).map(|k| format!("第{k}章")));
-        names.push("終章".into());
-        names.push("エピローグ".into());
-        let n = if 0 <= ch && (ch as usize) < names.len() { names[ch as usize].clone() } else { ch.to_string() };
-        return format!("ストーリー：{n}");
+    if let Some((id, st)) = &w.story {
+        let Some(b) = crate::mods::story::flow::BOOKS.iter().find(|b| b.id == *id) else { return "ストーリー".into() };
+        let n = if st.b("done", false) {
+            "クリア"
+        } else if !st.b("built", false) {
+            "はじめから"
+        } else {
+            // 章の題「第2章　先生」の番号だけ
+            let k = st.get("ch").and_then(crate::util::val::as_i64).unwrap_or(0).max(0) as usize;
+            (b.script)().chapters.get(k).map_or("", |c| c.title.split('　').next().unwrap_or(""))
+        };
+        return format!("{}：{n}", b.title);
     }
     let mode = if w.mode == "survival" { "サバイバル" } else { "クリエイティブ" };
     format!("{mode}  /  構築物 {}", w.constructs)
@@ -268,8 +264,10 @@ mod tests {
         assert_eq!(dist_text(400.0), "400 m");
         let w = WorldInfo { name: "a".into(), mode: "survival".into(), constructs: 3, ..Default::default() };
         assert_eq!(world_mode_text(&w), "サバイバル  /  構築物 3");
-        let w = WorldInfo { story: Some(serde_json::json!({"built": true, "ch": 2})), ..Default::default() };
-        assert_eq!(world_mode_text(&w), "ストーリー：第2章");
+        let w = WorldInfo { story: Some(("story", serde_json::json!({"built": true, "ch": 2}))), ..Default::default() };
+        assert_eq!(world_mode_text(&w), "ストーリー vol.1：第2章");
+        let w = WorldInfo { story: Some(("story2", serde_json::json!({"built": true, "ch": 0}))), ..Default::default() };
+        assert_eq!(world_mode_text(&w), "ストーリー vol.2：序章");
     }
 }
 

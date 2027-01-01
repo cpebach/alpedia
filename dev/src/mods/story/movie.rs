@@ -16,15 +16,16 @@ use crate::client::ui::{Builder, Cx, Screen, TextId, Txt};
 use crate::media::{self, VideoStream};
 
 use super::client::Playing;
-use super::script::script;
+use super::flow::Book;
 
 const MAX_W: u32 = 1280;
 
-pub fn movie_path(name: &str) -> PathBuf {
-    crate::util::paths::mods().join("story").join("movies").join(format!("{name}.mp4"))
+pub fn movie_path(mod_id: &str, name: &str) -> PathBuf {
+    crate::util::paths::mods().join(mod_id).join("movies").join(format!("{name}.mp4"))
 }
 
 pub struct MoviePlayer {
+    book: &'static Book,
     name: String,
     title: String,
     playing: Playing,
@@ -43,16 +44,16 @@ pub struct MoviePlayer {
 }
 
 impl MoviePlayer {
-    pub fn new(name: &str, playing: Playing) -> MoviePlayer {
-        let title = script().movies.get(name).cloned().unwrap_or_else(|| name.to_string());
-        MoviePlayer { name: name.into(), title, playing, video: None, tex: None, size: (2, 2), aspect: 16.0 / 9.0, error: None, audio: None,
+    pub fn new(book: &'static Book, name: &str, playing: Playing) -> MoviePlayer {
+        let title = (book.script)().movies.get(name).cloned().unwrap_or_else(|| name.to_string());
+        MoviePlayer { book, name: name.into(), title, playing, video: None, tex: None, size: (2, 2), aspect: 16.0 / 9.0, error: None, audio: None,
                       length: 2.5, t0: Instant::now(), started: false, hint: None, dimmed: false, done: false }
     }
 
     /// 開く：映像・音を読む（読めなければ題名だけ）
     fn open(&mut self, gfx: &mut crate::client::gfx::Gfx) {
-        sound::set_override(script().bgm_movies.get(&self.name).cloned());
-        let path = movie_path(&self.name);
+        sound::set_override((self.book.script)().bgm_movies.get(&self.name).cloned());
+        let path = movie_path(self.book.id, &self.name);
         let res = if path.exists() { VideoStream::open(&path, MAX_W, 8) } else { Err(format!("ファイルがありません: {}", path.display())) };
         match res {
             Ok(v) => {
@@ -163,6 +164,6 @@ impl Screen<PlayCtx> for MoviePlayer {
         }
         self.video = None;
         *self.playing.borrow_mut() = None;
-        app.world.call_addon("story", "movie_done", &[json!(self.name)]);
+        app.world.call_addon(self.book.id, "movie_done", &[json!(self.name)]);
     }
 }

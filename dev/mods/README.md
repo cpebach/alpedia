@@ -18,6 +18,7 @@ mods/<MOD名>/
 シナリオの MOD（`mod.json` の `"type": "scenario"`）は MOD 選択には出ず、メニューの「シナリオ」で選んで始めます。
 本体に入っている MOD：
 `story`（シナリオ「ストーリー vol.1」。台本は `docs/ストーリー台本.md`）、
+`story2`（シナリオ「ストーリー vol.2」。台本は `docs/ストーリー台本 vol2.md`）、
 `scenario_blocks`（シナリオ再現ブロック）、`soredemo_cast`（登場人物）、`lunaport`・`amatsu`（場所）、`cute_motions`（かわいいモーション）。
 
 ## mod.json

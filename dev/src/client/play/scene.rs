@@ -168,6 +168,8 @@ pub struct PlayScene {
     grabbed: bool,
     alt_free: bool,
     yaw_fwd: Option<V3>,
+    /// 前のフレームにプレイヤーへ書いた向き（ワールド側が向きを変えたら、そちらに合わせる）
+    look_set: Option<V3>,
     pitch: f64,
     third: bool,
     was_seated: bool,
@@ -335,7 +337,7 @@ impl PlayScene {
         let play = PlayCtx { world, cfg: app.cfg.clone(), is_client, camera_mode: false, leave: None, ui_open: false, hold: false, extra: Box::new(()) };
         let mut s = PlayScene {
             play, ui: Ui::new(), mod_hud, hud, touch_hud, addons: vec![], addon_err: HashSet::new(), reqs: vec![], wv, host: None, client: None, editing: None,
-            bodies: HashMap::new(), labels: HashMap::new(), held: HashSet::new(), grabbed: false, alt_free: false, yaw_fwd: None,
+            bodies: HashMap::new(), labels: HashMap::new(), held: HashSet::new(), grabbed: false, alt_free: false, yaw_fwd: None, look_set: None,
             pitch: 0.0, third: false, was_seated: false, third_before_seat: false, sel: 0, dir_index: 0, painting: None, breaking: None, hit: None,
             aim_txt: String::new(), near_list: vec![], show_help: false, debug_hud: false, mod_hide_hud: false, cam_override: None,
             acc: 0.0, phys_rest: None, lit: HashSet::new(), snd_t: 0.0, perf: Perf::default(), origin: [0.0; 3], cam_fwd: [1.0, 0.0, 0.0],
@@ -1706,7 +1708,14 @@ impl GameScene for PlayScene {
         if app.cfg != self.play.cfg {
             app.cfg = self.play.cfg.clone();
         }
+        // 章を移ったときなど、ワールド側が向きを決めた
+        let lf = self.play.world.local_player().look_fwd;
+        if self.look_set.map_or(false, |l| norm(sub(l, lf)) > 1e-9) && norm(lf) > 1e-6 {
+            self.yaw_fwd = Some(lf);
+            self.pitch = 0.0;
+        }
         let (fwd, right, up, look) = self.look_vectors();
+        self.look_set = Some(fwd);
         {
             let pitch = self.pitch;
             let p = self.play.world.local_player_mut();

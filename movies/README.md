@@ -36,6 +36,21 @@ python render.py all --audio --install           # 描き直さず、音だけ�
 
 ムービーの音は効果音と環境音だけです。曲はゲームが重ねて流します（`dev/src/mods/story/script.json` の `BGM`）。
 
+### ストーリー vol.2（全 8 本、1 本 34〜42 秒）
+
+名前の頭に `v2_` を付けて描き、`--install` で `dev/mods/story2/movies/` へ（`v2_` を取った名前で）入ります。まとめて描くときは `python render.py vol2 --install`。
+
+| ファイル | 章 | 中身 |
+|---|---|---|
+| `v2_01_number` | 序章 | 白い部屋で二号が起こされ、月へ送られる |
+| `v2_02_breaker` | 1章の終わり | 解体屋キンギが番号に「ネムリ」と名前をつける |
+| `v2_03_forty` | 3章の終わり | 四十隻が互いにぶつかって沈んだ日と、撃たなかった艦 |
+| `v2_04_fleet` | 5章の終わり | 寄せ集めの艦に黒を塗って、黒鉄艦隊が発つ |
+| `v2_05_revolt` | 6章の終わり | 身内から撃たれる。撃ち落とすが、撃ち返さない |
+| `v2_06_parting` | 8章の終わり | オミクとの決別（撃つところは見せず、影・音・白で） |
+| `v2_07_founding` | 9章の終わり | 怖い顔の練習と、建国の演説 |
+| `v2_08_amatsu` | 終章の終わり | 骨だけのアマツ。三つ目の番号 |
+
 ## 演出の決まり
 
 1. 話す人が替わるたびにカットを切る。アップに入れるのは 1 人だけ。2 人以上は遠景で。
@@ -65,9 +80,9 @@ python render.py all --audio --install           # 描き直さず、音だけ�
 | `cinema/look.py` | 仕上げ：文字カット・字幕・写真・絵画風（油絵・ペン画・水彩）・色・黒帯 |
 | `cinema/fx.py`・`shapes.py` | 煙・光・惑星・星／ブロックの軍艦 |
 | `cinema/mix.py`・`sound.py` | 効果音と環境音を数式で作り、カットに合わせて並べる |
-| `scenes/sets.py` | 全部の舞台 |
+| `scenes/sets.py`・`sets2.py` | 全部の舞台（`sets2.py` は vol.2） |
 | `scenes/cast.py` | 配役（名前・字幕の色・VRM）とポーズ |
-| `scenes/m01_prologue.py` 〜 | 各ムービー。1 行が 1 カット |
+| `scenes/m01_prologue.py` 〜・`v2_01_number.py` 〜 | 各ムービー。1 行が 1 カット。`m.names["nemuri"] = "二号"` で、そこから先の字幕の名前を替えられる |
 
 ```python
 M = m = Movie("08_duel")

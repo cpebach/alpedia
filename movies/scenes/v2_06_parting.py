@@ -1,0 +1,35 @@
+"""vol.2 の 06 第8章：オミクとの決別。撃つところは見せない（影・音・白）。"""
+from cinema.look import RED, T, WHITE
+from cinema.show import C, Movie, near
+from scenes import sets, sets2  # noqa: F401
+
+M = m = Movie("v2_06_parting")
+sets.use(m, "quay", "white", "moon")
+O, N = dict(pos=(0, 0, 14), yaw=180), dict(pos=(0, 0, 2), yaw=0)
+SH = dict(flat=(0.0, 0.0, 0.0), line=False)
+
+m.photo("cloud_a", 0.4)
+m.cut("quay", C((3, 1.2, -18), (0, 9, 40), 44, pos2=(3, 1.2, -15)), dict(omiku=O, nemuri=N), dur=2.4, text=T("廃港", 0.06, 0.12, 30, WHITE, vertical=True), sfx=[("step", k * 0.6, 0.8) for k in range(3)])
+m.card("N", 0.3, layout="full", face="gothic")
+m.cut("quay", near("omiku", 0.34, yaw=-22, x=-0.15, pitch=-6), dict(omiku=dict(O, expr="smile")), ("omiku", "国が一つできた。敵が一つできた。これで戦争は百年もつ"))
+m.cut("quay", near("nemuri", 0.34, yaw=20, x=0.16), dict(nemuri=dict(N, expr="glare")), ("nemuri", "そのために作ったのか"), after=0.5)
+m.white("任務", 0.3)
+m.cut("quay", near("omiku", 0.3, yaw=28, roll=10, x=0.15), dict(omiku=dict(O, pose="chest", expr="calm")), ("omiku", "きみもこの国もね。悪いとは思っていないよ。正しいと思っている"))
+m.cut("white", C((-7, 1.3, -10), (0, 1.4, 1), 34), dict(nemuri=dict(pos=(0, 0, 0), yaw=180), omiku=dict(pos=(0, 0, -6), yaw=0)), dur=0.7, sfx=[("tick", 0, 0.9)])
+m.cut("quay", C((7, 15, -5), (0, 0, 8.5), 42, roll=14), dict(omiku=O, nemuri=N), dur=1.2)
+m.cut("quay", near("nemuri", 0.3, yaw=-26, x=-0.15), dict(nemuri=dict(N, expr="calm")), ("nemuri", "オミク。わたしは教わったことしかできない"), after=0.4)
+m.cut("quay", near("omiku", 0.26, yaw=8, x=0.08), dict(omiku=dict(O, expr="smile")), ("omiku", "知っているよ。わたしが教えたんだ"), after=0.6)
+m.card("議題", 0.35)
+m.card("一件", 0.35)
+m.cut("quay", near("nemuri", 0.12, yaw=0), dict(nemuri=dict(N, expr="calm", expr2="closed", at=0.6)), dur=1.3, aspect=2.39, sfx=[("heart", 0, 1.0), ("heart", 0.8, 1.0)])
+m.cut("quay", near("omiku", 0.13, yaw=0), dict(omiku=dict(O, expr="calm", expr2="closed", at=0.6)), dur=1.1, aspect=2.39, sfx=[("heart", 0.3, 0.9)])
+m.cut("quay", C((-9, 0.6, -9), (0, 5, 20), 50), dict(omiku=dict(O, **SH), nemuri=dict(N, **SH)), ("omiku", "記録には残さなくていい。どうせ"), after=0.1)
+m.white("", 0.7, sfx=[("hit", 0, 1.0), ("bigboom", 0, 0.5)])
+m.white("どうせ誰かが覚えている", 1.1, sfx=[])
+m.card("", 0.8, sfx=[])
+m.cut("quay", C((3, 1.2, -18), (0, 9, 40), 44), dict(nemuri=N), dur=2.0, sfx=[("rumble", 0, 0.3)])
+m.cut("quay", near("nemuri", 0.34, yaw=36, pitch=4, x=0.18), dict(nemuri=dict(N, pose="look_down", expr="sad")), ("nemuri", "残す。全部残す"), after=0.9)
+m.photo("sea", 0.35)
+m.cut("quay", C((0, 20, -9), (0, 0, 4), 36, roll2=20), dict(nemuri=N), ("nemuri", "覚えているのがわたしだけでは足りない"), after=0.6)
+m.cut("moon", C((-6, 0.8, -26), (6, 20, 50), 44), dict(nemuri=dict(path=lambda t: ((0, 0, -6 + t * 1.0), 0))), dur=1.8, sfx=[("step", k * 0.6, 0.6) for k in range(3)])
+m.card("賛成一", 0.7, fg=RED, sfx=[("bell", 0, 0.7)])

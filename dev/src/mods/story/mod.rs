@@ -8,6 +8,7 @@ pub mod buildings;
 pub mod choice;
 pub mod client;
 pub mod credits;
+pub mod flow;
 pub mod movie;
 pub mod panel;
 pub mod programs;
@@ -21,6 +22,9 @@ use std::rc::Rc;
 use crate::core::hooks::AddonRef;
 
 pub use client::client_addon;
+
+/// この巻
+pub const BOOK: flow::Book = flow::Book { id: "story", title: "ストーリー vol.1", script: script::script };
 
 pub fn world_addon() -> Result<AddonRef, String> {
     Ok(Rc::new(RefCell::new(addon::StoryAddon::new())))

@@ -1,0 +1,6 @@
+{"id": "story2", "name": "シナリオモード（ストーリー vol.2）", "version": "1.0", "builtin": true, "type": "scenario",
+ "requires": ["scenario_blocks", "soredemo_cast"],
+ "description": "ストーリー vol.1 の前の話「ストーリー vol.2　二号」（約60分）：ネムリになって、ばらばらの月をひとつの帝国にまとめる。解体屋キンギとの出会い、若いネコサとシロツ、艦隊の再編と内紛、使者オミクとの決別、建造中の軌道都市アマツまで。章の区切りにムービー。章ごとに自動で保存。J で章の一覧。",
+ "world": {"note": "シナリオの舞台（月ルナ・惑星ガイア・小惑星）で作ります。最初に読み込んだときに舞台ができます",
+           "fixed_terrain": true, "main": "earth", "main_override": {"name": "ガイア", "relief": 0.0, "landmarks": [], "spawn_flat_radius": 190.0, "hill_height": 3.0, "spawn_range": [170.0, 70.0, 70.0]},
+           "settings": {"towns": false, "cleanup": {"enabled": false}, "full_rigid": true, "player": "nemuri", "story2": {"built": false}}}}

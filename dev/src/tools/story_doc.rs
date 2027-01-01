@@ -1,9 +1,10 @@
-//! docs/ストーリー台本.md を、物語の MOD の台本（`mods::story::script`）から作り直す。
+//! docs/ストーリー台本.md（vol.1）と docs/ストーリー台本 vol2.md を、物語の MOD の台本（script.json）から作り直す。
 //! `alpedia-tools make-story-doc [--out <フォルダ>]`（既定はリポジトリの docs/）
 
-use crate::mods::story::script::{script, Line, SYS};
+use crate::mods::story::flow::{Book, BOOKS};
+use crate::mods::story::script::{Line, SYS};
 
-/// 目標 ID → 済む条件の説明
+/// 目標 ID → 済む条件の説明（vol.1）
 const COND: &[(&str, &str)] = &[
     ("look", "見ている向き（水平）の変化の合計が 150° 以上"), ("walk", "救難ビーコンから 3.6 m 以内"),
     ("beacon", "ビーコンのコンピューターが動いている"), ("sakura", "サクラに話しかけた（E）"),
@@ -36,7 +37,25 @@ const COND: &[(&str, &str)] = &[
     ("orbit", "まっすぐ上へ 4 秒 → 24 秒で水平に倒しながら軌道の速さへ（13 秒でブースター分離）→ 高さ 150 m の円い軌道"),
 ];
 
-fn cond(g: &str) -> &'static str {
+/// 同じく vol.2（書いていない物は「その人・物に話しかけた」）
+const COND2: &[(&str, &str)] = &[
+    ("radio", "通信機のコンピューターが動いている"), ("rivets", "廃船の赤い留め具 6 つが無い（ほかを外すと元に戻る）"),
+    ("valve", "発電所のバルブが開いている"), ("engine", "発電用の推進機 2 つが燃えている（都の灯りが点く）"),
+    ("ice", "氷の採掘場で 3 回掘った"), ("melt", "点火して氷を 3 回掘ったあとに、溶解炉を E"),
+    ("ride", "キンギの運搬車に座っている"), ("reach", "墜落した艦から 16 m 以内"), ("hatch", "扉の赤いがれき 4 つが無い（ほかを外すと元に戻る）"),
+    ("rain", "雨の都の端末で、納得する答えを選んだ"), ("storm", "嵐の都の端末で、納得する答えを選んだ"), ("sunny", "晴れの都の端末で、納得する答えを選んだ"),
+    ("hull", "旗艦の穴 6 つがふさがっている"), ("modules", "旗艦の艦尾に推進モジュール 4 つ"), ("boot", "穴とモジュールが済んで、旗艦のコンピューターが動いている"),
+    ("prog", "砲台の制御が「いちばん近いミサイル」へ向けて撃つプログラムで動いている"), ("shots", "砲台でミサイルを 10 発撃ち落とした"),
+    ("clamps", "反乱旗艦の赤い留め具 8 つが無い（ほかを外すと元に戻る）"), ("captain", "留め具を外したあとに、艦外電話で艦長と話した"),
+    ("records", "保管庫の記録を 3 つとも読んだ"), ("decide", "「撃つ／話す」を選んだ（どちらでもオミクとは別れる。選んだ方は flags.decide に残る）"),
+    ("crew", "仲間の 3 人と話した"), ("podium", "3 人と話したあとに、演壇を E"), ("speech", "最初の一言を選んだ（どれでもよい）"),
+    ("scope", "望遠鏡を E"), ("order", "望遠鏡をのぞき 3 人と話したあとに、命令書を E"),
+];
+
+fn cond(book: &Book, g: &str) -> &'static str {
+    if book.id != "story" {
+        return COND2.iter().find(|(k, _)| *k == g).map_or("話しかけた（E）", |x| x.1);
+    }
     COND.iter().find(|(k, _)| *k == g).map_or("", |x| x.1)
 }
 
@@ -48,23 +67,24 @@ fn lines<'a>(xs: impl IntoIterator<Item = &'a Line>) -> String {
 }
 
 /// 台本の文書の中身
-pub fn render() -> String {
-    let s = script();
+pub fn render(book: &Book) -> String {
+    let s = (book.script)();
+    let (id, title) = (book.id, book.title);
     let mt = |m: &String| s.movies.get(m).cloned().unwrap_or_default();
     let mut out: Vec<String> = [
-        "# シナリオ台本：ストーリー vol.1", "",
-        "シナリオモード（MOD「story」）の物語と、章ごとの目標・判定・セリフ・ムービーの一覧。",
-        "ゲームの中身は `dev/mods/story`（ムービーと曲）と `dev/src/mods/story`（台本は `script.json`、判定は `addon.rs`）にあり、この文書は",
-        "`alpedia-tools make-story-doc` で script.json から作っている。台本を直したら作り直し、`dev/tests/story_play.rs` で最後まで進めるか確かめる。",
-        "", "## 始め方", "",
-        "メニューの「ストーリー」で始める（「詳しく設定して作る…」→「MOD を選ぶ…」で「シナリオモード（ストーリー vol.1）」を入れて作ってもよい。必要な MOD は一緒に入る）。初めて起動したときは `scenario` ができる。",
-        "", "## あらすじ", "",
+        format!("# シナリオ台本：{title}"), String::new(),
+        format!("シナリオモード（MOD「{id}」）の物語と、章ごとの目標・判定・セリフ・ムービーの一覧。"),
+        format!("ゲームの中身は `dev/mods/{id}`（ムービーなど）と `dev/src/mods/{id}`（台本は `script.json`、判定は `addon.rs`）にあり、この文書は"),
+        format!("`alpedia-tools make-story-doc` で script.json から作っている。台本を直したら作り直し、`dev/tests/{id}_play.rs` で最後まで進めるか確かめる。"),
+        String::new(), "## 始め方".into(), String::new(),
+        format!("メニューの「ストーリー」で始める（「詳しく設定して作る…」→「MOD を選ぶ…」で「シナリオモード（{title}）」を入れて作ってもよい。必要な MOD は一緒に入る）。{}",
+                if id == "story" { "初めて起動したときは `scenario` ができる。" } else { "" }),
+        String::new(), "## あらすじ".into(), String::new(),
     ]
-    .iter()
-    .map(|x| x.to_string())
+    .into_iter()
     .collect();
     out.push(s.doc.split("\n\n").nth(1).unwrap_or("").trim().to_string());
-    out.extend(["", "## ムービー", "", "| 名前（mods/story/movies/） | 章 |", "|---|---|"].map(String::from));
+    out.extend(["", "## ムービー", "", if id == "story" { "| 名前（mods/story/movies/） | 章 |" } else { "| 名前（mods/story2/movies/） | 章 |" }, "|---|---|"].map(String::from));
     for (k, v) in &s.movies {
         out.push(format!("| `{k}.mp4` | {v} |"));
     }
@@ -78,7 +98,7 @@ pub fn render() -> String {
         out.push("| 目標 ID | 表示 | 済む条件 | 目印 |".into());
         out.push("|---|---|---|---|".into());
         for g in &c.goals {
-            out.push(format!("| `{}` | {} | {} | {} |", g.id, g.text, cond(&g.id), g.mark.as_deref().filter(|m| !m.is_empty()).unwrap_or("―")));
+            out.push(format!("| `{}` | {} | {} | {} |", g.id, g.text, cond(book, &g.id), g.mark.as_deref().filter(|m| !m.is_empty()).unwrap_or("―")));
         }
         if !c.intro.is_empty() {
             out.extend([String::new(), "始め：".into(), lines(&c.intro)]);
@@ -97,6 +117,26 @@ pub fn render() -> String {
                 .collect();
             out.extend([String::new(), format!("出来事のムービー：{}", parts.join("、"))]);
         }
+        if let Some(t) = s.talk.get(&c.id).filter(|t| !t.is_empty()) {
+            out.extend([String::new(), "話しかけた・触れたとき：".into()]);
+            for (k, t) in t {
+                out.push(format!("- `{k}`"));
+                let mut put = |label: &str, ls: &[Line]| out.push(format!("  - {label}\n    {}", lines(ls).replace('\n', "\n    ")));
+                if let Some(w) = &t.wait {
+                    put("まだ早いとき", std::slice::from_ref(w));
+                }
+                put("初めて", &t.first);
+                put("2 回目から", std::slice::from_ref(&t.again));
+            }
+        }
+        // 選ぶ欄（目標と同じ名前。第8章だけは「決める」）
+        for (k, ch) in s.choices.iter().filter(|(k, _)| k.as_str() == c.id || c.goals.iter().any(|g| &g.id == *k)) {
+            out.extend([String::new(), format!("選ぶ（`{k}`）：{}　{}", ch.title, ch.ask)]);
+            for (o, label, ls) in &ch.options {
+                out.push(format!("- 「{label}」（`{o}`{}）", if ch.ok.is_empty() || &ch.ok == o { "。進む" } else { "。やり直し" }));
+                out.push(format!("  {}", lines(ls).replace('\n', "\n  ")));
+            }
+        }
         if c.id == "port" {
             out.extend([String::new(), "ポッドの記録（端末を E）：".into(), lines(&s.record_lines)]);
         }
@@ -113,16 +153,18 @@ pub fn render() -> String {
         }
         out.push(String::new());
     }
-    out.extend(["## エピローグで話しかけたとき", ""].map(String::from));
-    out.extend(s.depart_lines.values().map(|v| format!("- {v}")));
-    out.push(String::new());
-    out.extend(["## エンドロール（低い軌道に乗ったら）", "", "それから："].map(String::from));
+    if !s.depart_lines.is_empty() {
+        out.extend(["## エピローグで話しかけたとき", ""].map(String::from));
+        out.extend(s.depart_lines.values().map(|v| format!("- {v}")));
+        out.push(String::new());
+    }
+    out.extend([if id == "story" { "## エンドロール（低い軌道に乗ったら）" } else { "## エンドロール" }, "", "それから："].map(String::from));
     out.extend(s.credits_after.iter().map(|(w, t)| format!("- {w}：{t}")));
     out.extend([String::new(), "制作：".into()]);
     out.extend(s.credits_staff.iter().map(|(r, n)| format!("- {r}：{n}")));
     out.extend([String::new(), "お世話になったもの（`mods/story/credits/<名前>.png` があればロゴの絵を出す）：".into()]);
     out.extend(s.credits_thanks.iter().map(|(k, n, t)| format!("- {n}（`{k}.png`）：{t}")));
-    out.extend(["", "最後にタイトル（Alpedia・ストーリー vol.1）を出して、ワールドの選択（メニュー）へ戻る。", ""].map(String::from));
+    out.extend([String::new(), format!("最後にタイトル（Alpedia・{title}）を出{}。", if id == "story" { "して、ワールドの選択（メニュー）へ戻る" } else { "す" }), String::new()]);
     out.extend(["## クリアのあと", "", "目標の欄：", ""].map(String::from));
     out.extend(s.free_play.iter().map(|x| format!("- {x}")));
     out.push(String::new());
@@ -136,8 +178,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         None => crate::util::paths::root().parent().map(|p| p.join("docs")).ok_or("docs のフォルダがわかりません")?,
     };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let p = dir.join("ストーリー台本.md");
-    std::fs::write(&p, render()).map_err(|e| format!("{}: {e}", p.display()))?;
-    println!("書き出し: {}", p.display());
+    for (book, file) in BOOKS.iter().zip(["ストーリー台本.md", "ストーリー台本 vol2.md"]) {
+        let p = dir.join(file);
+        std::fs::write(&p, render(book)).map_err(|e| format!("{}: {e}", p.display()))?;
+        println!("書き出し: {}", p.display());
+    }
     Ok(())
 }

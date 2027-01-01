@@ -186,15 +186,16 @@ fn handler(kind: &str, body: Vec<Val>) -> Val {
 }
 
 // --- 浮いて進む乗り物の制御（バイクとドローンで共通） ----------------------
-/// 変数 前後目標・左右目標（m/秒）と 目標高さ（m）に向けて、4 つのバルブの開き具合を決めて点火する
-fn hover_control(thrust4: f64, valves: [&str; 4]) -> Vec<Val> {
+/// 変数 前後目標・左右目標（m/秒）と 目標高さ（m）に向けて、4 つのバルブの開き具合を決めて点火する。
+/// tilt：傾ける角度の上限（度。横への加速は 重力 × tan(角度) なので、月では大きく傾ける）
+fn hover_control(thrust4: f64, valves: [&str; 4], tilt: f64) -> Vec<Val> {
     let mut out = vec![
         // 進みたい速さとのずれ → 傾けたい角度（度）
         setv("前傾き目標", mul(sub(v("前後目標"), s("fwd_speed")), n(6.0))),
         setv("右傾き目標", mul(sub(v("左右目標"), s("right_speed")), n(6.0))),
     ];
-    out.extend(clamp("前傾き目標", -20.0, 20.0));
-    out.extend(clamp("右傾き目標", -20.0, 20.0));
+    out.extend(clamp("前傾き目標", -tilt, tilt));
+    out.extend(clamp("右傾き目標", -tilt, tilt));
     out.extend([
         // 姿勢制御：傾きのずれ × 0.02 − 傾く速さ × 0.012（後ろを強くすると前へ、左を強くすると右へ傾く）
         setv("前後", sub(mul(sub(v("前傾き目標"), s("pitch")), n(0.02)), mul(s("pitch_rate"), n(0.012)))),
@@ -226,7 +227,15 @@ fn with(mut a: Vec<Val>, b: Vec<Val>) -> Vec<Val> {
 
 // --- ホバーバイク ----------------------------------------------------------
 pub fn bike_program() -> Val {
-    let start = handler("on_start", vec![setv("地面", s("altitude")), setv("浮く高さ", n(1.2))]);
+    bike("ホバーバイク", 20.0, 1.2)
+}
+/// キンギの運搬車（vol.2。月の弱い重力でも、すぐに進んで止まれる）
+pub fn moon_bike_program() -> Val {
+    bike("運搬車", 36.0, 2.6)
+}
+/// tilt：傾ける角度の上限、hover：浮く高さ（大きく傾けるなら、前が地面をこすらない高さに）
+fn bike(name: &str, tilt: f64, hover: f64) -> Val {
+    let start = handler("on_start", vec![setv("地面", s("altitude")), setv("浮く高さ", n(hover))]);
     let tick = handler("on_tick", vec![
         if_else(seated(), vec![
             // 座っている：W/S で前・後、A/D で左・右（11 m/秒）、Space / Left Shift で高く・低く
@@ -234,7 +243,7 @@ pub fn bike_program() -> Val {
             setv("左右目標", mul(sub(key("d"), key("a")), n(11.0))),
             iff(key("space"), vec![chg("浮く高さ", n(0.15))]),
             iff(key("left shift"), vec![chg("浮く高さ", n(-0.15))]),
-            iff(cmp("<", v("浮く高さ"), n(0.4)), vec![setv("浮く高さ", n(1.2))]),
+            iff(cmp("<", v("浮く高さ"), n(0.4)), vec![setv("浮く高さ", n(hover))]),
         ], vec![
             // 降りた：止まってから、ゆっくり降りる
             setv("前後目標", n(0.0)), setv("左右目標", n(0.0)),
@@ -244,8 +253,8 @@ pub fn bike_program() -> Val {
         iff(cmp("<", v("浮く高さ"), n(0.0)), vec![setv("浮く高さ", n(0.0))]),
         setv("目標高さ", add(vec![v("地面"), v("浮く高さ")])),
         if_else(both(cmp("<", v("浮く高さ"), n(0.3)), cmp("<", s("altitude"), add(vec![v("地面"), n(0.35)]))),
-                with(close_valves(), vec![show(t("ホバーバイク\n座ると動きます"), 1.1)]),
-                with(hover_control(THRUST4, VALVES), vec![show(join(vec![t("ホバーバイク\n速さ "), rnd(s("speed")), t(" m/s\n高さ "),
+                with(close_valves(), vec![show(t(&format!("{name}\n座ると動きます")), 1.1)]),
+                with(hover_control(THRUST4, VALVES, tilt), vec![show(join(vec![t(&format!("{name}\n速さ ")), rnd(s("speed")), t(" m/s\n高さ "),
                                                                           rnd(sub(s("altitude"), v("地面"))), t(" m")]), 1.1)])),
     ]);
     program(vec![start, tick])
@@ -271,7 +280,7 @@ pub fn drone_program() -> Val {
         stmt("radio_send", json!({"ch": t("drone/高さ"), "value": sub(s("altitude"), v("地面"))})),
         if_else(both(cmp("<", s("altitude"), add(vec![v("地面"), n(0.3)])), cmp("<", v("目標高さ"), add(vec![v("地面"), n(0.05)]))),
                 with(close_valves(), vec![show(t("ドローン\n着陸中"), 1.0)]),
-                with(hover_control(THRUST4, VALVES), vec![show(t("ドローン\n飛行中"), 1.0)])),
+                with(hover_control(THRUST4, VALVES, 20.0), vec![show(t("ドローン\n飛行中"), 1.0)])),
     ]);
     program(vec![start, tick])
 }
@@ -538,7 +547,7 @@ pub fn robot_program() -> Val {
         ], vec![rotate_to("左腕", 0.0, 90.0), rotate_to("右腕", 0.0, 90.0)]),
         if_else(both(cmp("<", v("浮く高さ"), n(0.3)), cmp("<", s("altitude"), add(vec![v("地面"), n(0.3)]))),
                 with(close_valves(), vec![show(t("ロボット\n座ると動きます"), 1.0)]),
-                with(hover_control(ROBOT_THRUST4, VALVES), vec![show(join(vec![t("ロボット\n速さ "), rnd(s("speed")), t(" m/s")]), 1.0)])),
+                with(hover_control(ROBOT_THRUST4, VALVES, 20.0), vec![show(join(vec![t("ロボット\n速さ "), rnd(s("speed")), t(" m/s")]), 1.0)])),
     ]);
     program(vec![start, tick])
 }

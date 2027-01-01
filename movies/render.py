@@ -4,6 +4,7 @@
     python render.py all --jobs 4 --install       全部描いて、ゲームのフォルダ（dev/mods/story/movies/）へ入れる
     python render.py 01_prologue --sheet          カットごとの真ん中のコマを並べた一覧（output/stills/）だけ作る
     python render.py 01_prologue --cuts 3-6       そのカットだけの一覧
+    python render.py vol2 --jobs 4 --install      vol.2 の全部（名前の頭が v2_ の物）を、dev/mods/story2/movies/ へ
     python render.py all --check                  演出の決まり（アップは 1 人など）を守っているか
     python render.py all --audio                  絵はそのままで、音だけ作り直す
 """
@@ -18,12 +19,19 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-OUT, GAME = HERE / "output", HERE.parent / "dev" / "mods" / "story" / "movies"
-NAMES = sorted(p.stem[1:] for p in (HERE / "scenes").glob("m[0-9]*.py"))
+OUT, MODS = HERE / "output", HERE.parent / "dev" / "mods"
+VOL2 = sorted(p.stem for p in (HERE / "scenes").glob("v2_[0-9]*.py"))
+NAMES = sorted(p.stem[1:] for p in (HERE / "scenes").glob("m[0-9]*.py")) + VOL2
+
+
+def game(name):
+    """ゲームの中の置き場所。v2_01_number → dev/mods/story2/movies/01_number.mp4"""
+    vol2 = name.startswith("v2_")
+    return MODS / ("story2" if vol2 else "story") / "movies" / f"{name[3:] if vol2 else name}.mp4"
 
 
 def load(name):
-    return importlib.import_module(f"scenes.m{name}").M
+    return importlib.import_module(f"scenes.{name}" if name.startswith("v2_") else f"scenes.m{name}").M
 
 
 def parse(s, n):
@@ -101,7 +109,7 @@ def movie(name, jobs, audio_only=False):
     mix.make(m, wav)
     T = time.time()
     if audio_only:
-        src = ["-i", str(GAME / f"{name}.mp4")]
+        src = ["-i", str(game(name))]
         enc = ["-c:v", "copy"]
     else:
         ps = [subprocess.Popen([sys.executable, __file__, name, "--part", f"{k}/{jobs}"]) for k in range(jobs)]
@@ -133,7 +141,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--part", default="")
     a = ap.parse_args()
-    names = NAMES if a.names == ["all"] else a.names
+    names = {"all": NAMES, "vol2": VOL2}.get(a.names[0], a.names)
     if a.part:
         k, n = map(int, a.part.split("/"))
         return part(names[0], k, n)
@@ -150,7 +158,7 @@ def main():
             continue
         out = movie(n, a.jobs, a.audio)
         if a.install:
-            (GAME / out.name).write_bytes(out.read_bytes())
+            game(n).write_bytes(out.read_bytes())
 
 
 if __name__ == "__main__":

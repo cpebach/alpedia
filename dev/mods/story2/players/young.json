@@ -1,0 +1,4 @@
+[
+  {"id": "sirotsu_young", "extends": "sirotsu", "name": "シロツ少尉", "height": 1.51, "model_scale": 0.96},
+  {"id": "nekosa_young", "extends": "nekosa", "name": "ネコサ", "height": 1.6, "model_scale": 0.97}
+]

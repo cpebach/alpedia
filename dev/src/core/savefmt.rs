@@ -64,7 +64,7 @@ const DEVICE: &[(&str, T)] = &[("def", T::Str), ("dir", T::Int), ("name", T::Str
 const SPAWN: &[(&str, T)] = &[("position", T::List), ("rotation", T::List), ("velocity", T::List), ("angular_velocity", T::List)];
 const PLAYER: &[(&str, T)] = &[("position", T::List), ("velocity", T::List), ("inventory", T::Dict), ("seated", T::ListOrNone),
                                ("jetpack", T::Bool), ("def", T::Str), ("starter_given", T::Bool), ("credits_given", T::Bool),
-                               ("hotbar", T::ListOrNone)];
+                               ("hotbar", T::ListOrNone), ("look", T::List), ("pitch", T::Num)];
 
 fn type_name(v: &Val) -> &'static str {
     match v {

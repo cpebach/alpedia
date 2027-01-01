@@ -38,10 +38,22 @@ pub struct Chapter {
     pub event_movies: IndexMap<String, Vec<String>>,
 }
 
-/// 選ぶ欄（第12章のあと）
+/// 話しかけたときのセリフ：初めて・まだ早いとき（あれば）・二度目から
+#[derive(Clone, Debug, Default)]
+pub struct Talk {
+    pub first: Vec<Line>,
+    pub wait: Option<Line>,
+    pub again: Line,
+}
+
+/// 選ぶ欄
 #[derive(Clone, Debug, Default)]
 pub struct Choice {
     pub title: String,
+    /// 問いかけ（題の下の小さい文字）
+    pub ask: String,
+    /// 正しい答えのキー（空ならどれでもよい）
+    pub ok: String,
     /// (キー, 表示, セリフ)
     pub options: Vec<(String, String, Vec<Line>)>,
 }
@@ -55,6 +67,10 @@ pub struct Script {
     pub chapter_ids: Vec<String>,
     pub record_lines: Vec<Line>,
     pub choice: Choice,
+    /// 選ぶ欄の一覧（名前 → 欄。vol.2）
+    pub choices: IndexMap<String, Choice>,
+    /// 章の id → 話す相手・触れる物 → セリフ（vol.2）
+    pub talk: IndexMap<String, IndexMap<String, Talk>>,
     pub depart_lines: IndexMap<String, String>,
     pub credits_after: Vec<Line>,
     pub credits_staff: Vec<Line>,
@@ -97,8 +113,21 @@ fn tracks(v: &Val) -> IndexMap<String, (String, f64)> {
     v.as_object().map(|o| o.iter().map(|(k, x)| (k.clone(), track(x))).collect()).unwrap_or_default()
 }
 
-fn load() -> Script {
-    let v: Val = serde_json::from_str(include_str!("script.json")).expect("script.json の形が違います");
+fn choice(v: &Val) -> Choice {
+    Choice {
+        title: s(&v["title"]),
+        ask: v["ask"].as_str().unwrap_or("どうする？").to_string(),
+        ok: s(&v["ok"]),
+        options: v["options"].as_array().map(|a| a.iter().map(|o| (s(&o[0]), s(&o[1]), lines(&o[2]))).collect()).unwrap_or_default(),
+    }
+}
+fn map_of<T>(v: &Val, f: impl Fn(&Val) -> T) -> IndexMap<String, T> {
+    v.as_object().map(|o| o.iter().map(|(k, x)| (k.clone(), f(x))).collect()).unwrap_or_default()
+}
+
+/// 台本の JSON を型に読み替える（vol.2 の台本も同じ形）
+pub fn parse(text: &str) -> Script {
+    let v: Val = serde_json::from_str(text).expect("script.json の形が違います");
     let chapters: Vec<Chapter> = v["CHAPTERS"]
         .as_array()
         .map(|a| {
@@ -123,17 +152,17 @@ fn load() -> Script {
         })
         .unwrap_or_default();
     let chapter_ids = chapters.iter().map(|c| c.id.clone()).collect();
-    let ch = &v["CHOICE"];
     Script {
         doc: s(&v["doc"]),
         radio: strs(&v["RADIO"]),
         chapters,
         chapter_ids,
         record_lines: lines(&v["RECORD_LINES"]),
-        choice: Choice {
-            title: s(&ch["title"]),
-            options: ch["options"].as_array().map(|a| a.iter().map(|o| (s(&o[0]), s(&o[1]), lines(&o[2]))).collect()).unwrap_or_default(),
-        },
+        choice: choice(&v["CHOICE"]),
+        choices: map_of(&v["CHOICES"], choice),
+        talk: map_of(&v["TALK"], |c| {
+            map_of(c, |t| Talk { first: lines(&t["first"]), wait: t["wait"].is_array().then(|| line(&t["wait"])), again: line(&t["again"]) })
+        }),
         depart_lines: v["DEPART_LINES"].as_object().map(|o| o.iter().map(|(k, x)| (k.clone(), s(x))).collect()).unwrap_or_default(),
         credits_after: lines(&v["CREDITS_AFTER"]),
         credits_staff: lines(&v["CREDITS_STAFF"]),
@@ -147,7 +176,7 @@ fn load() -> Script {
 }
 
 /// 台本（初めて使うときに読む）
-pub static SCRIPT: LazyLock<Script> = LazyLock::new(load);
+pub static SCRIPT: LazyLock<Script> = LazyLock::new(|| parse(include_str!("script.json")));
 
 /// 台本
 pub fn script() -> &'static Script {
@@ -168,9 +197,4 @@ pub fn ix(cid: &str) -> usize {
 pub fn chapter(i: i64) -> &'static Chapter {
     let n = SCRIPT.chapters.len() as i64;
     &SCRIPT.chapters[i.clamp(0, n - 1) as usize]
-}
-
-/// 無線で話す人か（画面の下に【無線】と出す）
-pub fn is_radio(who: &str) -> bool {
-    SCRIPT.radio.iter().any(|r| r == who)
 }

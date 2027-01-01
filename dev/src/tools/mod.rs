@@ -4,7 +4,7 @@
 //!     alpedia-tools make-sounds            効果音 sauce/sounds/*.wav
 //!     alpedia-tools make-plant-textures    草・木の絵 sauce/textures/plants.png
 //!     alpedia-tools make-water-textures    滝の絵 sauce/textures/waterfall.png
-//!     alpedia-tools make-story-doc         ストーリーの台本の文書 docs/ストーリー台本.md
+//!     alpedia-tools make-story-doc         ストーリーの台本の文書 docs/ストーリー台本.md・ストーリー台本 vol2.md
 //!     alpedia-tools package [--zip] [--test]  配布用の zip packages/windows/dist（package.rs）
 //! ```
 //!
@@ -27,7 +27,7 @@ pub const TOOLS: [(&str, &str, ToolFn); 5] = [
     ("make-sounds", "効果音（sauce/sounds/*.wav）を作る", sounds::run),
     ("make-plant-textures", "草・木の絵（sauce/textures/plants.png）を作る", plant_textures::run),
     ("make-water-textures", "滝の絵（sauce/textures/waterfall.png）を作る", water_textures::run),
-    ("make-story-doc", "ストーリーの台本の文書（docs/ストーリー台本.md）を作る", story_doc::run),
+    ("make-story-doc", "ストーリーの台本の文書（docs/ストーリー台本.md・ストーリー台本 vol2.md）を作る", story_doc::run),
     ("package", "配布用の zip（packages/windows/dist）を作る。--zip・--test", package::run),
 ];
 

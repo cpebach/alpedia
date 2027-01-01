@@ -79,6 +79,7 @@ class Movie:
         self.name, self.sets, self.cuts = name, {}, []
         self.default = {}
         self._said = set()
+        self.names = {}                                     # 字幕の名前の差しかえ（vol.2 の「二号」など）。カットを足すときに見る
 
     def set(self, name, **light):
         """舞台を作る関数の目印。light：sun, key_col, fill_col, rim_col, shadow_col, floor, sky, fog, density, amb（環境音）"""
@@ -129,7 +130,7 @@ class Movie:
                          scene=None, flash=None).items():
             if not hasattr(c, k):
                 setattr(c, k, v)
-        c.i = len(self.cuts)
+        c.i, c.names = len(self.cuts), dict(self.names)
         c.start = self.cuts[-1].start + self.cuts[-1].dur if self.cuts else 0.0
         c.dur = max(1, round(c.dur * 30)) / 30
         self.cuts.append(c)
@@ -200,6 +201,7 @@ class Player:
             if c.say:
                 from scenes.cast import CAST
                 name, col = CAST.get(c.say[0], (c.say[0], (220, 220, 220)))
+                name = c.names.get(c.say[0], name)
                 img = look.subtitle(img, name, col, c.say[1])
             yield img
 

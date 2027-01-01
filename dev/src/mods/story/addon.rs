@@ -36,6 +36,7 @@ use crate::util::v3::{self, add, cross, dot, madd, mv, norm, scl, sub, unit_or, 
 use crate::util::val::{as_v3, truthy, v3_val};
 use crate::util::{paths, Dict, Val, ValExt};
 
+use super::flow;
 use super::programs;
 use super::script::{self as sc, ix, script};
 use super::sites::{self, PAD_HALF};
@@ -106,18 +107,11 @@ pub fn voice_time(who: &str, text: &str) -> Option<f64> {
 }
 
 /// このセリフのあと、次のセリフを出すまでの秒数
-fn say_time(who: &str, text: &str) -> f64 {
+pub fn say_time(who: &str, text: &str) -> f64 {
     voice_time(who, text).unwrap_or(1.6 + text.chars().count() as f64 * 0.075)
 }
 
-/// 「名前「文」」の形の返事を (名前, 文) に分ける
-fn split_reply(s: &str) -> Option<(&str, &str)> {
-    let (who, rest) = s.split_once('「')?;
-    let text = rest.strip_suffix('」')?;
-    (!who.is_empty() && who.chars().count() <= 8 && !text.is_empty()).then_some((who, text))
-}
-
-fn col(r: &M3, k: usize) -> V3 {
+pub(crate) fn col(r: &M3, k: usize) -> V3 {
     [r[0][k], r[1][k], r[2][k]]
 }
 
@@ -138,7 +132,7 @@ pub fn cell_world(c: &Construct, cell: Cell) -> V3 {
 }
 
 /// 動きを止める
-fn stop(c: &mut Construct) {
+pub(crate) fn stop(c: &mut Construct) {
     c.settle_vel();
     if let Some(rb) = c.phys.rb.as_mut() {
         rb.v = [0.0; 3];
@@ -146,23 +140,23 @@ fn stop(c: &mut Construct) {
     }
 }
 
-fn is_client(w: &World) -> bool {
+pub(crate) fn is_client(w: &World) -> bool {
     w.net.as_ref().map_or(false, |n| n.role() == NetRole::Client)
 }
 
-fn dev_def(c: &Construct, i: usize) -> Option<&str> {
+pub(crate) fn dev_def(c: &Construct, i: usize) -> Option<&str> {
     c.devs.get(i)?.as_ref().map(|d| d.def.as_str())
 }
 
-fn dev_state(c: &Construct, i: usize) -> Option<&Dict> {
+pub(crate) fn dev_state(c: &Construct, i: usize) -> Option<&Dict> {
     c.devs.get(i)?.as_ref().map(|d| &d.state)
 }
 
-fn sf(d: Option<&Dict>, k: &str, dflt: f64) -> f64 {
+pub(crate) fn sf(d: Option<&Dict>, k: &str, dflt: f64) -> f64 {
     d.and_then(|s| s.get(k)).and_then(|v| v.as_f64()).unwrap_or(dflt)
 }
 
-fn sb(d: Option<&Dict>, k: &str) -> bool {
+pub(crate) fn sb(d: Option<&Dict>, k: &str) -> bool {
     d.and_then(|s| s.get(k)).map_or(false, truthy)
 }
 
@@ -270,20 +264,14 @@ impl StoryAddon {
         w.constructs.get(id).filter(|c| c.n() > 0).map(|_| id.to_string())
     }
     pub fn con<'w>(&self, w: &'w World, role: &str) -> Option<&'w Construct> {
-        let id = self.st["ids"][role].as_str()?;
-        w.constructs.get(id).filter(|c| c.n() > 0)
+        flow::con(&self.st, w, role)
     }
     fn con_mut<'w>(&self, w: &'w mut World, role: &str) -> Option<&'w mut Construct> {
-        let id = self.st["ids"][role].as_str()?;
-        w.constructs.get_mut(id).filter(|c| c.n() > 0)
+        flow::con_mut(&self.st, w, role)
     }
     /// 役の構築物の機器（種類・名前で探す）
     pub fn dev<'w>(&self, w: &'w World, role: &str, def: Option<&str>, name: Option<&str>) -> Option<(&'w Construct, usize)> {
-        let c = self.con(w, role)?;
-        let i = c.devs.iter().position(|d| {
-            d.as_ref().map_or(false, |d| def.map_or(true, |x| d.def == x) && name.map_or(true, |x| d.name == x))
-        })?;
-        Some((c, i))
+        flow::dev(&self.st, w, role, def, name)
     }
     fn dev_state_mut<'w>(&self, w: &'w mut World, role: &str, def: Option<&str>, name: Option<&str>) -> Option<&'w mut Dict> {
         let i = self.dev(w, role, def, name)?.1;
@@ -1044,84 +1032,17 @@ impl StoryAddon {
     // ------------------------------------------------------------------ 進み方
     /// 無線のセリフを足す（前のセリフを読み終える頃に出す）
     pub fn say(&mut self, w: &World, who: &str, text: &str) {
-        let t = w.time;
-        let gap = 0.4;
-        let due = match self.st["log"].as_array().and_then(|a| a.last()) {
-            None => t,
-            Some(last) => t.max(last[3].as_f64().unwrap_or(t) + say_time(last[1].as_str().unwrap_or(""), last[2].as_str().unwrap_or("")) + gap),
-        };
-        let n = self.st["n"].as_i64().unwrap_or(0) + 1;
-        self.st["n"] = json!(n);
-        if !self.st["log"].is_array() {
-            self.st["log"] = json!([]);
-        }
-        if let Some(a) = self.st["log"].as_array_mut() {
-            a.push(json!([n, who, text, due]));
-            if a.len() > 60 {
-                let k = a.len() - 60;
-                a.drain(..k);
-            }
-        }
-    }
-
-    /// 話しかけた人の返事を、すぐにセリフの欄へ出す（待っているセリフは、そのあとへ送る）。n0：返事の前のセリフの通し番号
-    fn reply(&mut self, w: &World, who: &str, text: &str, n0: i64) {
-        let t = w.time;
-        let (mut fresh, mut late) = (vec![], vec![]);
-        if let Some(a) = self.st["log"].as_array_mut() {
-            a.retain(|x| {
-                let new = x[0].as_i64().unwrap_or(0) > n0;
-                let keep = !new && x[3].as_f64().unwrap_or(0.0) <= t;
-                if !keep {
-                    if new { fresh.push(x.clone()) } else { late.push(x.clone()) }
-                }
-                keep
-            });
-        }
-        let n = self.st["n"].as_i64().unwrap_or(0) + 1;
-        self.st["n"] = json!(n);
-        if !self.st["log"].is_array() {
-            self.st["log"] = json!([]);
-        }
-        if let Some(a) = self.st["log"].as_array_mut() {
-            a.push(json!([n, who, text, t]));
-        }
-        for x in fresh.into_iter().chain(late) {
-            let (a, b) = (x[1].as_str().unwrap_or("").to_string(), x[2].as_str().unwrap_or("").to_string());
-            self.say(w, &a, &b);
-        }
-    }
-
-    /// この返事は、もうセリフの欄に出したか（出したら画面の左下の知らせには出さない）
-    fn replied(&self, msg: &str) -> bool {
-        let Some((who, text)) = split_reply(msg) else { return false };
-        self.active && self.st["log"].as_array().map_or(false, |a| a.iter().rev().take(12).any(|x| x[1].as_str() == Some(who) && x[2].as_str() == Some(text)))
+        flow::say(&mut self.st, w.time, who, text);
     }
 
     fn queue(&mut self, names: &[String]) {
-        for n in names {
-            if script().movies.contains_key(n) {
-                if let Some(a) = self.st["movies"].as_array_mut() {
-                    a.push(json!(n));
-                }
-            }
-        }
+        flow::queue(&mut self.st, script(), names);
     }
 
     /// 画面側がムービーを流し終えた（飛ばした）
     pub fn movie_done(&mut self, name: &str) {
-        if !self.active {
-            return;
-        }
-        if let Some(a) = self.st["movies"].as_array_mut() {
-            if let Some(k) = a.iter().position(|x| x.as_str() == Some(name)) {
-                a.remove(k);
-            }
-        }
-        if let Some(a) = self.st["seen"].as_array_mut() {
-            if !a.iter().any(|x| x.as_str() == Some(name)) {
-                a.push(json!(name));
-            }
+        if self.active {
+            flow::movie_done(&mut self.st, name);
         }
     }
 
@@ -1145,21 +1066,8 @@ impl StoryAddon {
 
     /// say と同じ（ワールド時刻は覚えておいた今の時刻）
     fn say_at(&mut self, who: &str, text: &str) {
-        let now = self.st["now"].as_f64().unwrap_or(0.0);
-        let t = now;
-        let due = match self.st["log"].as_array().and_then(|a| a.last()) {
-            None => t,
-            Some(last) => t.max(last[3].as_f64().unwrap_or(t) + say_time(last[1].as_str().unwrap_or(""), last[2].as_str().unwrap_or("")) + 0.4),
-        };
-        let n = self.st["n"].as_i64().unwrap_or(0) + 1;
-        self.st["n"] = json!(n);
-        if let Some(a) = self.st["log"].as_array_mut() {
-            a.push(json!([n, who, text, due]));
-            if a.len() > 60 {
-                let k = a.len() - 60;
-                a.drain(..k);
-            }
-        }
+        let t = self.st["now"].as_f64().unwrap_or(0.0);
+        flow::say(&mut self.st, t, who, text);
     }
 
     fn enter(&mut self, w: &mut World, ch: usize, intro: bool) {
@@ -2302,7 +2210,7 @@ impl StoryAddon {
             return;
         }
         w.settings.insert("story".into(), self.st.clone());
-        if let Err(e) = save_chapter(w, ch) {
+        if let Err(e) = save_chapter(w, ch, script().chapters.get(ch).map_or("", |c| c.id.as_str())) {
             log::error!(target: "story", "章のオートセーブに失敗: {e}");
         }
     }
@@ -2530,7 +2438,7 @@ fn fill_robot(c: &mut Construct) {
 }
 
 /// 構築物の格子のセルにブロックを足す（今の位置・向きに合わせて）
-fn add_cell(c: &mut Construct, cell: Cell, mat: &str, dev: Option<DevIn>) -> Option<usize> {
+pub(crate) fn add_cell(c: &mut Construct, cell: Cell, mat: &str, dev: Option<DevIn>) -> Option<usize> {
     let (r, t0) = c.rigid_fit(None);
     let mut pos = [[0.0; 3]; 8];
     for (k, p) in pos.iter_mut().enumerate() {
@@ -2790,9 +2698,9 @@ impl Addon for StoryAddon {
         }
         let n0 = self.st["n"].as_i64().unwrap_or(0);
         let msg = self.npc_line(w, key)?;
-        if let Some((who, text)) = split_reply(&msg) {
+        if let Some((who, text)) = flow::split_reply(&msg) {
             let (who, text) = (who.to_string(), text.to_string());
-            self.reply(w, &who, &text, n0);
+            flow::reply(&mut self.st, w.time, &who, &text, n0);
         }
         Some(msg)
     }
@@ -2914,7 +2822,7 @@ impl Addon for StoryAddon {
         let s0 = || args.first().and_then(|a| a.as_str()).unwrap_or("").to_string();
         match path {
             "talk" => Some(self.talk(w, &s0()).map(Val::String).unwrap_or(Val::Null)),
-            "replied" => Some(json!(self.replied(&s0()))),
+            "replied" => Some(json!(self.active && flow::replied(&self.st, &s0()))),
             "movie_done" => {
                 self.movie_done(&s0());
                 Some(Val::Null)
@@ -2970,7 +2878,7 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 /// 今のワールドを章 ch の始めとして保存する。中身を集めるところまでここで行い、書き出しは裏で進める（遊んでいる画面を止めない）
-pub fn save_chapter(w: &mut World, ch: usize) -> Result<(), String> {
+pub fn save_chapter(w: &mut World, ch: usize, id: &'static str) -> Result<(), String> {
     crate::util::bg::wait();
     let base = w.dir.join(CHAPTER_DIR);
     let d = base.join(format!("{ch:02}"));
@@ -2982,9 +2890,7 @@ pub fn save_chapter(w: &mut World, ch: usize) -> Result<(), String> {
     if sd.exists() {
         copy_dir(&sd, &tmp.join("scripts")).map_err(|e| e.to_string())?;
     }
-    let s = script();
     let saved = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    let id = s.chapters.get(ch).map_or("", |c| c.id.as_str());
     crate::util::bg::run(move || {
         if let Err(e) = write_chapter(snap, ch, id, saved, &tmp, &d) {
             log::error!(target: "story", "章のオートセーブに失敗: {e}");

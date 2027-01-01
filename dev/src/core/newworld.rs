@@ -155,9 +155,14 @@ pub fn create_empty_world(name: &str) -> Result<PathBuf, String> {
     create_world(name, &[], None, "earth")
 }
 
+/// world.json の中の、物語の進み具合と、どの巻か
+pub fn story_state(s: &Val) -> Option<(&'static crate::mods::story::flow::Book, &Val)> {
+    crate::mods::story::flow::BOOKS.iter().find_map(|b| s.get(b.id).filter(|v| v.is_object()).map(|v| (*b, v)))
+}
+
 /// シナリオ（物語）のワールドか
 pub fn is_story_world(name: &str) -> bool {
-    read_json(&paths::world_dir(name).join("world.json")).map_or(false, |s| s.get("story").map_or(false, |x| x.is_object()))
+    read_json(&paths::world_dir(name).join("world.json")).map_or(false, |s| story_state(&s).is_some())
 }
 
 /// ワールドが無ければ作る（"tutorial"・シナリオの名前ならシナリオ、ほかは空のワールド。new なら必ず空）

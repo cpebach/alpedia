@@ -13,7 +13,7 @@ use crate::client::sound;
 use crate::client::ui::{half_width, Builder, Cx, OvId, Overlay, Screen, Txt};
 
 use super::client::{wrap, Playing};
-use super::script::script;
+use super::flow::Book;
 
 /// 1 秒に流れる高さ（画面の高さ = 1）
 const SPEED: f64 = 0.075;
@@ -28,6 +28,7 @@ const GRAY: Rgba = [0.8, 0.82, 0.86, 1.0];
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 
 pub struct CreditsRoll {
+    book: &'static Book,
     playing: Playing,
     bg: Overlay,
     bg_id: OvId,
@@ -42,8 +43,8 @@ pub struct CreditsRoll {
 }
 
 impl CreditsRoll {
-    pub fn new(gfx: &mut Gfx, playing: Playing) -> CreditsRoll {
-        let s = script();
+    pub fn new(gfx: &mut Gfx, book: &'static Book, playing: Playing) -> CreditsRoll {
+        let s = (book.script)();
         let mut bg = Overlay::new(gfx, BIN);
         let hw = half_width(gfx) + 0.1;
         let bg_id = bg.panel(gfx, [-hw, -0.6, hw, 0.6], [0.0, 0.0, 0.0, 0.62]);
@@ -52,7 +53,7 @@ impl CreditsRoll {
         let mut text = |gfx: &mut Gfx, roll: &mut Overlay, t: &str, sc: f64, col: Rgba, x: f64, y: f64| {
             roll.label(gfx, t, x, y, Txt::scale(sc).origin(0.0, 0.5).color(col));
         };
-        text(gfx, &mut roll, "ストーリー vol.1", 1.6, GOLD, 0.0, y);
+        text(gfx, &mut roll, book.title, 1.6, GOLD, 0.0, y);
         y -= 0.12;
         text(gfx, &mut roll, "―― それから ――", 1.0, CYAN, 0.0, y);
         y -= 0.12;
@@ -127,7 +128,7 @@ impl CreditsRoll {
         // 最後のタイトル（流れ終わったら出す）
         let mut title = Overlay::new(gfx, BIN + 50);
         let mut titles = vec![];
-        for (t, py, sc, col) in [("Alpedia", 0.06, 5.0, WHITE), ("ストーリー vol.1", -0.06, 1.6, GOLD), ("Thank you for playing!", -0.15, 1.0, [0.8, 0.9, 1.0, 1.0])] {
+        for (t, py, sc, col) in [("Alpedia", 0.06, 5.0, WHITE), (book.title, -0.06, 1.6, GOLD), ("Thank you for playing!", -0.15, 1.0, [0.8, 0.9, 1.0, 1.0])] {
             let mut c0 = col;
             c0[3] = 0.0;
             let id = title.label(gfx, t, 0.0, py, Txt::scale(sc).origin(0.0, 0.0).color(c0));
@@ -135,7 +136,7 @@ impl CreditsRoll {
         }
         title.show_all(gfx, false);
         let hint = Some(bg.label(gfx, "Esc・クリックで飛ばす", half_width(gfx) - 0.03, -0.48, Txt::scale(0.6).origin(0.5, -0.5).color([1.0, 1.0, 1.0, 0.35])));
-        CreditsRoll { playing, bg, bg_id, roll, title, titles, hint, y: start, end_y: height + 0.55, title_t: None, done: false }
+        CreditsRoll { book, playing, bg, bg_id, roll, title, titles, hint, y: start, end_y: height + 0.55, title_t: None, done: false }
     }
 
     fn skip(&mut self, cx: &mut Cx<'_, PlayCtx>) {
@@ -211,7 +212,7 @@ impl Screen<PlayCtx> for CreditsRoll {
 
     fn on_close(&mut self, app: &mut PlayCtx) {
         *self.playing.borrow_mut() = None;
-        app.world.call_addon("story", "credits_done", &[]);
-        app.leave = Some("menu|ストーリー vol.1 クリア！ 遊んでくれてありがとう".into());
+        app.world.call_addon(self.book.id, "credits_done", &[]);
+        app.leave = Some(format!("menu|{} クリア！ 遊んでくれてありがとう", self.book.title));
     }
 }

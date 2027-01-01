@@ -134,6 +134,7 @@ impl Player {
         serde_json::json!({
             "position": v3_val(self.pos), "velocity": v3_val(self.vel), "inventory": inv, "seated": seated, "jetpack": self.jetpack,
             "def": self.defn.s("id", "default"), "starter_given": self.starter_given, "credits_given": self.credits_given, "hotbar": hotbar,
+            "look": v3_val(self.look_fwd), "pitch": self.pitch,
         })
     }
 
@@ -143,6 +144,8 @@ impl Player {
             self.pos = p;
         }
         self.vel = d.v3("velocity").unwrap_or([0.0; 3]);
+        self.look_fwd = d.v3("look").unwrap_or([0.0, 0.0, 1.0]);
+        self.pitch = d.f("pitch", 0.0);
         self.inventory = match d.get("inventory") {
             Some(Val::Object(o)) => o.iter().filter_map(|(k, v)| Some((k.clone(), as_f64(v)?))).collect(),
             _ => Default::default(),

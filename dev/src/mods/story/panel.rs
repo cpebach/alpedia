@@ -7,20 +7,22 @@ use crate::client::panels::w::{dim, rgb, rgba, ub, ut, GREY};
 use crate::client::ui::{Act, Builder, Cx, Screen};
 use crate::util::ValExt;
 
-use super::addon::{chapter_saves, restore_chapter, StoryAddon};
-use super::client::wrap;
-use super::script::script;
+use super::addon::{chapter_saves, restore_chapter};
+use super::client::{wrap, StateFn};
+use super::flow::Book;
 
-#[derive(Default)]
-pub struct StoryPanel;
+pub struct StoryPanel {
+    book: &'static Book,
+    state: StateFn,
+}
 
 impl StoryPanel {
-    pub fn new() -> StoryPanel {
-        StoryPanel
+    pub fn new(book: &'static Book, state: StateFn) -> StoryPanel {
+        StoryPanel { book, state }
     }
 
     fn jump(&mut self, cx: &mut Cx<'_, PlayCtx>, k: usize) {
-        cx.app.world.call_addon("story", "jump", &[json!(k)]);
+        cx.app.world.call_addon(self.book.id, "jump", &[json!(k)]);
         cx.close();
     }
 
@@ -31,13 +33,13 @@ impl StoryPanel {
             w.message(&format!("戻せません: {e}"));
             return;
         }
-        let title = script().chapters.get(k).map_or(String::new(), |c| c.title.clone());
+        let title = (self.book.script)().chapters.get(k).map_or(String::new(), |c| c.title.clone());
         cx.app.leave = Some(format!("play:{}!nosave|「{title}」の始めに戻しました", w.name));
         cx.close();
     }
 
     fn replay(&mut self, cx: &mut Cx<'_, PlayCtx>, name: &str) {
-        cx.app.world.call_addon("story", "replay", &[json!(name)]);
+        cx.app.world.call_addon(self.book.id, "replay", &[json!(name)]);
         cx.close();
     }
 }
@@ -45,12 +47,11 @@ impl StoryPanel {
 impl Screen<PlayCtx> for StoryPanel {
     fn build(&mut self, b: &mut Builder<'_>, app: &mut PlayCtx) {
         let w = &app.world;
-        let Some(a) = w.addon_ref::<StoryAddon>("story") else { return };
-        let st = &a.st;
-        let s = script();
+        let Some(st) = (self.state)(w) else { return };
+        let s = (self.book.script)();
         dim(b, 0.55);
         b.panel(0.0, 0.0, 1.6, 0.94, rgb(0.07, 0.08, 0.11));
-        ut(b, "ストーリー vol.1", -0.77, 0.44, 1.25, (-0.5, 0.5), rgb(1.0, 1.0, 1.0));
+        ut(b, self.book.title, -0.77, 0.44, 1.25, (-0.5, 0.5), rgb(1.0, 1.0, 1.0));
         ut(b, "「保存から」：章の始めに自動で保存した所に戻ります（読み込み直し）。「ここから」：その章の始めを作り直します（前の章で済ませることは済んだ状態に）",
            -0.77, 0.385, 0.55, (-0.5, 0.5), GREY);
         let saves = if w.net.is_some() { Default::default() } else { chapter_saves(&w.dir) };

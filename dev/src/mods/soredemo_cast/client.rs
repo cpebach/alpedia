@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::{poses, CastAddon};
+use crate::mods::story::flow::BOOKS;
 use crate::client::addon::{ClientAddon, ClientCx, Nearby};
 use crate::client::gfx::{box_verts, DynMesh, Gfx};
 use crate::client::ui::Overlay;
@@ -136,7 +137,8 @@ impl ClientAddon for CastClient {
         let key = hit.extra.s("key", "").to_string();
         if let Some(Val::String(msg)) = cx.world_mut().call_addon("cast", "talk", &[json!(key)]) {
             // 物語のセリフの欄に出た返事は、左下の知らせに重ねて出さない
-            if cx.world_mut().call_addon("story", "replied", &[json!(msg)]) != Some(Val::Bool(true)) {
+            let w = cx.world_mut();
+            if !BOOKS.iter().any(|b| w.call_addon(b.id, "replied", &[json!(msg)]) == Some(Val::Bool(true))) {
                 cx.message(&msg);
             }
         }

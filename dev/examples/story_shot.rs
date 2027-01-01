@@ -1,5 +1,6 @@
 //! ストーリーの章を開いて、画面を何枚か PNG に撮る（セリフの欄・章の文字カット・ムービーの見た目の確かめ）。
 //! `cargo run --example story_shot -- <章の番号 0〜> <出力の頭> [秒,秒,…] [choice]`
+//! 巻は環境変数 ALPEDIA_STORY（story ＝ vol.1（既定）・story2 ＝ vol.2）。
 //! 章 0 は始めから（ムービーが流れる。環境変数 ALPEDIA_AUTOKEYS="40:escape" で飛ばせる）。
 //! 確かめ用のワールドを作り、終わったら消す。choice：終章の前の選ぶ画面を出す（章の番号はロボットの章）。
 use alpedia::client::app::App;
@@ -13,15 +14,16 @@ fn main() {
     let ch: i64 = a.get(1).and_then(|x| x.parse().ok()).unwrap_or(1);
     let out = a.get(2).cloned().unwrap_or_else(|| "story".into());
     let mut at: Vec<f64> = a.get(3).map_or("0.6,4,12".into(), |s| s.clone()).split(',').filter_map(|x| x.parse().ok()).collect();
+    let vol = std::env::var("ALPEDIA_STORY").unwrap_or_else(|_| "story".into());
     alpedia::util::log::setup("info", false);
     let cfg = alpedia::util::config::load();
     let name = format!("t_shot_{}", std::process::id());
     let dir = paths::world_dir(&name);
-    newworld::create_world(&name, &["story".to_string()], None, "earth").expect("ワールドを作れる");
+    newworld::create_world(&name, &[vol.clone()], None, "earth").expect("ワールドを作れる");
     {
         let mut w = World::load(&name, cfg.clone()).unwrap_or_else(|e| panic!("読み込めない: {:?}", e.errors));
         if ch > 0 {
-            w.call_addon("story", "jump", &[json!(ch)]);
+            w.call_addon(&vol, "jump", &[json!(ch)]);
         }
         w.save();
     }
